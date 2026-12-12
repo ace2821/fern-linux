@@ -98,4 +98,5 @@ w docelowym systemie (w testach na hoście — tak, etap 5). Komendy
 | Skrypt | Do czego |
 |---|---|
 | `scripts/bench-parse.sh` | mierzy narzut parsowania i planu (`docs/wydajnosc.md`) |
-| `scripts/qemu/run.sh` | uruchamia Fern Linux w QEMU (etap 6) |
+| `scripts/qemu/run.sh` | uruchamia Fern Linux w QEMU (etap 6; tryb `stdio` = konsola interaktywna) |
+| `scripts/qemu/console_probe.py` | automatyczna sonda konsoli gościa: komendy + poweroff |

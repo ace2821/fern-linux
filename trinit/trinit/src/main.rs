@@ -126,7 +126,14 @@ fn mount_virtual_filesystems() {
 
 /// Tworzy katalogi potrzebne menedżerowi i usługom od zaraz.
 fn create_directories() {
-    for dir in [LOG_DIR, "/run/trinit", "/var/log", "/var/tmp", "/tmp"] {
+    for dir in [
+        LOG_DIR,
+        "/run/trinit",
+        "/run/dbus",
+        "/var/log",
+        "/var/tmp",
+        "/tmp",
+    ] {
         if let Err(error) = std::fs::create_dir_all(dir) {
             log_line(&format!("[ UWAGA] katalog {dir}: {error}"));
         }

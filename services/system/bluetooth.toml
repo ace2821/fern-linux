@@ -1,0 +1,19 @@
+# Usługa systemowa: Bluetooth (bluez).
+#
+# Wersja Fern Linux. W QEMU bez adaptera HCI bluetoothd może wystartować
+# i czekać na sprzęt — gotowość mierzymy nazwą org.bluez w busie.
+
+[Unit]
+Description = "Bluetooth (bluez)"
+After = ["dbus.service", "udev-trigger.service"]
+Requires = ["dbus.service"]
+
+[Service]
+Type = "dbus"
+BusName = "org.bluez"
+ExecStart = "/usr/lib/bluetooth/bluetoothd"
+Restart = "on-failure"
+RestartSec = 2
+
+[Install]
+WantedBy = ["multi-user.target"]

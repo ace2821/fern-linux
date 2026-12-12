@@ -207,10 +207,11 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
    wiedzieć, że domyślne zachowanie jest inne.
 3. **`dbus.service` w Archu to `dbus-broker`, nie `dbus-daemon`.**
    Plik z pakietu ma `Requires=dbus.socket`, `Sockets=dbus.socket` i
-   `Type=notify-reload` — czyli zakłada aktywację gniazdem, której w 0.1
-   nie mamy. Dlatego w 0.1 uruchamiamy `dbus-broker-launch --scope system
-   --audit` bezpośrednio z własnego TOML-a (albo klasyczny `dbus-daemon`,
-   jeśli broker sprawi problem). Aktywację gniazd robimy w etapie 12.
+   `Type=notify-reload` — zakłada aktywację gniazdem. Sprawdzone w QEMU
+   (etap 7): `dbus-broker-launch` bez przekazanego gniazda kończy błędem
+   „No listener socket inherited”. Dlatego nasza usługa to klasyczny
+   `dbus-daemon --system --nofork` (gotowość po nazwie w busie).
+   Aktywację gniazd robimy w etapie 12.
 4. **Wiele pakietów linkuje do `libsystemd.so`** (dbus, NetworkManager,
    polkit). Dlatego **nie usuwamy pakietu `systemd-libs`**. Podmieniamy
    tylko pakiet `systemd` (program init) własnym pakietem `trinit`, który
@@ -255,9 +256,14 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
     (`scripts/qemu/build-rootfs.sh` przebudowuje obraz przez
     `systemd-nspawn`): hooki systemd dokładały ~2 s przed
     switch-root. Profil ISO (etap 11) ustala własny zestaw hooków.
-17. **`virtio_blk` i `virtio_pci` są wbudowane (=y) w jądro Archa**
-    (sprawdzone w `modules.builtin`) — nie trzeba ich dodawać do
-    initramfs ręcznie.
+17. **Moduły bootujące w initramfs wykrywamy z `modules.builtin`**
+    przy każdym buildzie obrazu (`scripts/qemu/build-rootfs.sh`):
+    virtio/ext4 bywają wbudowane (=y), `e1000`/`virtio_net` są modułami.
+    Bez `e1000` w initramfs karta sieciowa nie istnieje po switch-root.
+18. **NetworkManager bez udevd+coldplug oznacza kartę jako unmanaged.**
+    W systemie bez systemd trzeba wystartować `udev` (systemd-udevd)
+    i coldplug (`udevadm trigger --action=add`) PRZED NetworkManagerem
+    — inaczej interfejs zostaje DOWN/unmanaged (sprawdzone w QEMU).
 
 ---
 

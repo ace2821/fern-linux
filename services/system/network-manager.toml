@@ -8,7 +8,7 @@
 
 [Unit]
 Description = "Menedżer sieci"
-After = ["dbus.service"]
+After = ["dbus.service", "udev-trigger.service"]
 Requires = ["dbus.service"]
 
 [Service]

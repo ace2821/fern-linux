@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–6 ✅, następny etap 7 (dbus/NM/Bluetooth)**.
+Stan na dziś: **etapy 0–7 ✅, następny etap 8 (greetd + labwc)**.
 
 ---
 
@@ -236,7 +236,7 @@ ale wymaga cierpliwości i logów na `ttyS0`.
 
 ---
 
-## Etap 7 — Prawdziwe usługi systemowe: dbus, NetworkManager, Bluetooth ⬜
+## Etap 7 — Prawdziwe usługi systemowe: dbus, NetworkManager, Bluetooth ✅
 
 **Cel:** sieć i Bluetooth działają pod Trinitem.
 
@@ -256,6 +256,14 @@ status` działa; `bluetoothctl show` nie zgłasza błędu.
 
 **Gotowe, gdy:** `nmcli` widzi interfejs, a `systemctl` **nie jest**
 potrzebny do niczego.
+
+**Zrobione (2026-12-12):** w QEMU działają dbus (dbus-daemon; broker
+wymaga aktywacji gniazdem — etap 12), NetworkManager (DHCP, ens3
+connected) i Bluetooth (READY). Kluczowe odkrycie: przed NM muszą
+wystartować `udev` + coldplug (`udevadm trigger --action=add`),
+inaczej NM oznacza kartę jako unmanaged. Konsola gościa: agetty
+autologin tylko w obrazie smoke (nigdy docelowo) +
+`scripts/qemu/console_probe.py` do automatycznych testów.
 
 ---
 

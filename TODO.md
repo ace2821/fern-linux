@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–13 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 7 następny**.
+Stan na dziś: **zadania 1–14 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 8 następny**.
 
 ---
 
@@ -191,6 +191,21 @@ Wstępny pomiar: PID 1 -> trinitd 8 ms, fale 4 ms w QEMU.
 — maszyna sama się wyłącza po ok. 20 s (usługa poweroff-demo),
 QEMU kończy z kodem 0, w `build/vm/serial.log` widać `[START ]`,
 `[ KONIEC]`, `[STOP  ]` i `Reboot: Power down`.
+
+---
+
+## 14. [x] Prawdziwe usługi: dbus, NM, Bluetooth (etap 7) — 2026-12-12
+
+Pakiety `dbus networkmanager bluez` w rootfs-ie; usługi TOML:
+`dbus.toml` (dbus-daemon — broker wymaga aktywacji gniazdem),
+`network-manager.toml`, `bluetooth.toml`, oraz odkryte w boocie
+`udev.toml` + `udev-trigger.toml` (coldplug przed NM — bez tego karta
+jest unmanaged). Konsola gościa: agetty autologin (tylko smoke) +
+`console_probe.py`. W QEMU: ens3 connected (DHCP), dbus/NM/bluetooth
+running w `trictl status`.
+
+**Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
+i `python3 scripts/qemu/console_probe.py "sleep 8; nmcli device status; ip -brief addr"`.
 
 ---
 

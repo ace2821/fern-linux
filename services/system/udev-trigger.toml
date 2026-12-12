@@ -1,0 +1,17 @@
+# Coldplug urządzeń: ponowne wyemitowanie zdarzeń "add" udev.
+#
+# Odpowiednik `ExecStartPost=/usr/bin/udevadm trigger --action=add`
+# z jednostki systemd-udevd.service. Pętla ponawia trigger, dopóki
+# udevd nie zgłosi gotowości (gniazdo sterujące /run/udev/control).
+
+[Unit]
+Description = "Coldplug urządzeń (udevadm trigger)"
+After = ["udev.service"]
+
+[Service]
+Type = "oneshot"
+ExecStart = "/bin/bash -c 'for i in $(seq 1 20); do /usr/bin/udevadm trigger --action=add && break; sleep 0.5; done'"
+RemainAfterExit = true
+
+[Install]
+WantedBy = ["multi-user.target"]

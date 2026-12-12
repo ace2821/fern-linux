@@ -56,9 +56,10 @@ fn dispatching_po_rozszerzeniu_dziala() {
     let z_toml = Unit::load_any(&toml).expect("TOML");
     let z_service = Unit::load_any(&service).expect(".service");
 
+    // Nasz dbus.toml używa dbus-daemon (broker wymaga aktywacji gniazdem — etap 7).
     assert_eq!(
         z_toml.service.exec_start.unwrap().program,
-        "/usr/bin/dbus-broker-launch"
+        "/usr/bin/dbus-daemon"
     );
     assert_eq!(
         z_service.service.exec_start.unwrap().program,

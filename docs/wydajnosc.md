@@ -171,7 +171,7 @@ Boot: `scripts/qemu/run.sh` (KVM, `-append "... init=/usr/bin/trinit"`).
 
 | Odcinek | Czas |
 |---|---:|
-| jądro -> switch-root (initramfs na hookach udev) | ~0,71 s (z hookami systemd było ~2,7 s) |
+| jądro -> switch-root (initramfs na hookach udev) | ~0,7–0,9 s (z hookami systemd było ~2,7 s) |
 | PID 1 -> start trinitd | **2–8 ms** |
 | wykonanie fal startu (3 usługi smoke) | **4 ms** |
 

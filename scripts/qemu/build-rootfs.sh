@@ -20,10 +20,17 @@ cargo build --release -q --manifest-path trinit/Cargo.toml -p trinit -p trinitd 
 rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 
 # --- rootfs przez pacstrap (tylko raz; istnienie katalogu = gotowe) ---
+EXTRA_PKGS=(dbus networkmanager bluez)
 mkdir -p "$ROOT"
 if [ ! -d "$ROOT/usr/lib" ]; then
-    echo "== pacstrap: base + linux -> $ROOT (wymaga sudo, może potrwać) =="
-    sudo pacstrap -c -G -M "$ROOT" base linux
+    echo "== pacstrap: base + linux + pakiety usług -> $ROOT (sudo, może potrwać) =="
+    sudo pacstrap -c -G -M "$ROOT" base linux "${EXTRA_PKGS[@]}"
+elif [ ! -x "$ROOT/usr/bin/NetworkManager" ]; then
+    echo "== Dosztukowuję brakujące pakiety usług (${EXTRA_PKGS[*]}) =="
+    sudo pacman -S --root "$ROOT" --noconfirm --needed "${EXTRA_PKGS[@]}"
+    # pacman w trybie --root pomija sysusers (brak /proc) — konta systemowe
+    # (użytkownik dbus itd.) zakładamy jawnie w kontenerze narzędzia.
+    sudo systemd-nspawn -D "$ROOT" systemd-sysusers || true
 else
     echo "== rootfs już istnieje ($ROOT) — pomijam pacstrap =="
 fi
@@ -34,7 +41,17 @@ sudo install -Dm755 trinit/target/release/trinit   "$ROOT/usr/bin/trinit"
 sudo install -Dm755 trinit/target/release/trinitd  "$ROOT/usr/bin/trinitd"
 sudo install -Dm755 trinit/target/release/trictl   "$ROOT/usr/bin/trictl"
 sudo install -Dm755 build/poweroff-after           "$ROOT/usr/bin/poweroff-after"
-sudo install -Dm755 scripts/qemu/services/*.toml   -t "$ROOT/usr/lib/fern/services/"
+# Usługi systemowe Fern Linux (dbus, NetworkManager, Bluetooth...)
+sudo install -Dm644 services/system/*.toml -t "$ROOT/usr/lib/fern/services/"
+# Usługi smoke QEMU; SMOKE_POWER_OFF=0 pomija auto-wyłączanie (probe interaktywny).
+for f in scripts/qemu/services/*.toml; do
+    if [ "${SMOKE_POWER_OFF:-1}" = "0" ] && [ "$(basename "$f")" = "poweroff-demo.toml" ]; then
+        # Usuń też kopię z poprzednich buildów rootfs-a (plik generowany).
+        sudo rm -f "$ROOT/usr/lib/fern/services/poweroff-demo.toml"
+        continue
+    fi
+    sudo install -Dm644 "$f" "$ROOT/usr/lib/fern/services/$(basename "$f")"
+done
 # QEMU (jako zwykły użytkownik) musi móc wczytać jądro i initramfs.
 sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
 
@@ -45,22 +62,41 @@ if [ "${SMOKE_SIGNAL:-TERM}" = "USR1" ]; then
 fi
 
 # Initramfs na hookach udev zamiast systemd: bez journald/daemonów systemd
-# switch-root jest wyraźnie szybszy (pomiar etapu 6: ~2,7 s z hookami
-# systemd). virtio_blk/virtio_pci/ext4 są wbudowane w jądro Archa
-# (modules.builtin), więc MODULES zostają puste, a autodetect/kms też
-# pomijamy — obraz testowy bootuje tylko po konsoli szeregowej.
-if ! grep -q "^HOOKS=(base udev" "$ROOT/etc/mkinitcpio.conf"; then
-    echo "== Przebudowuję initramfs na hookach udev =="
-    sudo sed -i 's/^HOOKS=.*/HOOKS=(base udev microcode modconf keyboard keymap consolefont block filesystems fsck)/' \
-        "$ROOT/etc/mkinitcpio.conf"
-    # Ostrzeżenia o firmware dla obcych GPU są nieszkodliwe; weryfikujemy
-    # wynik po obecności udevd w obrazie.
+# switch-root jest wyraźnie szybszy (pomiar etapu 6). Autodetect/kms
+# pomijamy — obraz testowy bootuje po konsoli szeregowej.
+#
+# Odporność na zmiany jądra: moduły bootujące dopisujemy do MODULES tylko
+# gdy bieżące jądro NIE ma ich wbudowanych — decyzja z modules.builtin
+# przy każdym buildzie (aktualizacja jądra sama się dostosuje).
+HOOKS_LINE='HOOKS=(base udev microcode modconf keyboard keymap consolefont block filesystems fsck)'
+BUILTIN_FILE=$(echo "$ROOT"/usr/lib/modules/*/modules.builtin | awk '{print $1}')
+NEED_MODULES=""
+grep -qx "kernel/drivers/block/virtio_blk.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_blk"
+grep -qx "kernel/drivers/virtio/virtio_pci.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_pci"
+grep -qx "kernel/fs/ext4/ext4.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES ext4"
+grep -qx "kernel/drivers/net/ethernet/intel/e1000/e1000.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES e1000"
+grep -qx "kernel/drivers/net/virtio_net.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_net"
+DESIRED_MODULES="MODULES=($NEED_MODULES)"
+NEED_REBUILD=0
+sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" 2>/dev/null | grep -q "systemd-udevd" || NEED_REBUILD=1
+grep -qxF "$HOOKS_LINE" "$ROOT/etc/mkinitcpio.conf" || NEED_REBUILD=1
+grep -qxF "$DESIRED_MODULES" "$ROOT/etc/mkinitcpio.conf" || NEED_REBUILD=1
+if [ "$NEED_REBUILD" = "1" ]; then
+    echo "== Przebudowuję initramfs (hooki udev, MODULES:$NEED_MODULES) =="
+    sudo sed -i "s|^HOOKS=.*|$HOOKS_LINE|" "$ROOT/etc/mkinitcpio.conf"
+    sudo sed -i "s|^MODULES=.*|$DESIRED_MODULES|" "$ROOT/etc/mkinitcpio.conf"
     sudo systemd-nspawn -D "$ROOT" mkinitcpio -p linux || true
     sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
     if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" | grep -q "systemd-udevd"; then
         echo "BŁĄD: initramfs bez udevd — budowanie nieudane" >&2
         exit 1
     fi
+    for module in $NEED_MODULES; do
+        if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" | grep -q "${module}\.ko"; then
+            echo "BLAD: initramfs bez modułu $module (a jądro go nie wbudowuje)" >&2
+            exit 1
+        fi
+    done
 fi
 
 # --- obraz ext4 prosto z katalogu (bez montowania) ---

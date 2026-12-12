@@ -580,3 +580,57 @@ logi pokazują `[STOP ] powiadomiłem PID 1: poweroff|reboot` oraz
 jako instalator systemu (obok sesji labwc). Wymóg właściciela,
 zapisany też w PLAN.md (etap 11). Szczegóły konfiguracji Calamaresa
 (module, partycjonowanie) ustalamy w etapie 11.
+
+---
+
+## 2026-12-12 — Zmiana nazwy: PlateOS -> Fern Linux
+
+**Decyzja:** nazwa własna projektu to Fern Linux (katalog repo
+`FernLinux`). Katalog usług systemowych to teraz
+`/usr/lib/fern/services`, a obraz VM `build/vm/fern-linux.img`.
+Nazwa inita Trinit bez zmian (także `/run/trinit`, `TRINIT_CONTROL_SOCK`).
+
+---
+
+## 2026-12-12 — Initramfs: moduły bootujące wg modules.builtin
+
+**Decyzja:** skrypt obrazu wylicza przy każdym buildzie, czy jądro ma
+wbudowane moduły bootujące/sieciowe (`virtio_blk`, `virtio_pci`,
+`ext4`, `e1000`, `virtio_net`). Brakujące dopisuje do `MODULES`
+i przebudowuje initramfs, weryfikując ich obecność w obrazie.
+
+**Powód:** poprzednia wersja zakładała wbudowane virtio/ext4 na stałe.
+Na tym jądrze `e1000` okazał się modułem — bez niego po switch-root
+nie było karty sieciowej (brak udevd w systemie docelowym, który
+ładowałby moduły z modalias).
+
+---
+
+## 2026-12-12 — Konsola gościa QEMU: agetty autologin (tylko smoke)
+
+**Decyzja:** obraz smoke QEMU zawiera usługę `getty` z autologin rootem
+na `ttyS0` (Restart=always). Daje to interaktywny shell w gościu
+(`scripts/qemu/run.sh <timeout> stdio` albo automatycznie przez
+`scripts/qemu/console_probe.py`). To świadome uproszczenie testowe —
+**nigdy** w systemie docelowym/ISO (tam logowanie przez greetd, etap 8).
+
+---
+
+## 2026-12-12 — Etap 7: udev+coldplug przed NM; dbus-daemon zamiast brokera
+
+**Decyzja:** usługi systemowe `udev` (oneshot+RemainAfterExit,
+`systemd-udevd --daemon`, stop przez `udevadm control --exit`)
+i `udev-trigger` (coldplug `udevadm trigger --action=add` z pętlą
+ponowień) startują przed NetworkManagerem (`After=`).
+
+**Dowód z QEMU:** bez udevd NM oznacza `ens3` jako `unmanaged`
+i interfejs zostaje DOWN; z coldplugiem przed NM: `connected`,
+DHCP 10.0.2.15/24. Broker `dbus-broker-launch` bez aktywacji gniazdem
+kończy błędem `No listener socket inherited`, więc bus to klasyczny
+`dbus-daemon --system --nofork` (gotowość po nazwie
+`org.freedesktop.DBus` przez busctl). Bluetooth (org.bluez) osiąga
+READY i działa bez adaptera (czeka na sprzęt).
+
+**Ograniczenie:** logi NM wpadają do journala/sysloga, którego
+w systemie nie ma — do pliku menedżera trafiają tylko ostrzeżenia
+GLib. Do czasu własnego zbierania logów diagnostyka NM jest uboga.

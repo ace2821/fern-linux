@@ -1,19 +1,21 @@
 # Usługa systemowa: systemowy bus D-Bus.
 #
-# UWAGA: na Archu pakiet dbus instalowany jest razem z dbus-broker.
-# Plik /usr/lib/systemd/system/dbus.service zakłada aktywację gniazdem
-# (Requires=dbus.socket), której w 0.1 jeszcze nie mamy. Dlatego brokera
-# uruchamiamy bezpośrednio. Do weryfikacji w etapie 7 (czy `--audit`
-# i `--scope system` wystarczą bez przekazanego gniazda).
+# UWAGA: na Archu pakiet dbus instalowany jest razem z dbus-broker, ale
+# dbus-broker-launch wymaga przekazanego gniazda z aktywacji systemd
+# ("No listener socket inherited" przy zwykłym starcie — sprawdzone
+# w QEMU, etap 7). Aktywację gniazd robimy w etapie 12, więc na razie
+# używamy klasycznego dbus-daemon, który sam tworzy gniazdo w /run/dbus.
+# Katalog /run/dbus tworzy PID 1 przed startem usług.
 #
 # Format: docs/format-uslug-toml.md
 
 [Unit]
-Description = "Systemowy bus D-Bus (dbus-broker)"
+Description = "Systemowy bus D-Bus (dbus-daemon)"
 
 [Service]
-Type = "notify"
-ExecStart = "/usr/bin/dbus-broker-launch --scope system --audit"
+Type = "dbus"
+BusName = "org.freedesktop.DBus"
+ExecStart = "/usr/bin/dbus-daemon --system --nofork --nopidfile"
 Restart = "on-failure"
 RestartSec = 1
 
