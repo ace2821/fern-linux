@@ -1,0 +1,15 @@
+# Artefakty budowania, obrazy VM, ISO — nie commitujemy
+/build/
+/target/
+*.qcow2
+*.iso
+*.img
+*.log
+
+# Uwaga: Cargo.lock COMMITUJEMY — to projekt binarny, nie biblioteka.
+# Chcemy powtarzalnych buildów.
+
+# Edytory
+.vscode/
+.idea/
+*~

@@ -1,0 +1,243 @@
+# AGENTS.md — zasady dla modeli AI pracujących nad PlateOS
+
+Ten plik jest **pierwszym** plikiem, który czytasz. Potem czytasz `PLAN.md`,
+a na końcu `TODO.md` (TODO mówi, co robimy **teraz**).
+
+Projekt prowadzi osoba, która **nie programuje w Rust** i pracuje metodą
+"vibecoding". Zmieniasz się co kilka sesji (limit modelu), więc **wszystko,
+co ważne, musi być w repo, a nie w czacie**. Jeśli czegoś nie ma w plikach,
+to znaczy, że tego nie ustaliliśmy.
+
+---
+
+## 1. Co to jest PlateOS
+
+PlateOS to lekkie distro oparte na Arch Linux, ale nie "Arch dla
+początkujących". Ma trzy filary:
+
+1. **Trinit** — własny init (PID 1) w Rust. Ma czytać pliki `.service`
+   z pakietów Archa, żeby te pakiety działały bez przepisywania.
+2. **Usługi PlateOS w TOML** — własne usługi piszemy w ładnym, czytelnym
+   formacie TOML. Pliki `.service` są **tylko do odczytu** i tylko z pakietów.
+3. **Pulpit labwc** (Wayland) wyglądający jak GNOME: górna belka, dock na
+   dole, menu aplikacji. Bez blura i ciężkich efektów — ma być szybki.
+
+Wszystko testujemy **najpierw w QEMU**. Nie dotykamy prawdziwego dysku ani
+systemu na komputerze właściciela.
+
+---
+
+## 2. Architektura Trinita (stan docelowy, nie wszystko od razu)
+
+Trinit to **trzy małe programy w jednym repo** (`trinit/Cargo.toml`,
+workspace Cargo):
+
+| Program     | Rola                                                                   |
+|-------------|------------------------------------------------------------------------|
+| `trinit`    | PID 1. Tylko: montuje systemy plików, zbiera zombie, łapie sygnały wyłączenia, pilnuje `trinitd`. Nic więcej. |
+| `trinitd`   | Menedżer usług. Odpala usługi równolegle według zależności, restartuje, loguje, zatrzymuje przy wyłączeniu. |
+| `trinitctl` | Małe narzędzie dla użytkownika: `status`, `start`, `stop`, `poweroff`, `reboot`. Rozmawia z `trinitd` przez gniazdo Unix w `/run/trinit/`. |
+
+Dlaczego dwa procesy (PID 1 osobno, menedżer osobno)?
+Bo PID 1 **nie może zginąć** — jeśli padnie, jądro Linuksa wpada w panic.
+Mały PID 1 jest łatwy do przejrzenia i trudny do zepsucia. Jeśli menedżer
+się wywali, PID 1 go po prostu uruchomi ponownie.
+
+Format usług:
+
+- `/usr/lib/systemd/system/*.service` — pliki z pakietów Archa, **czytamy,
+  nigdy nie modyfikujemy** (to własność pacmana).
+- `/usr/lib/plateos/services/*.toml` — usługi systemowe PlateOS.
+- `/etc/plateos/services/*.toml` — nadpisania administratora (mają priorytet).
+- `~/.config/plateos/services/*.toml` — usługi sesji użytkownika
+  (uruchamiane przez `trinit --user`, np. PipeWire, labwc).
+
+---
+
+## 3. Zasady twarde (nie łam ich, nawet jeśli "tak byłoby szybciej")
+
+1. **Jeden etap = jedna mała, działająca rzecz.** Najpierw plan etapu
+   w maks. 10 punktach, potem **czekasz na "ok"** właściciela. Dopiero wtedy kod.
+2. **Nie pisz całego systemu naraz.** Żadnych "przy okazji dorzucę timery".
+3. **Nie usuwaj plików**, nie rób `rm -rf`, `mkfs`, `dd` na dyskach, nie
+   ruszaj partycji, bootloaderów ani niczego poza `/home/oliwier/PlateOS`.
+4. **Nie zmieniaj systemu właściciela poza folderem projektu i QEMU.**
+   Instalacja pakietów (`pacman`) wymaga **jego zgody** — zawsze pokaż
+   polecenie i zapytaj. Wyjątek: on sam je uruchomi.
+5. **Nie formatuj i nie montuj prawdziwych dysków.** QEMU dostaje wyłącznie
+   pliki obrazów z `PlateOS/build/vm/`.
+6. Kod w **Rust**, prosty i czytelny, **komentarze po polsku**.
+7. **Unikaj `unsafe`.** Jeśli musisz (np. `reboot(2)`, `setuid`), napisz
+   w komentarzu: dlaczego, co może pójść źle i jak to sprawdzić.
+8. **Nie wymyślaj API bibliotek.** Jeśli nie wiesz, jaka jest sygnatura lub
+   wersja — napisz to wprost i sprawdź (docs.rs, `cargo doc`), nie zgaduj.
+   Wersje zależności **pinujemy** (`=x.y.z`).
+9. **Nie zgaduj faktów o Archu/systemd.** Jeśli nie jesteś pewien zachowania
+   pakietu, napisz "do weryfikacji" i wpisz to do `TODO.md`.
+10. Po każdym etapie: **(a)** instrukcja testu w QEMU, **(b)** co dokładnie
+    ma być widać na ekranie, **(c)** propozycja wiadomości commita.
+11. Każdy etap kończy się aktualizacją `TODO.md` (odhacz zadania, dopisz
+    nowe) i, jeśli zmieniła się decyzja, `PLAN.md`.
+12. **Nie dodawaj zależności bez powodu.** Każda nowa biblioteka = wpis
+    w `docs/decyzje.md` (dlaczego, co robi, ryzyko).
+13. Nie commituj sekretów, haseł, kluczy, obrazów VM (`build/` jest
+    w `.gitignore`).
+14. Jeśli coś może zepsuć system właściciela — **napisz to wprost przed kodem**.
+
+---
+
+## 4. Struktura repo
+
+```
+PlateOS/
+├── AGENTS.md            # ten plik — zasady
+├── PLAN.md              # etapy od zera do ISO
+├── TODO.md              # najbliższe 10 zadań (max 1 sesja każde)
+├── docs/                # decyzje, formaty, notatki techniczne
+├── trinit/              # kod Rusta
+│   ├── Cargo.toml       # workspace: trinit, trinitd, trinitctl
+│   ├── src/
+│   └── tests/           # testy integracyjne + fixtures .service
+├── services/
+│   ├── system/          # nasze usługi systemowe .toml
+│   └── user/            # usługi sesji użytkownika .toml
+├── desktop/
+│   ├── labwc/           # konfiguracja kompozytora
+│   ├── waybar/          # górna belka
+│   ├── dock/            # dock na dole
+│   └── greetd/          # ekran logowania
+├── iso/                 # profil archiso + skrypty budowania
+├── scripts/qemu/        # uruchamianie VM (tylko obrazy z build/)
+└── build/               # artefakty, obrazy VM, ISO (w .gitignore)
+```
+
+---
+
+## 5. Konwencje kodu
+
+- Rust edition 2021, `rustfmt`, `clippy` bez ostrzeżeń.
+- Nazwy po angielsku (kod), komentarze i komunikaty błędów po polsku.
+- Każdy błąd zwracany jako `Result`, żadnego `unwrap()` w kodzie
+  produkcyjnym (w testach wolno).
+- Logi Trinita: `[  OK  ] nazwa-usługi` / `[ FAIL ] nazwa-usługi: powód`,
+  w stylu systemd, bo to znany format.
+- Usługi nazywamy `kebab-case.toml` (np. `network-manager.toml`).
+- Nie logujemy sekretów z `Environment=`.
+
+---
+
+## 6. Testowanie w QEMU
+
+Właściciel ma **Arch Linux + KVM** (`/dev/kvm` działa). Nie ma jeszcze
+Rusta, QEMU ani archiso — doinstalowanie wymaga jego zgody (patrz `TODO.md`).
+
+Dwie fazy środowiska testowego:
+
+**Faza A (etapy 0–5): bez instalacji systemu.**
+Budujemy katalog rootfs przez `pacstrap` do `build/root/`, pakujemy go do
+obrazu `ext4` i bootujemy QEMU **bez bootloadera**, podając jądro i initramfs
+bezpośrednio:
+
+```
+qemu-system-x86_64 -enable-kvm -m 2048 \
+  -drive file=build/vm/plateos.qcow2,if=virtio \
+  -kernel build/root/boot/vmlinuz-linux \
+  -initrd build/root/boot/initramfs-linux.img \
+  -append "root=/dev/vda rw console=ttyS0 init=/usr/bin/trinit" \
+  -nographic
+```
+
+To pozwala podmienić init **jednym parametrem jądra** (`init=`), bez
+usuwania systemd z Archa. Kluczowe: nie psujemy hosta.
+
+**Faza B (etapy 6+): pulpit.**
+To samo, ale bez `-nographic`, z `-display gtk` lub `-display sdl`, plus
+`-device virtio-vga-gl` tylko jeśli będzie potrzebne przyspieszenie.
+
+Zasady testów:
+
+- Zawsze `-snapshot` albo osobny obraz `qcow2` w `build/vm/` — nigdy plik
+  dysku hosta.
+- Do debugowania PID 1: `-append "... console=ttyS0 loglevel=7"`.
+- Wyjście z QEMU: `Ctrl+A`, potem `X` (tryb `-nographic`).
+- "Działa" znaczy: **widać to na ekranie QEMU**. Nie "powinno działać".
+
+---
+
+## 7. Znane pułapki (przeczytaj przed etapem 6+)
+
+Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
+
+1. **PID 1 nie może zginąć.** Jeśli główna funkcja się zakończy albo panika
+   poleci dalej — jądro robi panic. Ustaw `panic = "abort"` i własny Hook,
+   który loguje i robi czyste `reboot`, a nie pozwala procesowi wrócić.
+2. **PID 1 domyślnie ignoruje sygnały** (jądro traktuje je inaczej niż dla
+   zwykłych procesów). Trzeba jawnie zainstalować handlery `SIGTERM`,
+   `SIGINT`, `SIGCHLD`. Samo `signal_hook` bez tego nie wystarczy — trzeba
+   wiedzieć, że domyślne zachowanie jest inne.
+3. **`dbus.service` w Archu używa aktywacji gniazdem** (`dbus.socket`).
+   W etapie 0.1 uruchamiamy `dbus-daemon --system --nofork` z własnego
+   TOML-a, a aktywację gniazd robimy później. Inaczej "dbus nie wstaje"
+   i pół godziny szukania.
+4. **Wiele pakietów linkuje do `libsystemd.so`** (dbus, NetworkManager,
+   polkit). Dlatego **nie usuwamy pakietu `systemd-libs`**. Podmieniamy
+   tylko pakiet `systemd` (program init) własnym pakietem `trinit`, który
+   deklaruje `provides=('systemd')` i `replaces=('systemd')`. To najtrudniejszy
+   etap i robimy go **na końcu**, po działającym Trinicie.
+5. **`/etc/machine-id` musi istnieć przed startem dbus** (inaczej dbus
+   odmawia albo tworzy zły identyfikator). Generujemy przy pierwszym boocie.
+6. **`/run/dbus` musi istnieć** i mieć właściwego właściciela, zanim
+   wystartuje `dbus-daemon`.
+7. **PipeWire, WirePlumber i labwc to usługi użytkownika, nie roota.**
+   Uruchamiamy je przez `trinit --user` w sesji, nie w systemowym drzewie.
+8. **Bez systemd nie ma `systemd-logind`.** Aplikacje graficzne potrzebują
+   dostępu do "seatu" (klawiatura, mysz, GPU). Rozwiązania: `seatd` albo
+   `elogind`. **Do weryfikacji w etapie 7** — nie zakładaj z góry, które
+   zadziała z greetd/labwc w tej wersji.
+9. **Bez systemd nie ma `systemd-tmpfiles` ani `systemd-sysusers`** w czasie
+   bootu. Część pakietów oczekuje katalogów w `/run` i `/var`. Na etapie 0.1
+   tworzymy potrzebne katalogi ręcznie w Trinicie; pełne `tmpfiles` — później.
+10. **`pacstrap`/`mkarchiso` uruchamiamy w `build/`**, nigdy nie montujemy
+    katalogu hosta jako `/` w chrootcie bez sprawdzenia, co jest zamontowane.
+11. **Kolejność startu**: `After=` to tylko kolejność, `Requires=` to twarda
+    zależność (błąd zatrzymuje), `Wants=` to miękka (błąd nie zatrzymuje).
+    Mylenie tych trzech to najczęstszy błąd w initach.
+
+---
+
+## 8. Rytuał jednego etapu (powtarzaj zawsze)
+
+1. Przeczytaj `TODO.md`, wybierz **jedno** zadanie.
+2. Pokazujesz plan w maks. 10 punktach i **czekasz na "ok"**.
+3. Piszesz kod + testy.
+4. Uruchamiasz `cargo fmt`, `cargo clippy -- -D warnings`, `cargo test`.
+5. Test w QEMU według `PLAN.md`.
+6. Raport: co działa, co nie, co ma być na ekranie.
+7. Propozycja commita (po polsku, tryb rozkazujący, np.
+   `trinit: dodaj parser sekcji plików .service`).
+8. Aktualizacja `TODO.md`.
+
+---
+
+## 9. Czego NIE robimy w wersji 0.1 (nie zaczynaj tego wcześniej)
+
+- Aktywacja gniazdami (socket activation)
+- Timery `.timer`
+- Montowania `.mount`, `.automount`
+- `systemd-tmpfiles`, `systemd-sysusers`, journal (podstawiamy własne logi)
+- Kontenery, `systemd-nspawn`, konto `systemd-*`
+- Secure Boot, podpisywanie, aktualizacje A/B
+- Prawdziwa instalacja na dysk właściciela
+
+---
+
+## 10. Przekazanie pałeczki następnemu modelowi
+
+Zanim zakończysz sesję, upewnij się, że w repo jest odpowiedź na pytania:
+
+- Co jest zrobione i **jak to sprawdzić** (polecenie + oczekiwany wynik)?
+- Co jest w trakcie i **w którym pliku**?
+- Jakie decyzje podjęliśmy i **dlaczego** (`docs/decyzje.md`)?
+- Co jest "do weryfikacji" i gdzie to sprawdzić?
+
+Jeśli tego nie ma — dopisz. Następny model nie widzi tego czatu.
