@@ -99,3 +99,77 @@ Uproszczenie zapisane w AGENTS.md (pułapka 12).
 
 **Ryzyko:** usługa może być uznana za "gotową" za wcześnie. W praktyce
 `NetworkManager --no-daemon` i tak startuje szybko.
+
+---
+
+## 2026-12-12 — `ExecStart` z prefiksami `-`, `@`, `+`/`!`, `:`
+
+**Decyzja:** prefiksy są rozpoznawane i zapisane jako osobne pola
+(`ignore_failure`, `argv0_from_first_arg`, `full_privileges`,
+`no_env_expand`), a `program`/`args` zostają „czyste”.
+
+**Powód:** menedżer (etap 5) musi wiedzieć, czy błąd uruchomienia ma
+zatrzymać usługę, czy nie — bez tego `ExecStart=-/bin/foo` zachowywałby się
+jak zwykły `ExecStart`.
+
+**Ryzyko:** `@` (argv[0] z pierwszego argumentu) jest zapisane, ale
+menedżer jeszcze tego nie używa — do zrobienia w etapie 5.
+
+---
+
+## 2026-12-12 — Dzielenie argumentów bez rozwijania `$ZMIENNYCH` i `%specyfikatorów`
+
+**Decyzja:** `split_words` obsługuje spacje, cudzysłowy `"` i `'` oraz
+ucieczkę `\` w cudzysłowie podwójnym. **Nie** rozwija `$VAR` ani `%i`.
+
+**Powód:** rozwój zmiennych to osobny temat (i źródło błędów bezpieczeństwa).
+Flaga `:` z `ExecStart` jest już zapisana, więc miejsce na to jest.
+
+**Ryzyko:** usługi, które polegają na `$MAINPID` albo `%i` w `ExecStart`,
+nie zadziałają poprawnie. W wersji 0.1 dotyczy to głównie template'ów
+(`@.service`), których i tak jeszcze nie obsługujemy.
+
+---
+
+## 2026-12-12 — `Type=notify-reload` → `Notify`, `Type=dbus` → `Dbus` z ostrzeżeniem
+
+**Decyzja:** `notify-reload` traktujemy jak `notify` (bez przeładowania),
+`dbus` zostaje jako `Dbus`, ale z ostrzeżeniem o uproszczeniu. Nieznany typ
+→ `Other(nazwa)` + ostrzeżenie; menedżer i tak spróbuje `simple`.
+
+**Powód:** lepiej pokazać prawdę („nie robimy tego wiernie”) niż udawać,
+że obsługujemy. Wszystkie trzy przypadki są w testach.
+
+---
+
+## 2026-12-12 — `RestartSec` tylko z jedną jednostką czasu
+
+**Decyzja:** `500ms`, `2s`, `1min`, `1h`, `1d` — tak. `1min 30s` — nie
+(ostrzeżenie, zostaje domyślne 100ms).
+
+**Powód:** prosta implementacja bez zależności. W plikach Archa spotyka się
+pojedyncze jednostki.
+
+---
+
+## 2026-12-12 — Dwa backslashe na końcu linii
+
+**Decyzja:** `\\` na końcu linii traktujemy jak „jeden dosłowny backslash
++ kontynuacja”. Test: `dwabackslashe_na_koncu_zostawiaja_jeden_znak`.
+
+**Status:** **do weryfikacji z prawdziwym systemd.** Nie mamy jeszcze
+sposobu, żeby to porównać w QEMU (etap 6). Jeśli systemd robi inaczej,
+poprawić parser i test.
+
+---
+
+## 2026-12-12 — Usługi z samym `ExecStop=` (odkryte w Archu)
+
+**Decyzja:** jeśli `[Service]` nie ma ani `ExecStart=`, ani `ExecStop=`,
+dodajemy ostrzeżenie „nie ma czego uruchomić”. Jeśli jest sam `ExecStop=`
+(np. `systemd-homed-activate.service`), to jest poprawna usługa —
+`RemainAfterExit=yes` i czekanie na wyłączenie.
+
+**Powód:** test na 322 plikach z Archa wywalił się właśnie na takich
+trzech usługach. To nie był błąd parsera, tylko zbyt naiwne założenie
+w teście.

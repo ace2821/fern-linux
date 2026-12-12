@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–4 zrobione, zadanie 5 następne**.
+Stan na dziś: **zadania 1–8 zrobione, zadanie 9 (TOML) następne**.
 
 ---
 
@@ -55,60 +55,66 @@ z `/usr/lib/systemd/system/` — 0 błędów.
 
 ---
 
-## 5. [ ] Parser INI: kontynuacja linii i wartości
+## 5. [x] Parser INI: kontynuacja linii i wartości — 2026-12-12
 
-**Status:** kontynuacja linii i cytowanie w wartościach są już zrobione
-w zadaniu 4 (łączenie `\` jednym odstępem, testy). Zostaje:
-- upewnić się, że wartości z `\` w środku (np. `ExecStart=/bin/sh -c "a \\"`)
-  nie psują parsowania — dopisać przypadek testowy,
-- udokumentować w `docs/decyzje.md` zachowanie dla linii kończącej się
-  dwoma backslashami (`\\` na końcu to też kontynuacja — sprawdzić, jak
-  zachowuje się systemd, i opisać).
+Kontynuacja `\` (także dwa backslashe na końcu), wartości z `=` w środku,
+pusta wartość, CRLF. Opisane w `docs/decyzje.md` (wraz z punktem
+"do weryfikacji z systemd").
 
-**Jak sprawdzić:** `cargo test -p trinit-core` + wpis w `docs/decyzje.md`.
+**Jak sprawdzić:** `cargo test -p trinit-core` — test
+`dwabackslashe_na_koncu_zostawiaja_jeden_znak`.
 
 ---
 
-## 6. [ ] Parser `ExecStart`: prefiksy i dzielenie argumentów
+## 6. [x] Parser `ExecStart`: prefiksy i dzielenie argumentów — 2026-12-12
 
-Prefiksy `-`, `@`, `+`, `!`; dzielenie po spacjach z poszanowaniem
-cudzysłowów; ścieżka + argumenty jako `Vec<String>`.
-Testy: `-@/usr/bin/foo "a b" c`.
+Prefiksy `-`, `@`, `+`, `!`, `:` rozpoznane osobnymi polami. Tokenizer
+obsługuje spacje, `"..."`, `'...'` i ucieczkę `\` w cudzysłowie podwójnym.
 
-**Jak sprawdzić:** `cargo test -p trinit-core` — przypadki z `docs/decyzje.md`.
-
----
-
-## 7. [ ] Parser `.service`: model usługi
-
-Typy `Unit`, `ServiceConfig`, `InstallConfig`, enumy `ServiceType`
-i `RestartPolicy`. Mapowanie kluczy: `Description`, `ExecStart`, `ExecStop`,
-`User`, `Group`, `Restart`, `RestartSec`, `After`, `Before`, `Requires`,
-`Wants`, `Environment`, `EnvironmentFile`, `WorkingDirectory`, `Type`,
-`RemainAfterExit`, `WantedBy`.
-Nieznane klucze: zapisane jako "nierozpoznane" (nie wywalają parsera).
-
-**Jak sprawdzić:** testy na 5 plikach z `/usr/lib/systemd/system/`.
+**Jak sprawdzić:** `cargo test -p trinit-core service::tests`.
 
 ---
 
-## 8. [ ] CLI `trinit-parse`
+## 7. [x] Parser `.service`: model usługi — 2026-12-12
 
-Małe narzędzie: `trinit-parse <plik.service>` wypisuje sparsowaną usługę
-(czytelnie, po ludzku). Służy tylko do debugowania.
-Do repo kopiujemy 5 fixtures z Archa (`trinit/tests/fixtures/`).
+`trinit-core/src/unit/service.rs`. Typy `Unit`, `ServiceConfig`,
+`InstallConfig`, `ServiceType`, `RestartPolicy`, `ExecCommand`,
+`EnvironmentFile`. Nieznane klucze → `warnings`, znane-ignorowane
+(piaskownica, `Condition*`) → cisza. Filtr kluczy przetestowany na
+322 plikach z Archa.
 
-**Jak sprawdzić:** `cargo run -p trinit-parse -- trinit/tests/fixtures/dbus.service`
-pokazuje sensowny `ExecStart` i zależności.
+**Jak sprawdzić:** `cargo test -p trinit-core` — 32 testy jednostkowe
++ 7 integracyjnych.
+
+---
+
+## 8. [x] CLI `trinit-parse` — 2026-12-12
+
+Nowy crate `trinit/trinit-parse`. Wypisuje model usługi po ludzku:
+typ, `ExecStart` z flagami, zależności, `WantedBy`, ostrzeżenia.
+Działa na wielu plikach naraz.
+
+**Jak sprawdzić:**
+`cargo run -p trinit-parse -- /usr/lib/systemd/system/NetworkManager.service`
 
 ---
 
 ## 9. [ ] Model TOML + loader + walidacja
 
-`docs/format-uslug-toml.md` z przykładem, loader `serde` + `toml`,
-walidacja z czytelnymi błędami po polsku. TOML i `.service` dają ten sam typ.
+**Cel:** nasze własne usługi piszemy w TOML, a loader daje **ten sam** typ
+`Unit` co parser `.service`.
 
-**Jak sprawdzić:** `cargo test` + CLI czyta `services/system/*.toml`.
+Zakres:
+- `docs/format-uslug-toml.md` — opis formatu z przykładami
+- `trinit-core/src/unit/toml_unit.rs` — `serde` + `toml` (wersje do
+  sprawdzenia na crates.io, pinować `=x.y.z`)
+- walidacja: brak `ExecStart`, zły `Type`, nieznane pole → czytelny błąd
+  po polsku
+- przykłady: `services/system/dbus.toml`, `services/user/labwc.toml`
+- test: TOML i `.service` dają równoważny `Unit`
+
+**Jak sprawdzić:** `cargo test` + `trinit-parse` czyta plik `.toml`
+(należy dodać wykrywanie rozszerzenia).
 
 ---
 

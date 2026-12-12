@@ -16,6 +16,7 @@ members = [
     "trinit",
     "trinitd",
     "trinitctl",
+    "trinit-parse",
 ]
 
 [workspace.package]

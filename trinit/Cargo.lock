@@ -11,6 +11,13 @@ name = "trinit-core"
 version = "0.1.0"
 
 [[package]]
+name = "trinit-parse"
+version = "0.1.0"
+dependencies = [
+ "trinit-core",
+]
+
+[[package]]
 name = "trinitctl"
 version = "0.1.0"
 dependencies = [

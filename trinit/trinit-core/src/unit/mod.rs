@@ -5,3 +5,4 @@
 //! `Restart`, `After`...), a w etapie 3 — wczytywanie własnego formatu TOML.
 
 pub mod ini;
+pub mod service;

@@ -1,0 +1,9 @@
+[package]
+name = "trinit-parse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Narzędzie diagnostyczne: pokazuje, jak Trinit rozumie plik .service"
+
+[dependencies]
+trinit-core.workspace = true

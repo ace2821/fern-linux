@@ -450,4 +450,15 @@ mod tests {
         let ini = parse("[X-Custom.Section]\nA=1\n").unwrap();
         assert_eq!(ini.section_names(), vec!["X-Custom.Section"]);
     }
+
+    #[test]
+    fn dwabackslashe_na_koncu_zostawiaja_jeden_znak() {
+        // Linia kończy się dwoma backslashami: jeden „ucieka”, drugi
+        // zostaje w wartości. To nasze zachowanie — do porównania
+        // z systemd (wpis w docs/decyzje.md).
+        let ini = parse("[Service]\nExecStart=/bin/echo a\\\\\n  b\n").unwrap();
+        let value = ini.section("Service").unwrap().get("ExecStart").unwrap();
+        assert!(value.starts_with("/bin/echo a\\"), "wartość: {value:?}");
+        assert!(value.trim_end().ends_with('b'), "wartość: {value:?}");
+    }
 }

@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etap 0 ✅, etap 1 🔄 (parser INI gotowy, szlifowanie w toku), etap 2 — następny**.
+Stan na dziś: **etapy 0–2 ✅, etap 3 (TOML) następny**.
 
 ---
 
@@ -27,7 +27,7 @@ Stan na dziś: **etap 0 ✅, etap 1 🔄 (parser INI gotowy, szlifowanie w toku)
 
 ---
 
-## Etap 1 — Parser `.service`, część 1: format pliku 🔄
+## Etap 1 — Parser `.service`, część 1: format pliku ✅
 
 **Cel:** umiemy przeczytać plik `.service` tak, jak robi to systemd
 (przynajmniej strukturalnie).
@@ -52,7 +52,7 @@ i zwraca sensowne błędy po polsku.
 
 ---
 
-## Etap 2 — Parser `.service`, część 2: semantyka pól ⬜
+## Etap 2 — Parser `.service`, część 2: semantyka pól ✅
 
 **Cel:** z tekstu robimy model `Unit`, z którym da się pracować.
 
