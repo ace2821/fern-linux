@@ -1,0 +1,23 @@
+{
+    "logo": {
+        "type": "file-raw",
+        "source": "/usr/share/fern/fastfetch-ascii.txt"
+    },
+    "modules": [
+        "title",
+        "separator",
+        "os",
+        "host",
+        "kernel",
+        "uptime",
+        "packages",
+        "shell",
+        "de",
+        "wm",
+        "cpu",
+        "gpu",
+        "memory",
+        "disk",
+        "locale"
+    ]
+}

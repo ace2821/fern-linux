@@ -13,9 +13,13 @@ window#waybar {
 
 #custom-menu {
     background-color: #2563a8;
+    background-image: url("/usr/share/icons/hicolor/512x512/apps/fern-linux.png");
+    background-repeat: no-repeat;
+    background-position: 8px center;
+    background-size: 20px 20px;
     color: #ffffff;
     font-weight: bold;
-    padding: 0 14px;
+    padding: 0 14px 0 36px;
     margin: 4px 6px 4px 4px;
     border-radius: 6px;
 }

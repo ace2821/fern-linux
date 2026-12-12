@@ -20,12 +20,12 @@ cargo build --release -q --manifest-path trinit/Cargo.toml -p trinit -p trinitd 
 rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 
 # --- rootfs przez pacstrap (tylko raz; istnienie katalogu = gotowe) ---
-EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg)
+EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs)
 mkdir -p "$ROOT"
 if [ ! -d "$ROOT/usr/lib" ]; then
     echo "== pacstrap: base + linux + pakiety usług -> $ROOT (sudo, może potrwać) =="
     sudo pacstrap -c -G -M "$ROOT" base linux "${EXTRA_PKGS[@]}"
-elif [ ! -x "$ROOT/usr/bin/NetworkManager" ] || [ ! -x "$ROOT/usr/bin/greetd" ] || [ ! -x "$ROOT/usr/bin/labwc" ] || [ ! -x "$ROOT/usr/bin/Xwayland" ] || [ ! -x "$ROOT/usr/bin/fbgrab" ] || [ ! -x "$ROOT/usr/bin/pipewire" ] || [ ! -x "$ROOT/usr/bin/wireplumber" ] || [ ! -x "$ROOT/usr/bin/swaybg" ] || [ ! -d "$ROOT/usr/share/icons/Adwaita" ]; then
+elif [ ! -x "$ROOT/usr/bin/NetworkManager" ] || [ ! -x "$ROOT/usr/bin/greetd" ] || [ ! -x "$ROOT/usr/bin/labwc" ] || [ ! -x "$ROOT/usr/bin/Xwayland" ] || [ ! -x "$ROOT/usr/bin/fbgrab" ] || [ ! -x "$ROOT/usr/bin/pipewire" ] || [ ! -x "$ROOT/usr/bin/wireplumber" ] || [ ! -x "$ROOT/usr/bin/swaybg" ] || [ ! -d "$ROOT/usr/share/icons/Adwaita" ] || [ ! -x "$ROOT/usr/bin/fastfetch" ]; then
     echo "== Dosztukowuję brakujące pakiety usług (${EXTRA_PKGS[*]}) =="
     sudo pacman -S --root "$ROOT" --noconfirm --needed "${EXTRA_PKGS[@]}"
     # pacman w trybie --root pomija sysusers (brak /proc) — konta systemowe
@@ -55,7 +55,13 @@ sudo systemd-nspawn -D "$ROOT" usermod -aG seat,video greeter || true
 # Hasło roota WYŁĄCZNIE dla obrazu smoke QEMU (agetty już bez autologin).
 sudo systemd-nspawn -D "$ROOT" sh -c 'echo root:root | chpasswd' 
 sudo install -Dm644 -t "$ROOT/home/fern/.config/fern/services/" services/user/*.toml
-sudo install -Dm644 desktop/wallpaper/fern.png "$ROOT/home/fern/.config/fern/wallpaper.png"
+sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$ROOT/home/fern/.config/fern/wallpaper.jpg"
+sudo install -Dm644 branding/FernLinux-logo-512x512.png "$ROOT/usr/share/icons/hicolor/512x512/apps/fern-linux.png"
+sudo install -Dm644 branding/FernLinux-logo-512x512.png "$ROOT/usr/share/fern/logo.png"
+sudo install -Dm644 branding/fern-ascii-fastfetch.txt "$ROOT/usr/share/fern/fastfetch-ascii.txt"
+sudo install -Dm644 branding/fern-ascii-pfetch.txt "$ROOT/usr/share/fern/pfetch-ascii.txt"
+sudo install -Dm644 desktop/fastfetch/config.jsonc "$ROOT/home/fern/.config/fastfetch/config.jsonc"
+sudo install -Dm644 branding/fern-ascii-pfetch.txt "$ROOT/home/fern/.config/pfetch/ascii.txt"
 sudo install -Dm644 desktop/fuzzel/fuzzel.ini   "$ROOT/home/fern/.config/fuzzel/fuzzel.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$ROOT/home/fern/.config/gtk-3.0/settings.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$ROOT/home/fern/.config/gtk-4.0/settings.ini"
