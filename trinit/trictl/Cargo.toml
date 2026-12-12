@@ -1,0 +1,9 @@
+[package]
+name = "trictl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "trictl — sterowanie Trinitem (status, start, stop, poweroff)"
+
+[dependencies]
+# Na razie brak — `trictl` nie czyta jeszcze plików usług.

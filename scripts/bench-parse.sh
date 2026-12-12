@@ -42,5 +42,15 @@ for i in 1 2 3; do
     echo "  start trinit: $(( (end - start) / 1000 )) µs"
 done
 
+# Plan startu (graf + sortowanie) na tych samych plikach.
+if [ "${#files[@]}" -gt 1 ]; then
+    for i in 1 2 3; do
+        start=$(date +%s%N)
+        trinit/target/release/trinit-parse --plan "${files[@]}" >/dev/null
+        end=$(date +%s%N)
+        echo "  plan:         $(( (end - start) / 1000 )) µs"
+    done
+fi
+
 echo "Rozmiary:"
 stat -c '  %s B  %n' trinit/target/release/trinit trinit/target/release/trinit-parse

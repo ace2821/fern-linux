@@ -3,7 +3,7 @@
 # Trzy programy i jedna wspólna biblioteka:
 #   trinit      — PID 1 (etap 6)
 #   trinitd     — menedżer usług (etap 5)
-#   trinitctl   — narzędzie dla użytkownika (etap 5)
+#   trictl      — narzędzie dla użytkownika (etap 5)
 #   trinit-core — model usług, parsery (teraz)
 #
 # Uwaga dla kolejnych modeli: wersje zależności pinujemy dokładnie (=x.y.z).
@@ -15,7 +15,7 @@ members = [
     "trinit-core",
     "trinit",
     "trinitd",
-    "trinitctl",
+    "trictl",
     "trinit-parse",
 ]
 

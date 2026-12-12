@@ -1,33 +1,49 @@
 //! `trinit-parse` — narzędzie diagnostyczne.
 //!
-//! Pokazuje po ludzku, jak Trinit rozumie dany plik `.service`. Służy do
-//! sprawdzania parsera i do odpowiadania na pytanie „dlaczego ta usługa
-//! się nie uruchamia?”. Nic nie uruchamia i niczego nie zmienia.
-//!
-//! Użycie:
+//! Dwa tryby:
 //!
 //! ```text
-//! trinit-parse /usr/lib/systemd/system/NetworkManager.service
-//! trinit-parse plik1.service plik2.service
+//! trinit-parse <plik.service|plik.toml>   # pokaż, jak rozumiemy usługę
+//! trinit-parse --plan <katalog|pliki>     # pokaż fale startu
 //! ```
+//!
+//! Nic nie uruchamia i niczego nie zmienia. Nie wymaga uprawnień roota.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use trinit_core::graph;
 use trinit_core::unit::service::{Unit, DEFAULT_RESTART_SEC};
 
 /// Ile ostrzeżeń pokazujemy bez przewijania ekranu.
 const MAX_WARNINGS: usize = 15;
 
-fn main() {
-    let paths: Vec<String> = std::env::args().skip(1).collect();
+/// Ile brakujących nazw pokazujemy w planie.
+const MAX_MISSING: usize = 15;
 
-    if paths.is_empty() {
-        eprintln!("użycie: trinit-parse <plik.service> [kolejny plik...]");
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+
+    if args.is_empty() {
+        print_usage();
         std::process::exit(2);
     }
 
+    if args[0] == "--plan" {
+        let targets = &args[1..];
+        if targets.is_empty() {
+            eprintln!("użycie: trinit-parse --plan <katalog|pliki...>");
+            std::process::exit(2);
+        }
+        if let Err(message) = print_plan(targets) {
+            eprintln!("błąd: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     let mut errors = 0;
-    for (index, path) in paths.iter().enumerate() {
+    for (index, path) in args.iter().enumerate() {
         if index > 0 {
             println!();
         }
@@ -43,6 +59,117 @@ fn main() {
     if errors > 0 {
         std::process::exit(1);
     }
+}
+
+fn print_usage() {
+    println!("użycie:");
+    println!("  trinit-parse <plik.service|plik.toml>   # model jednej usługi");
+    println!("  trinit-parse --plan <katalog|pliki...>  # fale startu");
+}
+
+/// Wczytuje usługi z podanych ścieżek (pliki albo katalogi) i pokazuje plan.
+fn print_plan(targets: &[String]) -> Result<(), String> {
+    let files = collect_files(targets)?;
+
+    if files.is_empty() {
+        return Err("nie znaleziono plików .service ani .toml".to_string());
+    }
+
+    let mut units = Vec::new();
+    for file in &files {
+        match Unit::load_any(file) {
+            Ok(unit) => units.push(unit),
+            Err(error) => return Err(format!("{}: {error}", file.display())),
+        }
+    }
+
+    let plan = graph::build_plan(&units).map_err(|error| error.to_string())?;
+
+    println!(
+        "Plan startu: {} usług w {} falach",
+        plan.unit_count(),
+        plan.waves.len()
+    );
+
+    for (index, wave) in plan.waves.iter().enumerate() {
+        println!();
+        println!("Fala {} (równolegle, {}):", index + 1, wave.len());
+        for name in wave {
+            println!("  {name}");
+        }
+    }
+
+    if !plan.warnings.is_empty() {
+        println!();
+        println!("Ostrzeżenia ({}):", plan.warnings.len());
+        for warning in plan.warnings.iter().take(MAX_WARNINGS) {
+            println!("  - {warning}");
+        }
+        if plan.warnings.len() > MAX_WARNINGS {
+            println!("  ... i {} więcej", plan.warnings.len() - MAX_WARNINGS);
+        }
+    }
+
+    if !plan.missing.is_empty() {
+        println!();
+        println!(
+            "Nieznane nazwy ({}) — pomijam je w grafie:",
+            plan.missing.len()
+        );
+        for name in plan.missing.iter().take(MAX_MISSING) {
+            println!("  - {name}");
+        }
+        if plan.missing.len() > MAX_MISSING {
+            println!("  ... i {} więcej", plan.missing.len() - MAX_MISSING);
+        }
+    }
+
+    Ok(())
+}
+
+/// Zbiera pliki usług z argumentów. Katalogi są czytane płytko (bez
+/// podkatalogów), wystarczająco dla `/usr/lib/systemd/system`.
+fn collect_files(targets: &[String]) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+
+    for target in targets {
+        let path = Path::new(target);
+        if path.is_dir() {
+            collect_from_dir(path, &mut files)?;
+        } else if path.is_file() {
+            files.push(path.to_path_buf());
+        } else {
+            return Err(format!(
+                "nie ma takiego pliku ani katalogu: {}",
+                path.display()
+            ));
+        }
+    }
+
+    Ok(files)
+}
+
+/// Czyta katalog i podkatalogi (np. `services/system`, `services/user`).
+fn collect_from_dir(dir: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("nie mogę czytać {}: {error}", dir.display()))?;
+
+    for entry in entries.filter_map(|entry| entry.ok()) {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_from_dir(&path, files)?;
+        } else if is_unit_file(&path) {
+            files.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn is_unit_file(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("service") | Some("toml")
+    )
 }
 
 fn print_unit(unit: &Unit) {

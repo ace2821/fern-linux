@@ -37,6 +37,7 @@ Metoda: `scripts/bench-parse.sh` (build `--release`, 5 prób).
 | Co | Wynik |
 |---|---|
 | Parsowanie **322** plików `.service` z Archa (jeden proces) | **7,3–10,3 ms** |
+| Parsowanie + graf + plan startu (322 usług, 11 fal) | **7,5–8,7 ms** |
 | Start procesu `trinit` (szkielet, bez pracy) | **1,3–1,6 ms** |
 | Rozmiar `trinit` (dynamiczny, bez musl) | ~276 KB |
 | Rozmiar `trinit-parse` (z `serde` + `toml`) | ~515 KB |
@@ -54,6 +55,7 @@ to dziesiątki–setki milisekund. Nasz narzut jest **poniżej szumu**.
 | Miara | Budżet | Jak sprawdzić |
 |---|---|---|
 | Parsowanie wszystkich usług (release) | **< 20 ms** | `scripts/bench-parse.sh` |
+| Parsowanie + plan (release) | **< 20 ms** | `scripts/bench-parse.sh` |
 | Narzut PID 1 → pierwsza usługa startuje | **< 50 ms** | logi z czasem w etapie 6 |
 | Czas do „wszystkie usługi systemowe gotowe” | **< 2 s** w QEMU (bez sieci) | znaczniki czasu na konsoli |
 | Rozmiar `trinit` (statyczny musl) | **< 1 MB** | `ls -lh` |

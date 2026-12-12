@@ -11,6 +11,12 @@ osobno i **nigdy ich nie modyfikujemy** — TOML jest tylko dla usług PlateOS.
 | `/etc/plateos/services/` | root | nadpisania administratora (mają priorytet) |
 | `~/.config/plateos/services/` | użytkownik | usługi sesji (`trinit --user`) |
 
+## Nazwa usługi
+
+Nazwa bierze się z nazwy pliku: `dbus.toml` → `dbus.service`.
+Dzięki temu `After = ["dbus.service"]` w innym pliku trafia w tę usługę,
+tak samo jak w plikach z pakietów Archa.
+
 ## Przykład (minimum)
 
 ```toml
@@ -51,7 +57,7 @@ WantedBy = ["multi-user.target"]
 
 | Pole | Typ | Znaczenie |
 |---|---|---|
-| `Description` | tekst | opis dla człowieka, np. w `trinitctl status` |
+| `Description` | tekst | opis dla człowieka, np. w `trictl status` |
 | `After` | lista tekstów | uruchom **po** tych usługach (tylko kolejność) |
 | `Before` | lista tekstów | uruchom **przed** tymi usługami |
 | `Requires` | lista tekstów | twarda zależność: jeśli tamta padnie, ta też jest zatrzymana |

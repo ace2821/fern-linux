@@ -36,7 +36,7 @@ workspace Cargo):
 |-------------|------------------------------------------------------------------------|
 | `trinit`    | PID 1. Tylko: montuje systemy plików, zbiera zombie, łapie sygnały wyłączenia, pilnuje `trinitd`. Nic więcej. |
 | `trinitd`   | Menedżer usług. Odpala usługi równolegle według zależności, restartuje, loguje, zatrzymuje przy wyłączeniu. |
-| `trinitctl` | Małe narzędzie dla użytkownika: `status`, `start`, `stop`, `poweroff`, `reboot`. Rozmawia z `trinitd` przez gniazdo Unix w `/run/trinit/`. |
+| `trictl` | Małe narzędzie dla użytkownika: `status`, `start`, `stop`, `restart`, `poweroff`, `reboot`. Rozmawia z `trinitd` przez gniazdo Unix w `/run/trinit/`. |
 
 Dlaczego dwa procesy (PID 1 osobno, menedżer osobno)?
 Bo PID 1 **nie może zginąć** — jeśli padnie, jądro Linuksa wpada w panic.
@@ -62,6 +62,10 @@ Format usług:
    **Adnotacje** (patrz punkt 15). Jedyny wyjątek: coś jest
    nieodwracalne i grozi utratą danych (formatowanie dysku, `rm -rf`,
    nadpisanie pracy użytkownika) — wtedy pytasz.
+0a. **Projekt komend konsultujesz z właścicielem.** Gdy dodajesz albo
+   zmieniasz komendę (nazwa, flagi, output), zadaj **jedno** pytanie
+   z 2–3 wariantami i rekomendacją. To jedyny wyjątek od zasady 0.
+   Ustalone komendy są w `docs/komendy.md` — nie zmieniaj ich bez pytania.
 1. **Jeden etap = jedna mała, działająca rzecz.** Najpierw plan etapu
    w maks. 10 punktach, potem **czekasz na "ok"** właściciela. To jedyny
    moment, w którym czekasz. Chcesz zacząć kolejny etap — znowu plan + "ok".
@@ -109,7 +113,7 @@ PlateOS/
 ├── TODO.md              # najbliższe 10 zadań (max 1 sesja każde)
 ├── docs/                # decyzje, formaty, notatki techniczne
 ├── trinit/              # kod Rusta
-│   ├── Cargo.toml       # workspace: trinit, trinitd, trinitctl
+│   ├── Cargo.toml       # workspace: trinit, trinitd, trictl, trinit-parse
 │   ├── src/
 │   └── tests/           # testy integracyjne + fixtures .service
 ├── services/

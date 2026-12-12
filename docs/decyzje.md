@@ -8,7 +8,7 @@ Format: data, decyzja, powód, ewentualne ryzyko.
 
 ## 2026-12-12 — Trinit to trzy binarki w jednym workspace
 
-**Decyzja:** `trinit` (PID 1), `trinitd` (menedżer), `trinitctl` (narzędzie),
+**Decyzja:** `trinit` (PID 1), `trinitd` (menedżer), `trictl` (narzędzie),
 wspólna biblioteka `trinit-core`.
 
 **Powód:** PID 1 nie może zginąć — jeśli padnie, jądro robi panic. Mały PID 1
@@ -233,3 +233,66 @@ Budżety i metoda w `docs/wydajnosc.md`, pomiar: `scripts/bench-parse.sh`.
 
 **Powód:** bez liczby „szybki” nic nie znaczy. Od teraz każda zmiana
 w parserze ma być porównana z tą tabelą.
+
+---
+
+## 2026-12-12 — Narzędzie nazywa się `trictl` (decyzja właściciela)
+
+**Decyzja:** binarka `trictl`, komendy `status`, `start`, `stop`, `restart`,
+`poweroff`, `reboot`. Styl podobny do `systemctl`, ale bez udawania systemd.
+
+**Powód:** właściciel wybrał tę nazwę. Zapisane w `docs/komendy.md`.
+Zmiana wymaga jego zgody (zasada 0a w AGENTS.md).
+
+**Uwaga:** katalog `trinit/trictl/` i crate `trictl`; stara nazwa
+`trinitctl` nie występuje już w repo.
+
+---
+
+## 2026-12-12 — Nazwa usługi TOML = nazwa pliku + `.service`
+
+**Decyzja:** `dbus.toml` → `dbus.service`.
+
+**Powód:** w grafie zależności i w plikach z pakietów usługi nazywają się
+`*.service`. Bez tego `After = ["dbus.service"]` w TOML-u nie trafiał
+w `dbus.toml` (wyszło na pierwszym uruchomieniu `--plan`).
+
+---
+
+## 2026-12-12 — Kolejność tylko z `After`/`Before`
+
+**Decyzja:** `Requires=` i `Wants=` **nie** tworzą krawędzi kolejności.
+`Requires` to informacja o twardej zależności (użyje jej menedżer w etapie 5),
+`Wants` o miękkiej.
+
+**Powód:** tak działa systemd. „Uproszczenie”, w którym `Requires` wymusza
+kolejność, byłoby kuszące, ale fałszywe — usługa może startować równolegle
+i dopiero po jej awarii zależne są zatrzymywane. Zgodność z systemd oznacza,
+że pliki z pakietów zachowują się tak, jak przewidział ich autor.
+
+**Test:** `requires_i_wants_nie_wymuszaja_kolejnosci`.
+
+---
+
+## 2026-12-12 — Cykl = błąd, brakująca nazwa = informacja
+
+**Decyzja:** cykl w `After`/`Before` przerywa planowanie z listą usług
+w cyklu. Brakujące `.socket`/`.target`/`.mount` trafiają do `missing`
+i nie blokują startu.
+
+**Powód:** cykl to błąd w plikach, którego nie da się sensownie rozwiązać
+automatycznie — lepiej pokazać go wprost. Braki są normalne w 0.1, bo
+czytamy tylko `.service`.
+
+**Skutek:** `--plan /usr/lib/systemd/system` daje 322 usługi, 11 fal,
+kilkadziesiąt brakujących nazw (głównie `.socket`).
+
+---
+
+## 2026-12-12 — Plan jest deterministyczny
+
+**Decyzja:** w obrębie fali nazwy sortowane alfabetycznie; graf oparty
+o `BTreeMap`/`BTreeSet`.
+
+**Powód:** dwa booty z tymi samymi plikami mają wyglądać tak samo.
+`HashMap` dawałby losową kolejność i utrudniał porównywanie logów.

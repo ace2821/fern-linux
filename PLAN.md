@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–3 ✅, etap 4 (graf zależności) następny**.
+Stan na dziś: **etapy 0–4 ✅, etap 5 (menedżer usług) następny**.
 
 ---
 
@@ -115,7 +115,7 @@ WantedBy = ["multi-user.target"]
 
 ---
 
-## Etap 4 — Graf zależności i plan startu ⬜
+## Etap 4 — Graf zależności i plan startu ✅
 
 **Cel:** wiemy, w jakiej kolejności i co można odpalać równolegle.
 
@@ -148,7 +148,7 @@ WantedBy = ["multi-user.target"]
 - `Restart=no|on-failure|always`, `RestartSec`, limit restartów (żeby nie
   zapętlić się w nieskończoność)
 - Logi do `/run/trinit/log/<usługa>.log` + konsola
-- `trinitctl stop/status` przez gniazdo Unix
+- `trictl stop/status` przez gniazdo Unix
 
 **Test:** uruchamiamy na hoście z usługami-atrapami (`/bin/sleep`, skrypt
 wypisujący tekst). Sprawdzamy: równoległość, restart po `kill`, `oneshot`.
@@ -179,7 +179,7 @@ ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.
 - Skrypt `scripts/qemu/run.sh` (obraz z `build/root`, boot przez `-kernel`)
 
 **Test:** QEMU, `-append "... console=ttyS0 init=/usr/bin/trinit"`.
-Na konsoli: komunikaty montowania, `trinitd` startuje, `trinitctl poweroff`
+Na konsoli: komunikaty montowania, `trinitd` startuje, `trictl poweroff`
 wyłącza maszynę czysto.
 
 **Budżet wydajności (patrz `docs/wydajnosc.md`):** PID 1 → pierwsza usługa
@@ -308,7 +308,7 @@ kilka pakietów. To etap na osobną sesję (albo dwie) i dużo cierpliwości.
 - Montowania (`.mount`, `.automount`)
 - `tmpfiles`/`sysusers` w Trinicie
 - Własny dziennik zdarzeń (zamiast journala)
-- `trinitctl` z ładniejszym `status`
+- `trictl` z ładniejszym `status`
 - Aktualizacje systemu, instalator
 
 ---

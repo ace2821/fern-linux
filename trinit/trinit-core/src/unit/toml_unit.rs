@@ -373,11 +373,20 @@ fn quote(value: &str) -> String {
 }
 
 /// Nazwa jednostki z nazwy pliku.
+///
+/// `dbus.toml` → `dbus.service`, bo w grafie zależności i w `.service`
+/// z pakietów usługi nazywają się `*.service`. Dzięki temu
+/// `After = ["dbus.service"]` w TOML-u trafia w usługę `dbus.toml`.
 fn unit_name_from_path(path: &Path) -> String {
-    path.file_name()
+    let stem = path
+        .file_stem()
         .and_then(|n| n.to_str())
-        .unwrap_or("nieznana.toml")
-        .to_string()
+        .unwrap_or("nieznana");
+    if stem.ends_with(".service") {
+        stem.to_string()
+    } else {
+        format!("{stem}.service")
+    }
 }
 
 #[cfg(test)]

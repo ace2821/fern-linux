@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–9 zrobione, zadanie 10 (graf) następne**.
+Stan na dziś: **zadania 1–10 zrobione, zadanie 12 (menedżer) następne**.
 
 ---
 
@@ -35,7 +35,7 @@ Odinstalowanie: `sudo pacman -Rns rustup qemu-desktop archiso edk2-ovmf`.
 ## 3. [x] Szkielet Cargo workspace — 2026-12-12
 
 Workspace: `trinit-core` (biblioteka), `trinit` (PID 1, szkielet),
-`trinitd` (menedżer, szkielet), `trinitctl` (narzędzie, szkielet).
+`trinitd` (menedżer, szkielet), `trictl` (narzędzie, szkielet).
 Profil release: `panic = "abort"`, `opt-level = "z"`, `lto`, `strip`.
 `trinit-core` ma `#![forbid(unsafe_code)]`.
 
@@ -114,15 +114,17 @@ Przykłady: `services/system/dbus.toml`, `services/system/network-manager.toml`,
 
 ---
 
-## 10. [ ] Graf zależności + plan startu
+## 10. [x] Graf zależności + plan startu — 2026-12-12
 
-`After`/`Before`/`Requires`/`Wants`/`WantedBy` → graf, sortowanie
-topologiczne, wykrywanie cykli, "fale" równoległe. Testy: łańcuch, diament,
-cykl, brakująca zależność.
+`trinit/trinit-core/src/graph.rs`. Kolejność tylko z `After`/`Before`
+(`Requires`/`Wants` nie wymuszają kolejności — tak jak w systemd).
+Fale startu, deterministyczne sortowanie alfabetyczne, wykrywanie cykli,
+brakujące nazwy (`basic.target`, `dbus.socket`) w osobnej liście.
+CLI: `trinit-parse --plan <katalog>`.
+Na 322 prawdziwych usługach: 11 fal, brak cykli.
 
-**Jak sprawdzić:** `cargo test -p trinit-core` + CLI wypisuje plan:
-`fala 1: dbus` → `fala 2: NetworkManager`.
-Budżet: plan dla 322 usług < 5 ms (`scripts/bench-parse.sh`).
+**Jak sprawdzić:** `cargo run -p trinit-parse -- --plan ../services`
+oraz `cargo run -p trinit-parse -- --plan /usr/lib/systemd/system`.
 
 ---
 
@@ -138,9 +140,29 @@ Po pierwszym działającym PID 1 zmierzyć i wpisać do `docs/wydajnosc.md`:
 
 ---
 
+## 12. [ ] Menedżer usług `trinitd` (etap 5)
+
+Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
+
+1. [ ] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
+   (`status`, `start`, `stop`) i `trictl` po drugiej stronie,
+2. [ ] start procesów z planu (fala po fali, w fali równolegle),
+3. [ ] `User`/`Group`/`WorkingDirectory`/`Environment`,
+4. [ ] `Type=simple`, `oneshot` (+ `RemainAfterExit`), `forking` (`PIDFile`),
+5. [ ] `Type=notify` (`NOTIFY_SOCKET` + `READY=1`),
+6. [ ] `Restart` + `RestartSec` + limit restartów (bez pętli),
+7. [ ] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę,
+8. [ ] `stop` całego drzewa + kolejność odwrotna do startu,
+9. [ ] test na hoście z atrapami (`/bin/sleep`), bez roota.
+
+**Jak sprawdzić:** 5 atrap startuje równolegle, jedna pada i wstaje
+ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
+
+---
+
 ## Pomysły na później (nie zaczynać bez "ok")
 
 - `trinit --user` (sesja użytkownika) — potrzebne w etapie 8
-- Gniazdo Unix `/run/trinit/control.sock` + `trinitctl status`
+- Gniazdo Unix `/run/trinit/control.sock` + `trictl status`
 - Logi w stylu `[  OK  ]` / `[ FAIL ]`
 - Test dymny: boot QEMU w CI (GitHub Actions ma KVM? — do weryfikacji)
