@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1 zrobione, 2 do zrobienia (czeka na zgodę)**.
+Stan na dziś: **zadania 1–4 zrobione, zadanie 5 następne**.
 
 ---
 
@@ -17,53 +17,55 @@ repozytorium git.
 
 ---
 
-## 2. [ ] Doinstalować narzędzia (wymaga zgody właściciela)
+## 2. [x] Doinstalować narzędzia — 2026-12-12
 
-Bez tego nie ruszymy etapów 5+. Proponowane polecenia (Arch):
+Zainstalowane: `rustup` (Rust 1.100.1, stable), `qemu-desktop`, `archiso`,
+`edk2-ovmf` (QEMU/archiso — patrz adnotacja w commicie etapu 1; jeśli
+któryś pakiet się nie pobrał, powtórz:
+`sudo pacman -S --needed qemu-desktop archiso edk2-ovmf`).
 
-```bash
-sudo pacman -S --needed rustup qemu-full archiso edk2-ovmf
-rustup default stable
-rustup target add x86_64-unknown-linux-musl
-```
+**Jak sprawdzić:** `cargo --version` → `cargo 1.100.1`;
+`qemu-system-x86_64 --version`; `mkarchiso -v --help` (pierwsze linie bez błędu).
 
-**Jak sprawdzić:** `cargo --version`, `qemu-system-x86_64 --version`,
-`mkarchiso -v --help` (pierwsze linie bez błędu).
-
-**Uwaga:** to zmienia system poza folderem projektu → **czekamy na zgodę**.
+**Uwaga:** instalacja wyszła poza folder projektu (za zgodą właściciela).
+Odinstalowanie: `sudo pacman -Rns rustup qemu-desktop archiso edk2-ovmf`.
 
 ---
 
-## 3. [ ] Szkielet Cargo workspace
+## 3. [x] Szkielet Cargo workspace — 2026-12-12
 
-Trzy puste binarki: `trinit` (PID 1), `trinitd` (menedżer), `trinitctl`.
-Wspólna biblioteka `trinit-core` na model usług i parser.
-Ustawienia workspace: edition 2021, `panic = "abort"` dla release,
-profil release `opt-level = "z"`, `strip = true`.
-Na końcu: `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`.
+Workspace: `trinit-core` (biblioteka), `trinit` (PID 1, szkielet),
+`trinitd` (menedżer, szkielet), `trinitctl` (narzędzie, szkielet).
+Profil release: `panic = "abort"`, `opt-level = "z"`, `lto`, `strip`.
+`trinit-core` ma `#![forbid(unsafe_code)]`.
 
-**Jak sprawdzić:** `cargo run -p trinit -- --help` wypisuje "Trinit 0.1".
+**Jak sprawdzić:** `cargo run -p trinit` wypisuje "Trinit 0.1 — PID 1 (szkielet)".
 
 ---
 
-## 4. [ ] Parser INI: sekcje, klucze, komentarze
+## 4. [x] Parser INI: sekcje, klucze, komentarze — 2026-12-12
 
 Plik `trinit/trinit-core/src/unit/ini.rs`. Obsługa `[Sekcja]`, `klucz=wartość`,
-komentarzy `#` i `;`, pustych linii, wielu wystąpień klucza.
-Testy jednostkowe (min. 8 przypadków).
+komentarzy `#` i `;`, pustych linii, wielu wystąpień klucza, końców linii
+CRLF. 14 testów jednostkowych + 2 integracyjne na prawdziwych plikach Archa.
 
-**Jak sprawdzić:** `cargo test -p trinit-core` — zielone.
+**Jak sprawdzić:** `cd trinit && cargo test` — 16 testów zielonych.
+Dodatkowo: `target/debug/trinitctl parse <plik.service>` na 313 plikach
+z `/usr/lib/systemd/system/` — 0 błędów.
 
 ---
 
 ## 5. [ ] Parser INI: kontynuacja linii i wartości
 
-Obsługa `\` na końcu linii (łączenie), białych znaków wokół `=`,
-wartości w cudzysłowach, pustego `Klucz=` (reset listy w systemd).
-Testy z fixtures.
+**Status:** kontynuacja linii i cytowanie w wartościach są już zrobione
+w zadaniu 4 (łączenie `\` jednym odstępem, testy). Zostaje:
+- upewnić się, że wartości z `\` w środku (np. `ExecStart=/bin/sh -c "a \\"`)
+  nie psują parsowania — dopisać przypadek testowy,
+- udokumentować w `docs/decyzje.md` zachowanie dla linii kończącej się
+  dwoma backslashami (`\\` na końcu to też kontynuacja — sprawdzić, jak
+  zachowuje się systemd, i opisać).
 
-**Jak sprawdzić:** `cargo test -p trinit-core` + test na prawdziwym
-`/usr/lib/systemd/system/dbus.service`.
+**Jak sprawdzić:** `cargo test -p trinit-core` + wpis w `docs/decyzje.md`.
 
 ---
 

@@ -1,0 +1,101 @@
+# Decyzje techniczne (dziennik)
+
+Tu zapisujemy **dlaczego** coś jest zrobione tak, a nie inaczej. Każdy model
+AI, który tu trafi, powinien przeczytać ten plik przed zmianą architektury.
+Format: data, decyzja, powód, ewentualne ryzyko.
+
+---
+
+## 2026-12-12 — Trinit to trzy binarki w jednym workspace
+
+**Decyzja:** `trinit` (PID 1), `trinitd` (menedżer), `trinitctl` (narzędzie),
+wspólna biblioteka `trinit-core`.
+
+**Powód:** PID 1 nie może zginąć — jeśli padnie, jądro robi panic. Mały PID 1
+jest łatwy do przejrzenia. Menedżer żyje jako proces potomny, więc jego błąd
+nie zabija systemu, a PID 1 może go zrestartować.
+
+**Ryzyko:** dwa procesy muszą się dogadać (sygnały + gniazdo). To dodatkowa
+złożoność, ale mniejsza niż "wszystko w PID 1".
+
+---
+
+## 2026-12-12 — `trinit-core` bez `unsafe` i bez uruchamiania procesów
+
+**Decyzja:** `#![forbid(unsafe_code)]` w bibliotece; parsery są czystymi
+funkcjami tekst → struktura.
+
+**Powód:** parser da się przetestować na zwykłym komputerze, bez QEMU i bez
+ryzyka. `unsafe` zostaje w `trinit` (etap 6), gdzie jest naprawdę potrzebne.
+
+---
+
+## 2026-12-12 — Kontynuacja linii `\` jest sklejana jednym odstępem
+
+**Decyzja:** `ExecStart=/bin/echo jeden \` + `dwa` daje
+`/bin/echo jeden  dwa` (dwie spacje, bo jedna pochodzi z końca linii,
+druga z naszej reguły).
+
+**Powód:** systemd robi to podobnie; dla dzielenia na argumenty liczba
+spacji nie ma znaczenia. Prostsze niż dokładne odtwarzanie oryginalnych
+odstępów.
+
+**Ryzyko:** jeśli kiedyś będziemy porównywać wartości znak po znaku
+z systemd, mogą wyjść różnice w spacjach. Dla naszych celów bez znaczenia.
+
+---
+
+## 2026-12-12 — Podział wpisu na **pierwszym** `=`
+
+**Decyzja:** `Environment=A=B` → klucz `Environment`, wartość `A=B`.
+
+**Powód:** tak robi systemd. Podział na ostatnim `=` psułby wartości.
+
+---
+
+## 2026-12-12 — Klucz przed pierwszą sekcją to błąd
+
+**Decyzja:** `Description=x` bez `[Unit]` → błąd z numerem linii.
+
+**Powód:** w plikach z pakietów Archa to się nie zdarza (sprawdzone na 313
+plikach), a cichy wpis "donikąd" maskowałby literówki.
+
+**Ryzyko:** gdyby jakiś egzotyczny pakiet tak miał, trzeba będzie poluzować.
+
+---
+
+## 2026-12-12 — Parser toleruje nieznane klucze
+
+**Decyzja:** parser struktury nie zna żadnych nazw kluczy, więc wszystko
+przechodzi. Warstwa wyżej (etap 2) zapisze nieznane pola jako "nierozpoznane"
+zamiast wywalać usługę.
+
+**Powód:** pliki systemd mają dziesiątki dyrektyw (`ProtectSystem`,
+`BindsTo`, `LimitNOFILE`...). Init, który się na nich wywala, jest bezużyteczny.
+
+---
+
+## 2026-12-12 — Uruchamianie `dbus-broker`, nie `dbus-daemon`
+
+**Decyzja:** w etapie 7 startujemy `dbus-broker-launch --scope system --audit`
+z własnego TOML-a.
+
+**Powód:** Arch w 2026 używa `dbus-broker` (sprawdzone w
+`/usr/lib/systemd/system/dbus.service`). Plik z pakietu zakłada aktywację
+gniazdem (`Requires=dbus.socket`, `Type=notify-reload`), której w 0.1 nie ma.
+
+**Ryzyko:** broker może wymagać katalogów/uprawnień, które normalnie tworzy
+systemd. Jeśli będzie problem — fallback na klasyczny `dbus-daemon --system`.
+
+---
+
+## 2026-12-12 — `Type=dbus` w 0.1 traktujemy jak `simple`
+
+**Decyzja:** NetworkManager i bluetooth mają `Type=dbus` + `BusName=`.
+W 0.1 nie czekamy wiernie na zajęcie nazwy w busie.
+
+**Powód:** pełna semantyka wymaga rozmowy z D-Bus, co jest osobnym projektem.
+Uproszczenie zapisane w AGENTS.md (pułapka 12).
+
+**Ryzyko:** usługa może być uznana za "gotową" za wcześnie. W praktyce
+`NetworkManager --no-daemon` i tak startuje szybko.

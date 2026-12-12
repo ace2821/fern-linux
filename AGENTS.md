@@ -56,8 +56,15 @@ Format usług:
 
 ## 3. Zasady twarde (nie łam ich, nawet jeśli "tak byłoby szybciej")
 
+0. **NIE ZADAWAJ PYTAŃ.** Właściciel nie chce blokujących pytań typu
+   "czy mogę?", "który wariant wolisz?", "czy zainstalować?". Podejmuj
+   rozsądną decyzję sam, zrób robotę i na końcu odpowiedzi dodaj sekcję
+   **Adnotacje** (patrz punkt 15). Jedyny wyjątek: coś jest
+   nieodwracalne i grozi utratą danych (formatowanie dysku, `rm -rf`,
+   nadpisanie pracy użytkownika) — wtedy pytasz.
 1. **Jeden etap = jedna mała, działająca rzecz.** Najpierw plan etapu
-   w maks. 10 punktach, potem **czekasz na "ok"** właściciela. Dopiero wtedy kod.
+   w maks. 10 punktach, potem **czekasz na "ok"** właściciela. To jedyny
+   moment, w którym czekasz. Chcesz zacząć kolejny etap — znowu plan + "ok".
 2. **Nie pisz całego systemu naraz.** Żadnych "przy okazji dorzucę timery".
 3. **Nie usuwaj plików**, nie rób `rm -rf`, `mkfs`, `dd` na dyskach, nie
    ruszaj partycji, bootloaderów ani niczego poza `/home/oliwier/PlateOS`.
@@ -83,6 +90,13 @@ Format usług:
 13. Nie commituj sekretów, haseł, kluczy, obrazów VM (`build/` jest
     w `.gitignore`).
 14. Jeśli coś może zepsuć system właściciela — **napisz to wprost przed kodem**.
+15. **Każdą odpowiedź kończ sekcją `## Adnotacje`.** W niej, zwięźle:
+    - **Zdecydowałem:** co wybrałem sam i dlaczego (jedno zdanie każde),
+    - **Ryzyko:** co może pójść nie tak i jak to cofnąć,
+    - **Do weryfikacji:** czego nie jestem pewien (wersja biblioteki,
+      zachowanie pakietu) i gdzie to sprawdzić,
+    - **Twoja decyzja, jeśli chcesz inaczej:** co zmienić, jeśli się nie zgadzasz.
+    Adnotacje są dla człowieka — pisz po polsku, bez żargonu.
 
 ---
 
@@ -175,10 +189,12 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
    zwykłych procesów). Trzeba jawnie zainstalować handlery `SIGTERM`,
    `SIGINT`, `SIGCHLD`. Samo `signal_hook` bez tego nie wystarczy — trzeba
    wiedzieć, że domyślne zachowanie jest inne.
-3. **`dbus.service` w Archu używa aktywacji gniazdem** (`dbus.socket`).
-   W etapie 0.1 uruchamiamy `dbus-daemon --system --nofork` z własnego
-   TOML-a, a aktywację gniazd robimy później. Inaczej "dbus nie wstaje"
-   i pół godziny szukania.
+3. **`dbus.service` w Archu to `dbus-broker`, nie `dbus-daemon`.**
+   Plik z pakietu ma `Requires=dbus.socket`, `Sockets=dbus.socket` i
+   `Type=notify-reload` — czyli zakłada aktywację gniazdem, której w 0.1
+   nie mamy. Dlatego w 0.1 uruchamiamy `dbus-broker-launch --scope system
+   --audit` bezpośrednio z własnego TOML-a (albo klasyczny `dbus-daemon`,
+   jeśli broker sprawi problem). Aktywację gniazd robimy w etapie 12.
 4. **Wiele pakietów linkuje do `libsystemd.so`** (dbus, NetworkManager,
    polkit). Dlatego **nie usuwamy pakietu `systemd-libs`**. Podmieniamy
    tylko pakiet `systemd` (program init) własnym pakietem `trinit`, który
@@ -202,6 +218,23 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
 11. **Kolejność startu**: `After=` to tylko kolejność, `Requires=` to twarda
     zależność (błąd zatrzymuje), `Wants=` to miękka (błąd nie zatrzymuje).
     Mylenie tych trzech to najczęstszy błąd w initach.
+12. **`Type=dbus`** (ma go NetworkManager i bluetooth) znaczy "usługa jest
+    gotowa, gdy pojawi się nazwa w systemowym busie" (`BusName=`).
+    W 0.1 nie implementujemy tego wiernie — traktujemy jak `simple`
+    i (opcjonalnie) czekamy na nazwę w busie. Bez tego usługa wygląda
+    na "wisi w uruchamianiu". Wpisz to jako uproszczenie, nie udawaj,
+    że działa pełna semantyka.
+13. **Pakiety systemd mają dużo kluczy, których nie znamy** (`BindsTo`,
+    `Conflicts`, `ConditionPathIsDirectory`, dyrektywy piaskownicy typu
+    `ProtectSystem`). Parser **musi je ignorować**, nie wywalać się.
+    `Condition*` w 0.1 pomijamy (usługa startuje mimo warunku) — świadome
+    uproszczenie, do zrobienia później.
+14. **Wiele usług ma `WantedBy=` na targety, których nie mamy**
+    (`bluetooth.target`, `network-online.target`). Brak targetu nie może
+    wywalić startu — traktujemy go jak pusty cel.
+15. **Nie modyfikuj fixture'ów z pakietów.** Kopie w
+    `trinit/trinit-core/tests/fixtures/` są tylko do odczytu; zmiana
+    pliku zmienia testy i maskuje błędy.
 
 ---
 
@@ -216,6 +249,7 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
 7. Propozycja commita (po polsku, tryb rozkazujący, np.
    `trinit: dodaj parser sekcji plików .service`).
 8. Aktualizacja `TODO.md`.
+9. Sekcja **`## Adnotacje`** na końcu odpowiedzi (zasada 15).
 
 ---
 

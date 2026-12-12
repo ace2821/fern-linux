@@ -1,0 +1,9 @@
+[package]
+name = "trinitd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Menedżer usług Trinita — uruchamia i pilnuje usług według zależności"
+
+[dependencies]
+# trinit-core dojdzie, gdy będzie używane (etapy 5-6).

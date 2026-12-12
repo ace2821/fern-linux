@@ -1,0 +1,9 @@
+[package]
+name = "trinitctl"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Narzędzie do sterowania Trinitem: status, start, stop, poweroff"
+
+[dependencies]
+trinit-core.workspace = true

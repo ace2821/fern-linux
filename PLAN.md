@@ -5,11 +5,11 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etap 0 — zrobione, etap 1 — następny**.
+Stan na dziś: **etap 0 ✅, etap 1 🔄 (parser INI gotowy, szlifowanie w toku), etap 2 — następny**.
 
 ---
 
-## Etap 0 — Fundamenty: repo, dokumenty, narzędzia ⬜
+## Etap 0 — Fundamenty: repo, dokumenty, narzędzia ✅
 
 **Cel:** mamy miejsce na pracę i wiemy, czym budować.
 
@@ -27,7 +27,7 @@ Stan na dziś: **etap 0 — zrobione, etap 1 — następny**.
 
 ---
 
-## Etap 1 — Parser `.service`, część 1: format pliku ⬜
+## Etap 1 — Parser `.service`, część 1: format pliku 🔄
 
 **Cel:** umiemy przeczytać plik `.service` tak, jak robi to systemd
 (przynajmniej strukturalnie).

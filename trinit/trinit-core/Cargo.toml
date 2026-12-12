@@ -1,0 +1,8 @@
+[package]
+name = "trinit-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wspólna biblioteka Trinita: model usług i parsery plików jednostek"
+
+[dependencies]

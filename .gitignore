@@ -1,6 +1,6 @@
 # Artefakty budowania, obrazy VM, ISO — nie commitujemy
 /build/
-/target/
+/trinit/target/
 *.qcow2
 *.iso
 *.img

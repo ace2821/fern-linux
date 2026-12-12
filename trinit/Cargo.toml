@@ -1,0 +1,36 @@
+# Workspace Cargo dla Trinita.
+#
+# Trzy programy i jedna wspólna biblioteka:
+#   trinit      — PID 1 (etap 6)
+#   trinitd     — menedżer usług (etap 5)
+#   trinitctl   — narzędzie dla użytkownika (etap 5)
+#   trinit-core — model usług, parsery (teraz)
+#
+# Uwaga dla kolejnych modeli: wersje zależności pinujemy dokładnie (=x.y.z).
+# Na razie zależności nie ma żadnych — parser używa tylko biblioteki standardowej.
+
+[workspace]
+resolver = "2"
+members = [
+    "trinit-core",
+    "trinit",
+    "trinitd",
+    "trinitctl",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+trinit-core = { path = "trinit-core" }
+
+# Profil wydania: mały, szybki start, bez panik w bok.
+# panic = "abort" — PID 1 nie może „odwijać” stosu i wracać do życia.
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

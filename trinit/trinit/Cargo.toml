@@ -1,0 +1,9 @@
+[package]
+name = "trinit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PID 1 PlateOS — mały, montuje systemy plików i pilnuje menedżera"
+
+[dependencies]
+# trinit-core dojdzie, gdy będzie używane (etapy 5-6).
