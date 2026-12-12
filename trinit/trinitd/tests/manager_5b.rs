@@ -20,6 +20,7 @@ fn write(dir: &Path, file: &str, body: &str) {
 fn run_manager(dir: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_trinitd"))
         .arg(dir)
+        .arg("--no-control-sock")
         .output()
         .expect("nie mogę uruchomić trinitd");
     (
@@ -31,6 +32,7 @@ fn run_manager(dir: &Path) -> (bool, String) {
 fn run_manager_args(dir: &Path, extra: &[&str]) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_trinitd"))
         .arg(dir)
+        .arg("--no-control-sock")
         .args(extra)
         .output()
         .expect("nie mogę uruchomić trinitd");
@@ -45,6 +47,7 @@ fn spawn_manager(dir: &Path, out_file: &Path) -> Child {
     let out = fs::File::create(out_file).unwrap();
     Command::new(env!("CARGO_BIN_EXE_trinitd"))
         .arg(dir)
+        .arg("--no-control-sock")
         .stdout(Stdio::from(out))
         .stderr(Stdio::null())
         .spawn()
@@ -469,4 +472,41 @@ fn dbus_bezwbusname_startuje_jak_simple() {
     let (ok, output) = run_manager(&dir);
     assert!(ok, "exit != 0: {output}");
     assert!(output.contains("[START ] dbusnobus.service"), "{output}");
+}
+
+#[test]
+fn prawdziwy_setuid_jako_root() {
+    // Prawdziwa zmiana tożsamości wymaga roota. Biegając jako zwykły
+    // użytkownik test się pomija (odrzucenie bez uprawnień pokrywa
+    // user_root_jako_zwykly_uzytkownik_jest_odrzucany). Uruchomienie
+    // pakietu pod sudo pokazuje tu realny uid=... (nobody) w logu `id`.
+    if current_uid() != 0 {
+        return;
+    }
+    let nobody_uid = fs::read_to_string("/etc/passwd")
+        .unwrap_or_default()
+        .lines()
+        .find_map(|line| {
+            let fields: Vec<&str> = line.split(':').collect();
+            if fields.first() == Some(&"nobody") {
+                fields.get(2).and_then(|uid| uid.parse::<u32>().ok())
+            } else {
+                None
+            }
+        })
+        .expect("/etc/passwd: brak użytkownika nobody");
+    let dir = test_dir("rootuid");
+    write(
+        &dir,
+        "whoami.toml",
+        "[Service]\nUser = \"nobody\"\nExecStart = \"/usr/bin/id\"\n",
+    );
+    let logs = dir.join("logs");
+    let (ok, output) = run_manager_args(&dir, &["--log-dir", logs.to_str().unwrap()]);
+    assert!(ok, "exit != 0: {output}");
+    let log = fs::read_to_string(logs.join("whoami.service.log")).unwrap_or_default();
+    assert!(
+        log.contains(&format!("uid={nobody_uid}(nobody)")),
+        "log id: {log}"
+    );
 }

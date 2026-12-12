@@ -15,6 +15,7 @@
 //! Etap 5b: typy simple/exec/idle/oneshot/forking/notify/notify-reload/dbus,
 //! `User=`/`Group=`, `Restart=`, watchdog, warunki, BindsTo/OnFailure.
 
+mod control;
 mod manager;
 
 use std::path::PathBuf;
@@ -25,6 +26,8 @@ fn main() {
     let mut dir: Option<PathBuf> = None;
     let mut log_dir: Option<PathBuf> = None;
     let mut target: Option<String> = None;
+    let mut control_sock: Option<PathBuf> = None;
+    let mut control_enabled = true;
     let mut index = 0;
 
     while index < args.len() {
@@ -36,6 +39,17 @@ fn main() {
             "--version" | "-V" => {
                 println!("trinitd {}", env!("CARGO_PKG_VERSION"));
                 return;
+            }
+            "--control-sock" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    eprintln!("trinitd: `--control-sock` wymaga ścieżki");
+                    std::process::exit(2);
+                };
+                control_sock = Some(PathBuf::from(value));
+            }
+            "--no-control-sock" => {
+                control_enabled = false;
             }
             "--log-dir" => {
                 index += 1;
@@ -75,7 +89,15 @@ fn main() {
         std::process::exit(2);
     };
 
-    match manager::run(&dir, manager::Options { log_dir, target }) {
+    match manager::run(
+        &dir,
+        manager::Options {
+            log_dir,
+            target,
+            control_sock,
+            control_enabled,
+        },
+    ) {
         Ok(summary) => {
             if !summary.is_success() {
                 std::process::exit(1);
@@ -100,6 +122,10 @@ fn print_help() {
     println!("opcje:");
     println!("  --target <target>    startuj tylko transakcję targetu, np.");
     println!("                       multi-user.target (WantedBy + Requires/Wants)");
+    println!(
+        "  --control-sock <ścieżka>  gniazdo sterowania (domyślnie: /run/trinit/control.sock)"
+    );
+    println!("  --no-control-sock    bez gniazda sterowania");
     println!("  --log-dir <katalog>  gdzie zapisywać logi usług");
     println!("                       (domyślnie: katalog tymczasowy procesu)");
     println!("  --help               ta pomoc");

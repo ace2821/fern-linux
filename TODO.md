@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–11 zrobione, zadanie 12 (5a+5b ✅, zostało gniazdo sterowania) 🔄**.
+Stan na dziś: **zadania 1–12 zrobione, następne zadanie 11 (pomiar bootu w QEMU, etap 6)**.
 
 ---
 
@@ -148,8 +148,9 @@ Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
 
 1. [x] start procesów z planu (fala po fali, w fali równolegle) —
    „etap 5a” (`trinitd/src/manager.rs`, testy `trinitd/tests/manager_start.rs`)
-2. [ ] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
-   (`status`, `start`, `stop`) i `trictl` po drugiej stronie,
+2. [x] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
+   (`status`, `start`, `stop`, `restart`, `reload`, `poweroff`) i `trictl`
+   po drugiej stronie — 5c (testy `control_socket.rs`),
 3. [x] `User`/`Group` (jedyne `unsafe`: `pre_exec` z setgroups/
    setgid/setuid przez nix; bez roota usługa z obcym User= dostaje
    błąd zamiast ruszyć z cudzymi uprawnieniami) — 5b,

@@ -440,3 +440,58 @@ i szablony nadal obniżają wynik surowy — świadomie, dopóki nie
 zostaną zaimplementowane.
 
 ---
+
+---
+
+## 2026-12-12 — Prawdziwy setuid przetestowany na hoście (jako root)
+
+**Decyzja:** ścieżka `User=`/`Group=` jest testowana na dwa sposoby:
+jako zwykły użytkownik (ten sam uid działa, obcy uid dostaje błąd
+„wymaga roota”) oraz jako root (test `prawdziwy_setuid_jako_root`
+w `manager_5b.rs`, aktywny tylko przy euid=0).
+
+**Dowód (2026-12-12):** menedżer uruchomiony przez `sudo` z usługą
+`User=nobody, Group=video, ExecStart=/usr/bin/id` dał w logu:
+`uid=65534(nobody) gid=983(video) grupy=983(video)`. Test
+integracyjny uruchomiony pod `sudo` na tym samym scenariuszu
+przechodzi; zwykły `cargo test` go pomija (brak uprawnień).
+
+**Uwaga:** w QEMU (etap 6) nadal zweryfikujemy to samo w docelowym
+systemie, ale ryzyko „pre_exec nigdy nie zadziałał na prawdziwym
+innego uid” jest zamknięte już na hoście.
+
+---
+
+## 2026-12-12 — Benchmark ocenia medianę, nie pojedynczą próbę
+
+**Decyzja:** `scripts/bench-parse.sh` robi 2 rozgrzewki i 7 prób,
+raportując min/mediana/max. Budżety z `docs/wydajnosc.md` oceniamy
+po **medianie**; pojedyncza skrajna wartość przy obciążonym systemie
+to szum pomiaru, nie regresja kodu.
+
+**Powód:** pojedyncze próby planu potrafiły skoczyć do 19,4 ms przy
+budżecie 20 ms wyłącznie od obciążenia maszyny. Po zmianie metodologii
+i optymalizacji grafu (przenoszenie zbioru następców zamiast klonowania
+nazw) stabilny wynik to: parse mediana ~10,0 ms, plan mediana ~10,5 ms
+(dla 322 usług).
+
+---
+
+## 2026-12-12 — Gniazdo sterowania: protokół i autoryzacja (5c)
+
+**Decyzja:** `trinitd` wystawia gniazdo Unix (domyślnie
+`/run/trinit/control.sock`, flaga `--control-sock` w menedżerze,
+zmienna `TRINIT_CONTROL_SOCK` w `trictl`). Protokół tekstowy,
+jedna komenda na połączenie: `ping`, `status [usługa]`,
+`start|stop|restart <usługa>`, `reload`, `poweroff|reboot`.
+Odpowiedź kończy się linią `OK` albo jedną linią `ERR ...`.
+
+Autoryzacja: `SO_PEERCRED` — klient musi mieć uid menedżera albo
+uid 0; inni dostają `ERR brak uprawnień...` (zweryfikowane ręcznie:
+`sudo -u nobody trictl status` -> odmowa, właściciel -> status).
+
+Żądania trafiają do głównej pętli zdarzeń jako `Event::Control`
+(z kanałem zwrotnym) — wątek gniazda nie dotyka stanu usług.
+
+**Uwaga 5c:** `poweroff` i `reboot` zatrzymują usługi tak samo;
+rozróżnienie (wywołanie `reboot(2)` z PID 1) to etap 6.

@@ -10,25 +10,26 @@ ale bez udawania, że jesteśmy systemd.
 
 | Komenda | Znaczenie | Stan |
 |---|---|---|
-| `trictl status` | co działa, co padło, co jest w trakcie | szkielet |
-| `trictl start <usługa>` | uruchom jedną usługę | szkielet |
-| `trictl stop <usługa>` | zatrzymaj jedną usługę | szkielet |
-| `trictl restart <usługa>` | zatrzymaj i uruchom ponownie | szkielet |
-| `trictl poweroff` | grzeczne wyłączenie (zatrzymaj usługi, potem poweroff) | szkielet |
-| `trictl reboot` | restart komputera | szkielet |
+| `trictl status` | co działa, co padło, co jest w trakcie | działa (5c) |
+| `trictl start <usługa>` | uruchom jedną usługę | działa (5c) |
+| `trictl stop <usługa>` | zatrzymaj jedną usługę | działa (5c) |
+| `trictl restart <usługa>` | zatrzymaj i uruchom ponownie | działa (5c) |
+| `trictl reload` | przeładuj usługi notify-reload (SIGUSR1) | działa (5c) |
+| `trictl poweroff` | grzeczne wyłączenie (zatrzymaj usługi; PID 1 wyłączy maszynę w etapie 6) | działa (5c) |
+| `trictl reboot` | restart komputera (w 5c jak poweroff; rozróżnienie w etapie 6) | działa (5c) |
 | `trictl --version` | wersja | działa |
 
-Docelowo `trictl` rozmawia z `trinitd` przez gniazdo Unix
-`/run/trinit/control.sock` (etap 5). Do tego czasu komendy tylko informują,
-że jeszcze nie działają — **nic nie zmieniają**.
+`trictl` rozmawia z `trinitd` przez gniazdo Unix
+`/run/trinit/control.sock` (zmienna `TRINIT_CONTROL_SOCK` je zmienia,
+np. w testach). Dostęp mają tylko właściciel menedżera i root
+(`SO_PEERCRED`).
 
-Przykładowy przyszły `status`:
+Aktualny `status` (jedna linia na usługę):
 
 ```text
-USŁUGA                 STAN        PID    OD
-dbus.service           running     412    3s
-network-manager.service running    501    2s
-bluetooth.service      failed      -      -
+dbus.service running 412 3s
+network-manager.service running 501 2s
+bluetooth.service failed - -
 ```
 
 ## `trinit-parse` — podgląd i diagnostyka

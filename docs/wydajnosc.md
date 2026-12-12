@@ -32,12 +32,12 @@ Dlatego Trinit musi mieć:
 
 ## Zmierzone (2026-12-12, ten komputer, QEMU jeszcze nie wchodzi w grę)
 
-Metoda: `scripts/bench-parse.sh` (build `--release`, 5 prób).
+Metoda: `scripts/bench-parse.sh` (build `--release`, 2 rozgrzewki + 7 prób; budżety oceniamy po medianie).
 
 | Co | Wynik |
 |---|---|
-| Parsowanie **322** plików `.service` z Archa (jeden proces) | **7,3–10,3 ms** |
-| Parsowanie + graf + plan startu (322 usług, 22 fal) | **11,6–19,4 ms** (zmienność obciążenia) |
+| Parsowanie **322** plików `.service` z Archa (jeden proces) | mediana **~10,0 ms** |
+| Parsowanie + graf + plan startu (322 usług, 22 fal) | mediana **~10,5 ms** (min 9,1, max 14,0 w ostatniej serii) |
 | Start procesu `trinit` (szkielet, bez pracy) | **1,3–1,6 ms** |
 | Rozmiar `trinit` (dynamiczny, bez musl) | ~276 KB |
 | Rozmiar `trinit-parse` (z `serde` + `toml`) | ~672 KB |

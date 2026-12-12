@@ -365,11 +365,11 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
         visited += 1;
         let current_level = level[&name];
 
-        // Klonujemy, żeby nie trzymać pożyczki na `successors` przy
-        // modyfikacji `indegree` i `ready`.
+        // Wyjmujemy zbiór następców (węzeł przetwarzany jest raz), zamiast
+        // klonować nazwy — mniej alokacji przy planowaniu setek usług.
         let targets: Vec<String> = successors
-            .get(&name)
-            .map(|set| set.iter().cloned().collect())
+            .get_mut(&name)
+            .map(|set| std::mem::take(set).into_iter().collect())
             .unwrap_or_default();
 
         for target in targets {

@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–4 ✅, etap 5 częściowo (5a+5b ✅, zostało gniazdo sterowania) 🔄**.
+Stan na dziś: **etapy 0–5 ✅ (5a+5b+5c), następny etap 6 (PID 1 w QEMU)**.
 
 ---
 
@@ -133,7 +133,7 @@ WantedBy = ["multi-user.target"]
 
 ---
 
-## Etap 5 — Menedżer usług (jeszcze nie PID 1) ⬜
+## Etap 5 — Menedżer usług (jeszcze nie PID 1) ✅
 
 **Cel:** program, który naprawdę uruchamia, restartuje i zatrzymuje procesy.
 
@@ -175,9 +175,14 @@ wypisujący tekst). Sprawdzamy: równoległość, restart po `kill`, `oneshot`.
 - sygnały: `SIGTERM` = stop (procesy zatrzymane przez nas to nie błąd),
   `SIGUSR1` = reload usług notify-reload.
 
-**Pozostałe:** gniazdo sterowania (`trictl`) — krok 5c;
-`ExecStartPre=`/`ExecStartPost=` (luka w pomiarze zgodności);
-aktywacja gniazdami (`.socket`) — etap 12.
+**Zrobiona część 5c (2026-12-12):** gniazdo sterowania
+`/run/trinit/control.sock` + działające `trictl`
+(status/start/stop/restart/reload/poweroff/reboot), autoryzacja
+SO_PEERCRED (tylko właściciel albo root).
+
+**Pozostałe luki (poza zakresem etapu 5, mierzone w zgodności):**
+`ExecStartPre=`/`ExecStartPost=`, aktywacja gniazdami (`.socket`)
+— etap 12, `PartOf=`/`Upholds=` propagacja.
 
 **Gotowe, gdy:** 5 atrap startuje równolegle, jedna się wywala i wstaje
 ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.

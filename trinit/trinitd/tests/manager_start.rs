@@ -21,6 +21,7 @@ fn write_service(dir: &std::path::Path, file: &str, body: &str) {
 fn run_manager(dir: &std::path::Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_trinitd"))
         .arg(dir)
+        .arg("--no-control-sock")
         .output()
         .expect("nie mogę uruchomić trinitd");
     (

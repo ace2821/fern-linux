@@ -132,7 +132,14 @@ pub struct Options {
     /// Transakcja bootu: startuj tylko usługi podpięte pod ten target
     /// (plus ich Requires/Wants). `None` = wszystkie usługi z katalogu.
     pub target: Option<String>,
+    /// Ścieżka gniazda sterowania. `None` = domyślna (/run/trinit/...).
+    pub control_sock: Option<PathBuf>,
+    /// Czy w ogóle wystawiać gniazdo sterowania.
+    pub control_enabled: bool,
 }
+
+/// Domyślna ścieżka gniazda sterowania (docelowo w systemie).
+pub const DEFAULT_CONTROL_SOCK: &str = "/run/trinit/control.sock";
 
 /// Co udało się zrobić — do podsumowania i kodu wyjścia.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -158,7 +165,7 @@ impl Summary {
 
 /// Wynik zakończenia procesu (przenieśny między wątkami).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ExitOutcome {
+pub(crate) struct ExitOutcome {
     code: Option<i32>,
     signal: Option<i32>,
     error: Option<String>,
@@ -209,7 +216,7 @@ impl ExitOutcome {
 }
 
 /// Zdarzenie z wątku procesu, wątku notify albo z obsługi sygnałów.
-enum Event {
+pub(crate) enum Event {
     Exited {
         name: String,
         outcome: ExitOutcome,
@@ -243,6 +250,47 @@ enum Event {
     },
     Shutdown,
     Reload,
+    /// Żądanie z gniazda sterowania; odpowiedź wraca kanałem.
+    Control {
+        line: String,
+        reply: mpsc::Sender<String>,
+    },
+}
+
+/// Stan usługi znany gniazdu sterowania (`status`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum UnitStatus {
+    NotStarted,
+    Running,
+    PendingRestart,
+    ActiveExited,
+    Inactive,
+    Failed,
+    Skipped,
+    Stopped,
+}
+
+impl UnitStatus {
+    fn label(&self) -> &'static str {
+        match self {
+            UnitStatus::NotStarted => "not-started",
+            UnitStatus::Running => "running",
+            UnitStatus::PendingRestart => "pending-restart",
+            UnitStatus::ActiveExited => "active-exited",
+            UnitStatus::Inactive => "inactive",
+            UnitStatus::Failed => "failed",
+            UnitStatus::Skipped => "skipped",
+            UnitStatus::Stopped => "stopped",
+        }
+    }
+}
+
+/// Werdykt próby startu (do odpowiedzi gniazda).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum StartVerdict {
+    Started,
+    Skipped(String),
+    Failed(String),
 }
 
 // ---------------------------------------------------------------- identity
@@ -642,6 +690,11 @@ struct RunningState {
     /// Wysłałmy SIGTERM/SIGKILL celowo (shutdown albo BindsTo).
     /// Jego zakończenie to [ ZATRZYMANY], nie błąd.
     stopped_by_us: bool,
+    started_at: Instant,
+    /// Po tym terminie wyślij SIGKILL (stop pojedynczej usługi).
+    stop_kill_at: Option<Instant>,
+    /// Po zakończeniu wystartuj ponownie (ręczny restart).
+    restart_after_stop: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -678,17 +731,18 @@ struct Runner<'a> {
     bind_dependents: BTreeMap<String, Vec<String>>,
     notify_stops: BTreeMap<String, Arc<AtomicBool>>,
     notify_paths: BTreeMap<String, PathBuf>,
+    status_map: BTreeMap<String, UnitStatus>,
     next_seq: usize,
     stopping: bool,
     stop_deadline: Option<Instant>,
 }
 
 impl<'a> Runner<'a> {
-    fn start_by_name(&mut self, name: &str, attempts: u32) {
+    fn start_by_name(&mut self, name: &str, attempts: u32) -> StartVerdict {
         let Some(unit) = self.by_name.get(name).copied() else {
             self.summary.skipped += 1;
             println!("[ POMIN] {name}: nie ma takiej usługi w katalogu");
-            return;
+            return StartVerdict::Skipped("nie ma takiej usługi".to_string());
         };
         match self.try_start_unit(unit, attempts) {
             StartOutcome::Started {
@@ -716,19 +770,30 @@ impl<'a> Runner<'a> {
                         },
                         watchdog_sec: unit.service.watchdog_sec,
                         stopped_by_us: false,
+                        started_at: Instant::now(),
+                        stop_kill_at: None,
+                        restart_after_stop: false,
                     },
                 );
+                self.status_map
+                    .insert(name.to_string(), UnitStatus::Running);
+                StartVerdict::Started
             }
             StartOutcome::Skipped(reason) => {
                 self.summary.skipped += 1;
                 println!("[ POMIN] {}: {reason}", unit.name);
                 self.unavailable.insert(name.to_string());
+                self.status_map
+                    .insert(name.to_string(), UnitStatus::Skipped);
+                StartVerdict::Skipped(reason)
             }
             StartOutcome::Failed(reason) => {
                 self.summary.failed += 1;
                 println!("[ FAIL ] {}: {reason}", unit.name);
                 self.unavailable.insert(name.to_string());
+                self.status_map.insert(name.to_string(), UnitStatus::Failed);
                 self.after_terminal_failure(name);
+                StartVerdict::Failed(reason)
             }
         }
     }
@@ -1133,6 +1198,10 @@ impl<'a> Runner<'a> {
             self.spawn_exec_stop(name);
         }
 
+        let cancelled_names: Vec<String> = self.pending_restart.keys().cloned().collect();
+        for name in cancelled_names {
+            self.status_map.insert(name, UnitStatus::Stopped);
+        }
         let cancelled = self.pending_restart.len();
         self.pending_restart.clear();
         if cancelled > 0 {
@@ -1201,7 +1270,7 @@ impl<'a> Runner<'a> {
         }
     }
 
-    fn handle_reload(&mut self) {
+    fn handle_reload(&mut self) -> usize {
         let mut reloaded = 0usize;
         for (name, state) in &self.running {
             let Some(unit) = self.by_name.get(name).copied() else {
@@ -1222,6 +1291,7 @@ impl<'a> Runner<'a> {
         if reloaded == 0 {
             println!("[ UWAGA] brak uruchomionych usług notify-reload do przeładowania");
         }
+        reloaded
     }
 
     // ------------------------------------------------------------ exits
@@ -1236,8 +1306,33 @@ impl<'a> Runner<'a> {
             return;
         };
 
+        // Ręczny restart: zatrzymujemy bieżącą instancję i od razu
+        // planujemy następną (niezależnie od polityki Restart=).
+        if state.restart_after_stop && !self.stopping {
+            self.schedule_posts(name, unit);
+            let attempts = if state.attempts >= MAX_RESTARTS {
+                0
+            } else {
+                state.attempts + 1
+            };
+            self.summary.restarts += 1;
+            self.pending_restart.insert(
+                name.to_string(),
+                PendingRestart {
+                    deadline: Instant::now(),
+                    attempts,
+                },
+            );
+            self.status_map
+                .insert(name.to_string(), UnitStatus::PendingRestart);
+            println!("[RESTART] {name} (ręczny, próba {attempts}/{MAX_RESTARTS})");
+            return;
+        }
+
         if state.stopped_by_us {
             self.summary.stopped += 1;
+            self.status_map
+                .insert(name.to_string(), UnitStatus::Stopped);
             println!("[ ZATRZYMANY] {name}: {}", outcome.describe());
             self.schedule_posts(name, unit);
             return;
@@ -1251,6 +1346,8 @@ impl<'a> Runner<'a> {
 
         if success && is_oneshot && unit.service.remain_after_exit {
             println!("[ KONIEC] {name}: kod 0 (pozostaje aktywna)");
+            self.status_map
+                .insert(name.to_string(), UnitStatus::ActiveExited);
             self.remained.push(name.to_string());
             return;
         }
@@ -1267,6 +1364,8 @@ impl<'a> Runner<'a> {
                     attempts,
                 },
             );
+            self.status_map
+                .insert(name.to_string(), UnitStatus::PendingRestart);
             println!(
                 "[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}) po {}: {}",
                 format_duration(unit.service.restart_sec),
@@ -1276,9 +1375,12 @@ impl<'a> Runner<'a> {
         }
 
         if success {
+            self.status_map
+                .insert(name.to_string(), UnitStatus::Inactive);
             println!("[ KONIEC] {name}: {}", outcome.describe());
         } else {
             self.summary.failed += 1;
+            self.status_map.insert(name.to_string(), UnitStatus::Failed);
             self.unavailable.insert(name.to_string());
             if is_restart_outcome(&unit.service, outcome.code, outcome.signal, success) {
                 println!(
@@ -1311,6 +1413,8 @@ impl<'a> Runner<'a> {
         };
         if state.stopped_by_us {
             self.summary.stopped += 1;
+            self.status_map
+                .insert(name.to_string(), UnitStatus::Stopped);
             println!("[ ZATRZYMANY] {name}: daemon zatrzymany");
             self.schedule_posts(name, unit);
             return;
@@ -1325,9 +1429,13 @@ impl<'a> Runner<'a> {
                     attempts,
                 },
             );
+            self.status_map
+                .insert(name.to_string(), UnitStatus::PendingRestart);
             println!("[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}): daemon zniknął");
             return;
         }
+        self.status_map
+            .insert(name.to_string(), UnitStatus::Inactive);
         println!("[ KONIEC] {name}: daemon zakończył działanie (kod nieznany)");
         self.schedule_posts(name, unit);
     }
@@ -1355,10 +1463,13 @@ impl<'a> Runner<'a> {
                     attempts,
                 },
             );
+            self.status_map
+                .insert(name.to_string(), UnitStatus::PendingRestart);
             println!("[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}): {reason}");
             return;
         }
         self.summary.failed += 1;
+        self.status_map.insert(name.to_string(), UnitStatus::Failed);
         self.unavailable.insert(name.to_string());
         println!("[ FAIL ] {name}: {reason}");
         self.schedule_posts(name, unit);
@@ -1407,6 +1518,157 @@ impl<'a> Runner<'a> {
         }
     }
 
+    // -------------------------------------------------------- control
+
+    /// Normalizuje nazwę usługi z komendy: `dbus` -> `dbus.service`.
+    fn normalize_name(&self, raw: &str) -> Option<String> {
+        if self.by_name.contains_key(raw) {
+            return Some(raw.to_string());
+        }
+        let with_suffix = format!("{raw}.service");
+        if !raw.ends_with(".service") && self.by_name.contains_key(&with_suffix) {
+            return Some(with_suffix);
+        }
+        None
+    }
+
+    fn status_line(&self, name: &str) -> String {
+        let status = self
+            .status_map
+            .get(name)
+            .cloned()
+            .unwrap_or(UnitStatus::NotStarted);
+        match self.running.get(name) {
+            Some(state) if state.pid > 0 => {
+                let uptime = state.started_at.elapsed().as_secs();
+                format!("{} {} {} {}s", name, status.label(), state.pid, uptime)
+            }
+            _ => format!("{} {} - -", name, status.label()),
+        }
+    }
+
+    fn verdict_reply(&mut self, name: &str, verdict: StartVerdict) -> String {
+        match verdict {
+            StartVerdict::Started => format!("uruchomiono {name}\nOK\n"),
+            StartVerdict::Skipped(reason) => format!("ERR {name}: pominięto ({reason})\n"),
+            StartVerdict::Failed(reason) => format!("ERR {name}: {reason}\n"),
+        }
+    }
+
+    /// Obsługuje jedną komendę z gniazda sterowania. Zwraca pełną
+    /// odpowiedź protokołu (linie danych + `OK`, albo jedna linia `ERR`).
+    fn handle_control(&mut self, line: &str) -> String {
+        let mut parts = line.split_whitespace();
+        let Some(command) = parts.next() else {
+            return "ERR pusta komenda\n".to_string();
+        };
+
+        match command {
+            "ping" => "pong\nOK\n".to_string(),
+            "status" => match parts.next() {
+                Some(raw) => match self.normalize_name(raw) {
+                    Some(name) => format!("{}\nOK\n", self.status_line(&name)),
+                    None => format!("ERR nieznana usługa `{raw}`\n"),
+                },
+                None => {
+                    let mut reply = String::new();
+                    for name in self.status_map.keys() {
+                        reply.push_str(&self.status_line(name));
+                        reply.push('\n');
+                    }
+                    reply.push_str("OK\n");
+                    reply
+                }
+            },
+            "start" => {
+                let Some(raw) = parts.next() else {
+                    return "ERR brak nazwy usługi (użycie: start <usługa>)\n".to_string();
+                };
+                let Some(name) = self.normalize_name(raw) else {
+                    return format!("ERR nieznana usługa `{raw}`\n");
+                };
+                if self.running.contains_key(&name) {
+                    return format!("ERR {name} już działa\n");
+                }
+                self.pending_restart.remove(&name);
+                let verdict = self.start_by_name(&name, 0);
+                self.verdict_reply(&name, verdict)
+            }
+            "stop" => {
+                let Some(raw) = parts.next() else {
+                    return "ERR brak nazwy usługi (użycie: stop <usługa>)\n".to_string();
+                };
+                let Some(name) = self.normalize_name(raw) else {
+                    return format!("ERR nieznana usługa `{raw}`\n");
+                };
+                if self.pending_restart.remove(&name).is_some() {
+                    self.status_map.insert(name.clone(), UnitStatus::Stopped);
+                    return format!("zatrzymano {name} (anulowano restart)\nOK\n");
+                }
+                if self.remained.contains(&name) {
+                    self.remained.retain(|item| item != &name);
+                    self.status_map.insert(name.clone(), UnitStatus::Stopped);
+                    self.spawn_exec_stop(&name);
+                    return format!("zatrzymano {name}\nOK\n");
+                }
+                if let Some(state) = self.running.get_mut(&name) {
+                    state.stopped_by_us = true;
+                    state.restart_after_stop = false;
+                    state.stop_kill_at = Some(Instant::now() + STOP_GRACE);
+                    let pid = state.pid;
+                    if pid > 0 {
+                        if let Err(error) = signal_process(pid, Signal::Term) {
+                            return format!("ERR {name}: nie mogę wysłać SIGTERM: {error}\n");
+                        }
+                    }
+                    self.spawn_exec_stop(&name);
+                    return format!("zatrzymuję {name}\nOK\n");
+                }
+                format!("ERR {name} nie działa\n")
+            }
+            "restart" => {
+                let Some(raw) = parts.next() else {
+                    return "ERR brak nazwy usługi (użycie: restart <usługa>)\n".to_string();
+                };
+                let Some(name) = self.normalize_name(raw) else {
+                    return format!("ERR nieznana usługa `{raw}`\n");
+                };
+                if self.pending_restart.remove(&name).is_some() {
+                    let verdict = self.start_by_name(&name, 0);
+                    return self.verdict_reply(&name, verdict);
+                }
+                if let Some(state) = self.running.get_mut(&name) {
+                    state.stopped_by_us = true;
+                    state.restart_after_stop = true;
+                    state.stop_kill_at = Some(Instant::now() + STOP_GRACE);
+                    let pid = state.pid;
+                    if pid > 0 {
+                        if let Err(error) = signal_process(pid, Signal::Term) {
+                            return format!("ERR {name}: nie mogę wysłać SIGTERM: {error}\n");
+                        }
+                    }
+                    self.spawn_exec_stop(&name);
+                    return format!("restartuję {name}\nOK\n");
+                }
+                let verdict = self.start_by_name(&name, 0);
+                self.verdict_reply(&name, verdict)
+            }
+            "reload" => {
+                let count = self.handle_reload();
+                if count > 0 {
+                    format!("przeładowano usług: {count}\nOK\n")
+                } else {
+                    "ERR brak uruchomionych usług notify-reload\n".to_string()
+                }
+            }
+            "poweroff" | "reboot" => {
+                self.begin_shutdown();
+                format!("{command}: zatrzymuję usługi\nOK\n")
+            }
+            other => format!("ERR nieznana komenda `{other}`\n"),
+        }
+    }
+
     // ------------------------------------------------------------ timers
 
     fn next_deadline(&self) -> Option<Instant> {
@@ -1429,6 +1691,7 @@ impl<'a> Runner<'a> {
             if let (Some(interval), Some(last)) = (state.watchdog_sec, state.last_watchdog) {
                 consider(Some(last + interval * 2));
             }
+            consider(state.stop_kill_at);
         }
         consider(self.stop_deadline);
         earliest
@@ -1436,6 +1699,30 @@ impl<'a> Runner<'a> {
 
     fn process_expiries(&mut self) {
         let now = Instant::now();
+
+        // Pojedynczy stop: po grace dobijamy SIGKILL-em.
+        let due_kills: Vec<(String, u32)> = self
+            .running
+            .iter()
+            .filter(|(_, state)| {
+                state
+                    .stop_kill_at
+                    .map(|deadline| deadline <= now)
+                    .unwrap_or(false)
+            })
+            .map(|(name, state)| (name.clone(), state.pid))
+            .collect();
+        for (name, pid) in due_kills {
+            if let Some(state) = self.running.get_mut(&name) {
+                state.stop_kill_at = None;
+            }
+            if pid > 0 {
+                println!("[STOP  ] {name}: po grace SIGKILL");
+                if let Err(error) = signal_process(pid, Signal::Kill) {
+                    eprintln!("[ UWAGA] {name}: SIGKILL: {error}");
+                }
+            }
+        }
 
         let due_restarts: Vec<(String, u32)> = self
             .pending_restart
@@ -1706,6 +1993,38 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
             }
         })?;
 
+    // Statusy dla gniazda sterowania: każda znana usługa startuje
+    // z `not-started`.
+    let mut status_map: BTreeMap<String, UnitStatus> = BTreeMap::new();
+    for unit in lookup_units {
+        status_map.insert(unit.name.clone(), UnitStatus::NotStarted);
+    }
+
+    // Gniazdo sterowania. Błąd założenia gniazda nie wywala menedżera
+    // (np. brak uprawnień do /run/trinit na hoście deweloperskim).
+    let control_path: Option<PathBuf> = if options.control_enabled {
+        let path = options
+            .control_sock
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(DEFAULT_CONTROL_SOCK));
+        let euid = nix::unistd::Uid::effective().as_raw();
+        match crate::control::spawn_server(&path, tx.clone(), euid) {
+            Ok(()) => {
+                println!("Gniazdo sterowania: {}", path.display());
+                Some(path)
+            }
+            Err(error) => {
+                println!(
+                    "[ UWAGA] nie mogę utworzyć gniazda sterowania {}: {error} — działam bez niego",
+                    path.display()
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     let mut runner = Runner {
         by_name,
         ctx,
@@ -1720,6 +2039,7 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
         bind_dependents,
         notify_stops: BTreeMap::new(),
         notify_paths: BTreeMap::new(),
+        status_map,
         next_seq: 0,
         stopping: false,
         stop_deadline: None,
@@ -1808,7 +2128,13 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                 println!("[ POST ] {name}: ExecStop/ExecStopPost zakończony");
             }
             Some(Event::Shutdown) => runner.begin_shutdown(),
-            Some(Event::Reload) => runner.handle_reload(),
+            Some(Event::Reload) => {
+                let _ = runner.handle_reload();
+            }
+            Some(Event::Control { line, reply }) => {
+                let answer = runner.handle_control(&line);
+                let _ = reply.send(answer);
+            }
             None => {
                 // Minął najbliższy termin.
                 if runner.stopping
@@ -1829,6 +2155,9 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
     let notify_names: Vec<String> = runner.notify_stops.keys().cloned().collect();
     for name in notify_names {
         runner.stop_notify(&name);
+    }
+    if let Some(path) = &control_path {
+        let _ = std::fs::remove_file(path);
     }
 
     runner.summary.total_ms = started_at.elapsed().as_millis();
