@@ -532,3 +532,51 @@ zachowanie host-testowe pozostaje: koniec po zakończeniu usług.
 
 **Powód:** PID 1 restartowałby menedżera w pętli, gdyby ten kończył
 pracę po każdej skończonej usłudze.
+
+---
+
+## 2026-12-12 — Initramfs testowy na hookach udev (bez systemd)
+
+**Decyzja:** rootfs testowy QEMU buduje initramfs hookami
+`udev` (bez `systemd`, `autodetect`, `kms`): `HOOKS=(base udev
+microcode modconf keyboard keymap consolefont block filesystems
+fsck)`, `MODULES=()` — `virtio_blk`/`virtio_pci`/`ext4` są
+wbudowane w jądro Archa.
+
+**Pomiar (2026-12-12):** switch-root spadł z ~2,7 s (hooki systemd
++ journald) do **~0,71 s** od startu jądra; PID 1 (trinit) startuje
+natychmiast po switch-root, menedżer po kolejnych ~2–8 ms.
+Skrypt `scripts/qemu/build-rootfs.sh` przebudowuje initramfs przez
+`systemd-nspawn` i weryfikuje obecność `systemd-udevd` w obrazie.
+
+**Uwaga:** to dotyczy rootfs-a testowego. Profil ISO (etap 11) może
+potrzebować bogatszego initramfs (GPU itp.) — do decyzji tam.
+
+---
+
+## 2026-12-12 — Protokół poweroff/reboot: PID 1 <-> menedżer
+
+**Decyzja:** rozróżnienie poweroff/reboot działa w obie strony:
+
+- `trictl poweroff|reboot` -> menedżer pamięta rodzaj wyłączenia
+  (pierwszy wygrywa) i po zatrzymaniu usług powiadamia PID 1
+  (tylko gdy jego rodzicem naprawdę jest PID 1): `SIGTERM` =
+  poweroff, `SIGUSR1` = reboot,
+- PID 1: `SIGTERM`/`SIGINT` = poweroff, `SIGUSR1` = reboot;
+  reboot przekazuje menedżerowi jako `SIGUSR2` (bo `SIGUSR1`
+  u menedżera znaczy reload usług notify-reload),
+- finał w PID 1: `reboot(RB_POWER_OFF)` albo `reboot(RB_AUTOBOOT)`.
+
+**Dowód:** booty QEMU obu trybów (`poweroff-after 20` / `... USR1`):
+logi pokazują `[STOP ] powiadomiłem PID 1: poweroff|reboot` oraz
+`RB_POWER_OFF`/`RB_AUTOBOOT` i `reboot: Power down` /
+`reboot: Restarting system`; QEMU kończy z kodem 0.
+
+---
+
+## 2026-12-12 — Instalator ISO: Calamares (wymóg właściciela)
+
+**Decyzja:** live ISO PlateOS (etap 11) ma zawierać **Calamares**
+jako instalator systemu (obok sesji labwc). Wymóg właściciela,
+zapisany też w PLAN.md (etap 11). Szczegóły konfiguracji Calamaresa
+(module, partycjonowanie) ustalamy w etapie 11.

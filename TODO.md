@@ -196,6 +196,8 @@ QEMU kończy z kodem 0, w `build/vm/serial.log` widać `[START ]`,
 
 ## Pomysły na później (nie zaczynać bez "ok")
 
+- Instalator ISO: **Calamares** (wymóg właściciela — etap 11, zapisane w PLAN.md)
+
 - `trinit --user` (sesja użytkownika) — potrzebne w etapie 8
 - Gniazdo Unix `/run/trinit/control.sock` + `trictl status`
 - Logi w stylu `[  OK  ]` / `[ FAIL ]`

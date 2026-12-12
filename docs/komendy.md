@@ -16,7 +16,7 @@ ale bez udawania, że jesteśmy systemd.
 | `trictl restart <usługa>` | zatrzymaj i uruchom ponownie | działa (5c) |
 | `trictl reload` | przeładuj usługi notify-reload (SIGUSR1) | działa (5c) |
 | `trictl poweroff` | grzeczne wyłączenie (PID 1 wyłącza maszynę w QEMU od etapu 6) | działa (5c, 6) |
-| `trictl reboot` | restart komputera (w 5c jak poweroff; rozróżnienie w etapie 6) | działa (5c) |
+| `trictl reboot` | restart komputera (RB_AUTOBOOT przez PID 1) | działa (5c, 6) |
 | `trictl --version` | wersja | działa |
 
 `trictl` rozmawia z `trinitd` przez gniazdo Unix

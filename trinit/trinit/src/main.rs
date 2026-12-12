@@ -27,7 +27,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM};
+use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1};
 use signal_hook::iterator::Signals;
 
 /// Katalog usług PlateOS w docelowym systemie.
@@ -38,8 +38,10 @@ const CONTROL_SOCK: &str = "/run/trinit/control.sock";
 
 /// Zdarzenie dla głównej pętli PID 1.
 enum Event {
-    /// Sygnał wyłączenia od jądra (Ctrl-Alt-Del -> SIGINT, SIGTERM).
+    /// Sygnał wyłączenia (poweroff): SIGTERM/SIGINT do PID 1.
     Shutdown,
+    /// Żądanie rebootu: SIGUSR1 do PID 1 (wysyła menedżer po `trictl reboot`).
+    RebootRequest,
     /// Przyszło SIGCHLD — trzeba zebrać zombie.
     ChildChanged,
 }
@@ -104,6 +106,8 @@ fn mount_virtual_filesystems() {
         MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
         "mode=755",
     );
+    // devtmpfs z initramfs nie zawsze tworzy katalog /dev/pts.
+    let _ = std::fs::create_dir_all("/dev/pts");
     mount(
         "devpts",
         "/dev/pts",
@@ -243,15 +247,26 @@ fn reap_children(manager_pid: Option<u32>) -> Option<String> {
     }
 }
 
+/// Rodzaj końcowego wyłączenia maszyny.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShutdownKind {
+    PowerOff,
+    Reboot,
+}
+
 /// Wyłącza maszynę. Sukces = proces już się nie wykona; porażka jest
 /// logowana i PID 1 parkuje (nigdy nie wraca do jądra z błędem).
-fn power_off_forever() {
-    log_line("[STOP  ] wyłączam maszynę (reboot RB_POWER_OFF)");
+fn reboot_forever(kind: ShutdownKind) {
+    let (mode, label) = match kind {
+        ShutdownKind::PowerOff => (nix::sys::reboot::RebootMode::RB_POWER_OFF, "RB_POWER_OFF"),
+        ShutdownKind::Reboot => (nix::sys::reboot::RebootMode::RB_AUTOBOOT, "RB_AUTOBOOT"),
+    };
+    log_line(&format!("[STOP  ] wyłączam maszynę (reboot {label})"));
     let _ = std::io::stdout().flush();
-    match nix::sys::reboot::reboot(nix::sys::reboot::RebootMode::RB_POWER_OFF) {
+    match nix::sys::reboot::reboot(mode) {
         Ok(never) => match never {},
         Err(error) => {
-            log_line(&format!("[ FAIL ] reboot(RB_POWER_OFF) nieudany: {error}"));
+            log_line(&format!("[ FAIL ] reboot({label}) nieudany: {error}"));
             // Jądro wciąż żyje — parkujemy na zawsze, zamiast wyjść.
             loop {
                 thread::sleep(Duration::from_secs(3600));
@@ -270,7 +285,7 @@ fn main() {
     // Wątek sygnałów: zdarzenia przez kanał (bez odpytywania w pętli).
     let (tx, rx) = mpsc::channel::<Event>();
     let signal_tx = tx.clone();
-    match Signals::new([SIGTERM, SIGINT, SIGCHLD]) {
+    match Signals::new([SIGTERM, SIGINT, SIGCHLD, SIGUSR1]) {
         Ok(mut signals) => {
             if let Err(error) = thread::Builder::new()
                 .name("trinit-sygnaly".to_string())
@@ -278,6 +293,8 @@ fn main() {
                     for signal in signals.forever() {
                         let event = if signal == SIGCHLD {
                             Event::ChildChanged
+                        } else if signal == SIGUSR1 {
+                            Event::RebootRequest
                         } else {
                             Event::Shutdown
                         };
@@ -299,14 +316,14 @@ fn main() {
     }
 
     let mut manager_pid: Option<u32> = None;
-    let mut shutdown_requested = false;
+    let mut shutdown: Option<ShutdownKind> = None;
     let mut restart_at: Option<Instant> = Some(Instant::now());
     let mut restart_attempt: u32 = 0;
 
     loop {
         // Termin restartu menedżera (po awarii albo nieudanym starcie).
         let event = match restart_at {
-            Some(_deadline) if manager_pid.is_some() || shutdown_requested => {
+            Some(_deadline) if manager_pid.is_some() || shutdown.is_some() => {
                 // Menedżer działa (albo wyłączamy) — czekamy bez terminu.
                 rx.recv().ok()
             }
@@ -324,8 +341,8 @@ fn main() {
         match event {
             None => {
                 // Minął termin: (ponownie) uruchamiamy menedżera.
-                if shutdown_requested {
-                    power_off_forever();
+                if let Some(kind) = shutdown {
+                    reboot_forever(kind);
                 }
                 if manager_pid.is_none() {
                     match spawn_manager() {
@@ -345,11 +362,11 @@ fn main() {
                 }
             }
             Some(Event::Shutdown) => {
-                if shutdown_requested {
+                if shutdown.is_some() {
                     continue;
                 }
-                shutdown_requested = true;
-                log_line("[STOP  ] sygnał wyłączenia — przekazuję do trinitd");
+                shutdown = Some(ShutdownKind::PowerOff);
+                log_line("[STOP  ] sygnał wyłączenia (poweroff) — przekazuję do trinitd");
                 restart_at = None;
                 match manager_pid {
                     Some(pid) => {
@@ -357,16 +374,34 @@ fn main() {
                             log_line(&format!("[ UWAGA] SIGTERM do menedżera: {error}"));
                         }
                     }
-                    None => power_off_forever(),
+                    None => reboot_forever(ShutdownKind::PowerOff),
+                }
+            }
+            Some(Event::RebootRequest) => {
+                if shutdown.is_some() {
+                    continue;
+                }
+                shutdown = Some(ShutdownKind::Reboot);
+                log_line("[STOP  ] żądanie rebootu — przekazuję do trinitd");
+                restart_at = None;
+                match manager_pid {
+                    Some(pid) => {
+                        // Reboot przekazujemy jako SIGUSR2, żeby menedżer
+                        // znał właściwy rodzaj wyłączenia (SIGTERM = poweroff).
+                        if let Err(error) = signal_manager(pid, nix::sys::signal::Signal::SIGUSR2) {
+                            log_line(&format!("[ UWAGA] SIGUSR2 do menedżera: {error}"));
+                        }
+                    }
+                    None => reboot_forever(ShutdownKind::Reboot),
                 }
             }
             Some(Event::ChildChanged) => {
                 if let Some(description) = reap_children(manager_pid) {
                     let was_manager = manager_pid.take();
                     let _ = was_manager;
-                    if shutdown_requested {
+                    if let Some(kind) = shutdown {
                         log_line(&format!("[STOP  ] trinitd zakończył pracę ({description})"));
-                        power_off_forever();
+                        reboot_forever(kind);
                     }
                     restart_attempt += 1;
                     let delay = backoff(restart_attempt);

@@ -171,10 +171,11 @@ Boot: `scripts/qemu/run.sh` (KVM, `-append "... init=/usr/bin/trinit"`).
 
 | Odcinek | Czas |
 |---|---:|
-| jądro -> switch-root (initramfs z hookami systemd) | ~2,7 s |
-| PID 1 -> start trinitd | **8 ms** |
+| jądro -> switch-root (initramfs na hookach udev) | ~0,71 s (z hookami systemd było ~2,7 s) |
+| PID 1 -> start trinitd | **2–8 ms** |
 | wykonanie fal startu (3 usługi smoke) | **4 ms** |
 
 Budżet „PID 1 -> pierwsza usługa < 50 ms” jest spełniony z dużym
-zapasem. Dominuje initramfs (hooki systemd/journald) — kandydat do
-poprawy przy pełnym pomiarze (zadanie 11): hooki udev zamiast systemd.
+zapasem. Initramfs testowy przeszedł na hooki udev (bez systemd):
+switch-root ~0,71 s zamiast ~2,7 s. Pełne porównanie z systemd/dinit
+nadal jest zadaniem 11.

@@ -293,3 +293,28 @@ fn stay_alive_czeka_po_zakonczonych_uslugach() {
     let code = wait_child(&mut child, Duration::from_secs(7));
     assert_eq!(code, Some(0), "stay-alive manager po poweroff");
 }
+
+#[test]
+fn sigusr2_od_pid1_wylacza_menedzera() {
+    // PID 1 przekazuje reboot jako SIGUSR2; menedżer ma się wyłączyć
+    // jak przy poweroff (rodzaj wyłączenia pamięta do powiadomienia PID 1).
+    let dir = test_dir("usr2");
+    write(
+        &dir,
+        "sleeper.toml",
+        "[Service]\nExecStart = \"/bin/sleep 30\"\n\n[Install]\nWantedBy = [\"multi-user.target\"]\n",
+    );
+    let sock = dir.join("control.sock");
+    let out_file = dir.join("manager.out");
+    let mut child = spawn_manager(&dir, &sock, &out_file);
+    assert!(
+        wait_status(&sock, "sleeper.service running", Duration::from_secs(5)),
+        "sleeper nie ruszył"
+    );
+    let pid = child.id().to_string();
+    let _ = Command::new("kill").args(["-USR2", &pid]).status();
+    let code = wait_child(&mut child, Duration::from_secs(7));
+    let output = fs::read_to_string(&out_file).unwrap_or_default();
+    assert_eq!(code, Some(0), "SIGUSR2 wyłącza menedżera: {output}");
+    assert!(output.contains("[STOP  ]"), "log stopu: {output}");
+}

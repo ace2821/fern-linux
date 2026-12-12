@@ -220,6 +220,9 @@ potwierdzony end-to-end (usługi smoke, SIGTERM demo, poweroff, exit 0).
 Skrypty: `scripts/qemu/build-rootfs.sh`, `scripts/qemu/run.sh`.
 Pomiar czasów: PID 1 -> trinitd 8 ms, fale 4 ms (szczegóły:
 `docs/wydajnosc.md`); pełne porównanie z systemd/dinit — zadanie 11.
+Poprawki po odbiorze: initramfs na hookach udev (switch-root
+2,7 s -> 0,71 s) oraz prawdziwe rozróżnienie poweroff/reboot
+(menedżer <-> PID 1: SIGTERM/SIGUSR1, PID 1 -> menedżer: SIGUSR2).
 
 **Budżet wydajności (patrz `docs/wydajnosc.md`):** PID 1 → pierwsza usługa
 < 50 ms, wszystkie usługi systemowe gotowe < 2 s, `trinit` statyczny < 1 MB.
@@ -328,6 +331,9 @@ próbujemy `elogind` — nie walczymy z tym na siłę.
 - Lokalne repo z naszymi pakietami (`repo-add`)
 - `packages.x86_64`: baza + labwc + waybar + greetd + seatd/elogind + pipewire
 - Konfiguracja `mkinitcpio` (bez hooków systemd, jeśli to możliwe)
+- **Calamares** jako instalator w live ISO (wymóg właściciela):
+  pakiet + konfiguracja (partycje, użytkownik, bootloader), uruchamiany
+  z sesji live (labwc)
 - `scripts/qemu/run-iso.sh`
 
 **Test:** `qemu-system-x86_64 -cdrom build/plateos.iso ...` → ekran logowania

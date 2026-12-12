@@ -38,9 +38,30 @@ sudo install -Dm755 scripts/qemu/services/*.toml   -t "$ROOT/usr/lib/plateos/ser
 # QEMU (jako zwykły użytkownik) musi móc wczytać jądro i initramfs.
 sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
 
-# Initramfs z pacstrapa wystarcza: virtio_blk i virtio_pci są wbudowane
-# w jądro Archa (sprawdzone w modules.builtin rootfs), więc osobne
-# budowanie mkinitcpio nie jest potrzebne.
+# Smoke-test: SMOKE_SIGNAL=USR1 zamienia poweroff-demo na reboot-demo.
+if [ "${SMOKE_SIGNAL:-TERM}" = "USR1" ]; then
+    sudo sed -i 's|poweroff-after 20|poweroff-after 20 USR1|' \
+        "$ROOT/usr/lib/plateos/services/poweroff-demo.toml"
+fi
+
+# Initramfs na hookach udev zamiast systemd: bez journald/daemonów systemd
+# switch-root jest wyraźnie szybszy (pomiar etapu 6: ~2,7 s z hookami
+# systemd). virtio_blk/virtio_pci/ext4 są wbudowane w jądro Archa
+# (modules.builtin), więc MODULES zostają puste, a autodetect/kms też
+# pomijamy — obraz testowy bootuje tylko po konsoli szeregowej.
+if ! grep -q "^HOOKS=(base udev" "$ROOT/etc/mkinitcpio.conf"; then
+    echo "== Przebudowuję initramfs na hookach udev =="
+    sudo sed -i 's/^HOOKS=.*/HOOKS=(base udev microcode modconf keyboard keymap consolefont block filesystems fsck)/' \
+        "$ROOT/etc/mkinitcpio.conf"
+    # Ostrzeżenia o firmware dla obcych GPU są nieszkodliwe; weryfikujemy
+    # wynik po obecności udevd w obrazie.
+    sudo systemd-nspawn -D "$ROOT" mkinitcpio -p linux || true
+    sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
+    if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" | grep -q "systemd-udevd"; then
+        echo "BŁĄD: initramfs bez udevd — budowanie nieudane" >&2
+        exit 1
+    fi
+fi
 
 # --- obraz ext4 prosto z katalogu (bez montowania) ---
 SIZE_MB=$(( $(sudo du -sm --apparent-size "$ROOT" | cut -f1) + 384 ))

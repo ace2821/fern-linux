@@ -52,7 +52,7 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use signal_hook::consts::{SIGINT, SIGTERM, SIGUSR1};
+use signal_hook::consts::{SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 
 use trinit_core::graph::{self, Plan};
@@ -253,6 +253,8 @@ pub(crate) enum Event {
         name: String,
     },
     Shutdown,
+    /// SIGUSR2 od PID 1: wyłączenie z rebootem na końcu.
+    ShutdownReboot,
     Reload,
     /// Żądanie z gniazda sterowania; odpowiedź wraca kanałem.
     Control {
@@ -287,6 +289,13 @@ impl UnitStatus {
             UnitStatus::Stopped => "stopped",
         }
     }
+}
+
+/// Rodzaj wyłączenia zainicjowanego przez komendę/sygnał.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShutdownKind {
+    PowerOff,
+    Reboot,
 }
 
 /// Werdykt próby startu (do odpowiedzi gniazda).
@@ -738,6 +747,7 @@ struct Runner<'a> {
     status_map: BTreeMap<String, UnitStatus>,
     next_seq: usize,
     stopping: bool,
+    shutdown_kind: Option<ShutdownKind>,
     stop_deadline: Option<Instant>,
 }
 
@@ -1165,11 +1175,15 @@ impl<'a> Runner<'a> {
 
     // ------------------------------------------------------------ shutdown
 
-    fn begin_shutdown(&mut self) {
+    fn begin_shutdown(&mut self, kind: ShutdownKind) {
         if self.stopping {
             return;
         }
         self.stopping = true;
+        // Pierwszy tryb wygrywa (rebootu od PID 1 nie nadpisuje późniejszy SIGTERM).
+        if self.shutdown_kind.is_none() {
+            self.shutdown_kind = Some(kind);
+        }
         println!(
             "[STOP  ] sygnał — zatrzymuję {} usług (odwrotna kolejność)",
             self.running.len()
@@ -1665,9 +1679,13 @@ impl<'a> Runner<'a> {
                     "ERR brak uruchomionych usług notify-reload\n".to_string()
                 }
             }
-            "poweroff" | "reboot" => {
-                self.begin_shutdown();
-                format!("{command}: zatrzymuję usługi\nOK\n")
+            "poweroff" => {
+                self.begin_shutdown(ShutdownKind::PowerOff);
+                "poweroff: zatrzymuję usługi\nOK\n".to_string()
+            }
+            "reboot" => {
+                self.begin_shutdown(ShutdownKind::Reboot);
+                "reboot: zatrzymuję usługi\nOK\n".to_string()
             }
             other => format!("ERR nieznana komenda `{other}`\n"),
         }
@@ -1981,13 +1999,16 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
     // Sygnały: SIGTERM/SIGINT = stop, SIGUSR1 = reload (notify-reload).
     let (tx, rx) = mpsc::channel::<Event>();
     let signal_sender = tx.clone();
-    let mut signals = Signals::new([SIGTERM, SIGINT, SIGUSR1]).map_err(ManagerError::Signals)?;
+    let mut signals =
+        Signals::new([SIGTERM, SIGINT, SIGUSR1, SIGUSR2]).map_err(ManagerError::Signals)?;
     thread::Builder::new()
         .name("trinitd-sygnaly".to_string())
         .spawn(move || {
             for signal in signals.forever() {
                 let event = if signal == SIGUSR1 {
                     Event::Reload
+                } else if signal == SIGUSR2 {
+                    Event::ShutdownReboot
                 } else {
                     Event::Shutdown
                 };
@@ -2046,6 +2067,7 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
         status_map,
         next_seq: 0,
         stopping: false,
+        shutdown_kind: None,
         stop_deadline: None,
     };
 
@@ -2136,7 +2158,8 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                 }
                 println!("[ POST ] {name}: ExecStop/ExecStopPost zakończony");
             }
-            Some(Event::Shutdown) => runner.begin_shutdown(),
+            Some(Event::Shutdown) => runner.begin_shutdown(ShutdownKind::PowerOff),
+            Some(Event::ShutdownReboot) => runner.begin_shutdown(ShutdownKind::Reboot),
             Some(Event::Reload) => {
                 let _ = runner.handle_reload();
             }
@@ -2169,9 +2192,35 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
         let _ = std::fs::remove_file(path);
     }
 
+    // Powiadamiamy PID 1 o rodzaju wyłączenia — ale tylko, gdy naszym
+    // rodzicem NAPRAWDĘ jest PID 1 (na hoście rodzicem jest shell/test,
+    // wysłanie mu sygnału byłoby błędem).
+    if let Some(kind) = runner.shutdown_kind {
+        notify_pid1(kind);
+    }
+
     runner.summary.total_ms = started_at.elapsed().as_millis();
     print_summary(&runner.summary);
     Ok(runner.summary.clone())
+}
+
+/// Sygnalizuje PID 1, jak wyłączyć maszynę (tylko gdy rodzic == 1).
+fn notify_pid1(kind: ShutdownKind) {
+    if nix::unistd::getppid().as_raw() != 1 {
+        return;
+    }
+    let signal = match kind {
+        ShutdownKind::PowerOff => nix::sys::signal::Signal::SIGTERM,
+        ShutdownKind::Reboot => nix::sys::signal::Signal::SIGUSR1,
+    };
+    let label = match kind {
+        ShutdownKind::PowerOff => "poweroff",
+        ShutdownKind::Reboot => "reboot",
+    };
+    match nix::sys::signal::kill(nix::unistd::Pid::from_raw(1), signal) {
+        Ok(()) => println!("[STOP  ] powiadomiłem PID 1: {label}"),
+        Err(error) => eprintln!("[ UWAGA] nie mogę powiadomić PID 1 ({label}): {error}"),
+    }
 }
 
 fn print_plan_warnings(plan: &Plan) {

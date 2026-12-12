@@ -251,10 +251,10 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
 15. **Nie modyfikuj fixture'ów z pakietów.** Kopie w
     `trinit/trinit-core/tests/fixtures/` są tylko do odczytu; zmiana
     pliku zmienia testy i maskuje błędy.
-16. **Initramfs z pacstrapa używa hooków systemd** (journald):
-    switch-root kosztuje ~2 s, zanim PID 1 w ogóle wystartuje.
-    Przy pomiarach bootu (etap 6+) rozważ hooki `udev` zamiast
-    `systemd` w `mkinitcpio.conf` rootfs-a testowego.
+16. **Initramfs rootfs-a testowego: hooki udev, nie systemd**
+    (`scripts/qemu/build-rootfs.sh` przebudowuje obraz przez
+    `systemd-nspawn`): hooki systemd dokładały ~2 s przed
+    switch-root. Profil ISO (etap 11) ustala własny zestaw hooków.
 17. **`virtio_blk` i `virtio_pci` są wbudowane (=y) w jądro Archa**
     (sprawdzone w `modules.builtin`) — nie trzeba ich dodawać do
     initramfs ręcznie.
