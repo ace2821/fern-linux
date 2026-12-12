@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–12 zrobione, następne zadanie 11 (pomiar bootu w QEMU, etap 6)**.
+Stan na dziś: **zadania 1–13 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 7 następny**.
 
 ---
 
@@ -140,6 +140,12 @@ Po pierwszym działającym PID 1 zmierzyć i wpisać do `docs/wydajnosc.md`:
 
 **Jak sprawdzić:** logi na `ttyS0` ze znacznikami czasu.
 
+**Wstępny pomiar (etap 6, 2026-12-12):** PID 1 startuje przy
+switch-root ok. 2,7 s od jądra (głównie initramfs z hookami systemd);
+od startu PID 1: trinitd po **8 ms**, fale po **4 ms**. Pełne
+porównanie Arch+systemd i Arch+dinit w tym samym QEMU — nadal do
+zrobienia (to zadanie).
+
 ---
 
 ## 12. [ ] Menedżer usług `trinitd` (etap 5)
@@ -169,6 +175,22 @@ ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
 multi-user.target = **83,3%** (322 definicje: 56,5%). Sweet spot
 80–90% dotyczy transakcji bootu — większości usług realnie
 startujących. Szczegóły: `docs/wydajnosc.md`.
+
+---
+
+## 13. [x] Trinit jako PID 1 w QEMU (etap 6) — 2026-12-12
+
+`trinit/trinit/src/main.rs`: mounty wirtualne (z tolerancją „już
+zamontowany”), machine-id, reap zombie przez SIGCHLD+waitpid(-1),
+supervision trinitd z backoffem, poweroff po sygnale. Menedżer
+z flagą `--stay-alive`. Obraz: `scripts/qemu/build-rootfs.sh`
+(pacstrap + mkfs.ext4 -d), boot: `scripts/qemu/run.sh`.
+Wstępny pomiar: PID 1 -> trinitd 8 ms, fale 4 ms w QEMU.
+
+**Jak sprawdzić:** `./scripts/qemu/build-rootfs.sh && ./scripts/qemu/run.sh`
+— maszyna sama się wyłącza po ok. 20 s (usługa poweroff-demo),
+QEMU kończy z kodem 0, w `build/vm/serial.log` widać `[START ]`,
+`[ KONIEC]`, `[STOP  ]` i `Reboot: Power down`.
 
 ---
 

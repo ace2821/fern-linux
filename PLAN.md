@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–5 ✅ (5a+5b+5c), następny etap 6 (PID 1 w QEMU)**.
+Stan na dziś: **etapy 0–6 ✅, następny etap 7 (dbus/NM/Bluetooth)**.
 
 ---
 
@@ -192,7 +192,7 @@ ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.
 
 ---
 
-## Etap 6 — Trinit jako PID 1 w QEMU ⬜
+## Etap 6 — Trinit jako PID 1 w QEMU ✅
 
 **Cel:** prawdziwy init uruchamia system w maszynie wirtualnej.
 
@@ -212,6 +212,14 @@ ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.
 **Test:** QEMU, `-append "... console=ttyS0 init=/usr/bin/trinit"`.
 Na konsoli: komunikaty montowania, `trinitd` startuje, `trictl poweroff`
 wyłącza maszynę czysto.
+
+**Zrobione (2026-12-12):** `trinit` (PID 1) montuje systemy wirtualne,
+generuje machine-id, zbiera zombie, restartuje `trinitd` po awarii
+i wyłącza maszynę po sygnale. Boot QEMU z `init=/usr/bin/trinit`
+potwierdzony end-to-end (usługi smoke, SIGTERM demo, poweroff, exit 0).
+Skrypty: `scripts/qemu/build-rootfs.sh`, `scripts/qemu/run.sh`.
+Pomiar czasów: PID 1 -> trinitd 8 ms, fale 4 ms (szczegóły:
+`docs/wydajnosc.md`); pełne porównanie z systemd/dinit — zadanie 11.
 
 **Budżet wydajności (patrz `docs/wydajnosc.md`):** PID 1 → pierwsza usługa
 < 50 ms, wszystkie usługi systemowe gotowe < 2 s, `trinit` statyczny < 1 MB.

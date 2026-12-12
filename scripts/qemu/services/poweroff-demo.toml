@@ -1,0 +1,9 @@
+[Unit]
+Description = "Smoke test QEMU: SIGTERM do PID 1 po 20 s"
+
+[Service]
+Type = "oneshot"
+ExecStart = "/usr/bin/poweroff-after 20"
+
+[Install]
+WantedBy = ["multi-user.target"]

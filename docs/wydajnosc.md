@@ -164,3 +164,17 @@ statystyka wszystkich plików, nie bootu.
 
 **Sweet spot 80–90% został zmierzony dla transakcji bootu (83,3%).**
 Nie twierdzimy, że wszystkie 322 pliki działają w tym stopniu.
+
+### Wstępne czasy bootu w QEMU (etap 6, 2026-12-12)
+
+Boot: `scripts/qemu/run.sh` (KVM, `-append "... init=/usr/bin/trinit"`).
+
+| Odcinek | Czas |
+|---|---:|
+| jądro -> switch-root (initramfs z hookami systemd) | ~2,7 s |
+| PID 1 -> start trinitd | **8 ms** |
+| wykonanie fal startu (3 usługi smoke) | **4 ms** |
+
+Budżet „PID 1 -> pierwsza usługa < 50 ms” jest spełniony z dużym
+zapasem. Dominuje initramfs (hooki systemd/journald) — kandydat do
+poprawy przy pełnym pomiarze (zadanie 11): hooki udev zamiast systemd.

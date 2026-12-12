@@ -6,4 +6,10 @@ license.workspace = true
 description = "PID 1 PlateOS — mały, montuje systemy plików i pilnuje menedżera"
 
 [dependencies]
-# trinit-core dojdzie, gdy będzie używane (etapy 5-6).
+# Bezpieczne wrappery syscalli (mount, waitpid, reboot, kill) — PID 1 nie
+# pisze własnego unsafe. Wersja/wybrane API zweryfikowane w niksie (źródło
+# i docs.rs) przed użyciem; dokładne pinowanie jak reszta workspace'u.
+nix = { version = "=0.32.0", features = ["mount", "process", "reboot", "signal"] }
+
+# Wątki sygnałowe dla SIGTERM/SIGINT/SIGCHLD (bez odpytywania w pętli).
+signal-hook = "=0.4.6"

@@ -1,0 +1,9 @@
+[Unit]
+Description = "Smoke test QEMU: dlugowieczna usluga"
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/sleep 3600"
+
+[Install]
+WantedBy = ["multi-user.target"]

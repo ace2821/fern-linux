@@ -136,6 +136,10 @@ pub struct Options {
     pub control_sock: Option<PathBuf>,
     /// Czy w ogóle wystawiać gniazdo sterowania.
     pub control_enabled: bool,
+    /// Zostań przy życiu po zrealizowaniu planu (tryb pod PID 1):
+    /// menedżer czeka na komendy/sygnały zamiast kończyć pracę.
+    /// Domyślnie (testy hostowe) kończy, gdy usługi się zakończą.
+    pub stay_alive: bool,
 }
 
 /// Domyślna ścieżka gniazda sterowania (docelowo w systemie).
@@ -2059,10 +2063,15 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
     );
 
     // Pętla zdarzeń: kanał + najbliższy termin. Bez odpytywania w kółko.
-    while !runner.running.is_empty()
-        || !runner.pending_restart.is_empty()
-        || !runner.pending_posts.is_empty()
-    {
+    // W trybie stay-alive (pod PID 1) po zrealizowaniu planu czekamy
+    // dalej na komendy/sygnały, dopóki nie zacznie się shutdown.
+    loop {
+        let work_left = !runner.running.is_empty()
+            || !runner.pending_restart.is_empty()
+            || !runner.pending_posts.is_empty();
+        if !work_left && !(options.stay_alive && !runner.stopping) {
+            break;
+        }
         let deadline = runner.next_deadline();
         let event = match deadline {
             Some(deadline) => {

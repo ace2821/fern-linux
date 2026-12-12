@@ -15,7 +15,7 @@ ale bez udawania, że jesteśmy systemd.
 | `trictl stop <usługa>` | zatrzymaj jedną usługę | działa (5c) |
 | `trictl restart <usługa>` | zatrzymaj i uruchom ponownie | działa (5c) |
 | `trictl reload` | przeładuj usługi notify-reload (SIGUSR1) | działa (5c) |
-| `trictl poweroff` | grzeczne wyłączenie (zatrzymaj usługi; PID 1 wyłączy maszynę w etapie 6) | działa (5c) |
+| `trictl poweroff` | grzeczne wyłączenie (PID 1 wyłącza maszynę w QEMU od etapu 6) | działa (5c, 6) |
 | `trictl reboot` | restart komputera (w 5c jak poweroff; rozróżnienie w etapie 6) | działa (5c) |
 | `trictl --version` | wersja | działa |
 

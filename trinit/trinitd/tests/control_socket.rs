@@ -21,6 +21,10 @@ fn write(dir: &Path, file: &str, body: &str) {
 }
 
 fn spawn_manager(dir: &Path, sock: &Path, out_file: &Path) -> Child {
+    spawn_manager_extra(dir, sock, out_file, &[])
+}
+
+fn spawn_manager_extra(dir: &Path, sock: &Path, out_file: &Path, extra: &[&str]) -> Child {
     let out = fs::File::create(out_file).unwrap();
     Command::new(env!("CARGO_BIN_EXE_trinitd"))
         .arg(dir)
@@ -29,6 +33,7 @@ fn spawn_manager(dir: &Path, sock: &Path, out_file: &Path) -> Child {
         .arg(dir.join("logs"))
         .arg("--target")
         .arg("multi-user.target")
+        .args(extra)
         .stdout(Stdio::from(out))
         .stderr(Stdio::null())
         .spawn()
@@ -161,7 +166,8 @@ fn sterowanie_status_start_stop_restart_poweroff() {
     );
 
     let stop = send(&sock, "stop other.service");
-    assert!(stop.contains("zatrzymuję other.service"), "stop: {stop}");
+    // Między stopem a restartem odpowiedź może być o anulowanym restarcie.
+    assert!(stop.contains("zatrzym"), "stop: {stop}");
     assert!(
         wait_status(&sock, "other.service stopped", Duration::from_secs(5)),
         "other nie stopped po stopie"
@@ -260,4 +266,30 @@ fn trictl_status_i_stop_e2e() {
         "sleeper nie stopped po trictl stop"
     );
     kill_manager(&mut child);
+}
+
+#[test]
+fn stay_alive_czeka_po_zakonczonych_uslugach() {
+    // Pod PID 1 menedżer nie kończy pracy, gdy usługi się skończą —
+    // czeka na komendy (tu: poweroff).
+    let dir = test_dir("stayalive");
+    write(
+        &dir,
+        "quick.toml",
+        "[Service]\nExecStart = \"/bin/true\"\n\n[Install]\nWantedBy = [\"multi-user.target\"]\n",
+    );
+    let sock = dir.join("control.sock");
+    let out_file = dir.join("manager.out");
+    let mut child = spawn_manager_extra(&dir, &sock, &out_file, &["--stay-alive"]);
+    assert!(
+        wait_status(&sock, "quick.service inactive", Duration::from_secs(5)),
+        "quick nie inactive"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    let pong = send(&sock, "ping");
+    assert!(pong.contains("pong"), "manager powinien żyć dalej: {pong}");
+    let poweroff = send(&sock, "poweroff");
+    assert!(poweroff.contains("OK"), "poweroff: {poweroff}");
+    let code = wait_child(&mut child, Duration::from_secs(7));
+    assert_eq!(code, Some(0), "stay-alive manager po poweroff");
 }

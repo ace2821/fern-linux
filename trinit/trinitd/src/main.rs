@@ -28,6 +28,7 @@ fn main() {
     let mut target: Option<String> = None;
     let mut control_sock: Option<PathBuf> = None;
     let mut control_enabled = true;
+    let mut stay_alive = false;
     let mut index = 0;
 
     while index < args.len() {
@@ -47,6 +48,9 @@ fn main() {
                     std::process::exit(2);
                 };
                 control_sock = Some(PathBuf::from(value));
+            }
+            "--stay-alive" => {
+                stay_alive = true;
             }
             "--no-control-sock" => {
                 control_enabled = false;
@@ -96,6 +100,7 @@ fn main() {
             target,
             control_sock,
             control_enabled,
+            stay_alive,
         },
     ) {
         Ok(summary) => {
@@ -125,6 +130,7 @@ fn print_help() {
     println!(
         "  --control-sock <ścieżka>  gniazdo sterowania (domyślnie: /run/trinit/control.sock)"
     );
+    println!("  --stay-alive       zostań przy życiu po zrealizowaniu planu (pod PID 1)");
     println!("  --no-control-sock    bez gniazda sterowania");
     println!("  --log-dir <katalog>  gdzie zapisywać logi usług");
     println!("                       (domyślnie: katalog tymczasowy procesu)");

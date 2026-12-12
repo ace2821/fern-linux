@@ -495,3 +495,40 @@ uid 0; inni dostają `ERR brak uprawnień...` (zweryfikowane ręcznie:
 
 **Uwaga 5c:** `poweroff` i `reboot` zatrzymują usługi tak samo;
 rozróżnienie (wywołanie `reboot(2)` z PID 1) to etap 6.
+
+---
+
+## 2026-12-12 — Etap 6: PID 1 w QEMU działa (z systemd tylko w initramfs)
+
+**Decyzja:** `trinit` jako PID 1 montuje systemy wirtualne, zbiera
+zombie przez `SIGCHLD` + `waitpid(-1, WNOHANG)`, uruchamia `trinitd`
+z `--stay-alive` i restartuje go po awarii; po sygnale wyłączenia
+przekazuje SIGTERM menedżerowi i robi `reboot(RB_POWER_OFF)`.
+
+**Dowód (2026-12-12):** boot QEMU (`init=/usr/bin/trinit`, KVM):
+PID 1 -> start trinitd po **8 ms**, plan fal wykonany w **4 ms**,
+usługi smoke działają, po 20 s `poweroff-demo` wysyła SIGTERM do
+PID 1 -> menedżer zatrzymuje usługi -> QEMU kończy z kodem 0.
+`/etc/machine-id` powstaje przy pierwszym boocie (zweryfikowane
+`debugfs` bez montowania obrazu).
+
+**Uwagi z bootu:**
+- `/sys`, `/dev`, `/run` initramfs już montuje — PID 1 sprawdza
+  `/proc/self/mounts` i traktuje „już zamontowany” jako sukces.
+- Initramfs z pacstrapa używa hooków systemd (journald itp.):
+  switch-root następuje ok. 2,7 s po starcie jądra. Do pomiarów
+  bootu (zadanie 11) rozważymy hooki udev zamiast systemd.
+- `virtio_blk`/`virtio_pci` są wbudowane w jądro Archa
+  (`modules.builtin`) — osobne moduły w initramfs niepotrzebne.
+- Obraz VM powstaje przez `mkfs.ext4 -d` (bez montowania na hoście).
+
+---
+
+## 2026-12-12 — Menedżer w trybie stay-alive pod PID 1
+
+**Decyzja:** `trinitd --stay-alive` po zrealizowaniu planu nie kończy
+pracy, tylko czeka na zdarzenia (komendy/sygnały). Bez tej flagi
+zachowanie host-testowe pozostaje: koniec po zakończeniu usług.
+
+**Powód:** PID 1 restartowałby menedżera w pętli, gdyby ten kończył
+pracę po każdej skończonej usłudze.
