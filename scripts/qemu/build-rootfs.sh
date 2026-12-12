@@ -70,12 +70,39 @@ fi
 # przy każdym buildzie (aktualizacja jądra sama się dostosuje).
 HOOKS_LINE='HOOKS=(base udev microcode modconf keyboard keymap consolefont block filesystems fsck)'
 BUILTIN_FILE=$(echo "$ROOT"/usr/lib/modules/*/modules.builtin | awk '{print $1}')
+# Kandydaci: moduły urządzeń, które QEMU może nam dać (dyski, sieć, konsola).
+# Każdy trafia do initramfs TYLKO gdy jądro nie ma go wbudowanego i plik
+# modułu istnieje w drzewie jądra — więc przyszła karta sieciowa z tej
+# rodziny działa bez edycji skryptu, a nieobecne w jądrze pomijamy jawnie.
+declare -A CANDIDATE_PATHS=(
+    [virtio_blk]="kernel/drivers/block/virtio_blk.ko"
+    [virtio_pci]="kernel/drivers/virtio/virtio_pci.ko"
+    [virtio_net]="kernel/drivers/net/virtio_net.ko"
+    [virtio_scsi]="kernel/drivers/scsi/virtio_scsi.ko"
+    [virtio_console]="kernel/drivers/char/virtio_console.ko"
+    [ahci]="kernel/drivers/ata/ahci.ko"
+    [sd_mod]="kernel/drivers/scsi/sd_mod.ko"
+    [nvme]="kernel/drivers/nvme/host/nvme.ko"
+    [e1000]="kernel/drivers/net/ethernet/intel/e1000/e1000.ko"
+    [e1000e]="kernel/drivers/net/ethernet/intel/e1000e/e1000e.ko"
+    [r8169]="kernel/drivers/net/ethernet/realtek/r8169.ko"
+    [rtl8139cp]="kernel/drivers/net/ethernet/realtek/rtl8139cp.ko"
+    [ext4]="kernel/fs/ext4/ext4.ko"
+    [vfat]="kernel/fs/vfat/vfat.ko"
+)
+MODDIR=$(dirname "$BUILTIN_FILE")
 NEED_MODULES=""
-grep -qx "kernel/drivers/block/virtio_blk.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_blk"
-grep -qx "kernel/drivers/virtio/virtio_pci.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_pci"
-grep -qx "kernel/fs/ext4/ext4.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES ext4"
-grep -qx "kernel/drivers/net/ethernet/intel/e1000/e1000.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES e1000"
-grep -qx "kernel/drivers/net/virtio_net.ko" "$BUILTIN_FILE" || NEED_MODULES="$NEED_MODULES virtio_net"
+for module in $(printf '%s\n' "${!CANDIDATE_PATHS[@]}" | sort); do
+    builtin_path="${CANDIDATE_PATHS[$module]}"
+    if grep -qx "$builtin_path" "$BUILTIN_FILE"; then
+        continue
+    fi
+    if [ -f "$MODDIR/${builtin_path}.zst" ] || [ -f "$MODDIR/$builtin_path" ]; then
+        NEED_MODULES="$NEED_MODULES $module"
+    else
+        echo "== moduł $module: brak w tym jądrze (pomijam) =="
+    fi
+done
 DESIRED_MODULES="MODULES=($NEED_MODULES)"
 NEED_REBUILD=0
 sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" 2>/dev/null | grep -q "systemd-udevd" || NEED_REBUILD=1
