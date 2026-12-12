@@ -664,3 +664,41 @@ użytkownika z backoffem). Labwc + waybar z autostartu labwca.
 -> `trinit --user` -> labwc + waybar; zrzut ekranu 1280x800 pokazuje
 belkę (zegar, „Sieć 10.0.2.15", CPU/RAM). Screendump std VGA nie łapie
 tekstowego ekranu tuigreet (720x400 pusty) — tylko stan po zalogowaniu.
+
+---
+
+## 2026-12-12 — Zrzut ekranu greeterze: fbgrab w gościu (nie screendump monitora)
+
+**Decyzja:** `console_probe.py --greeter-screenshot` robi zrzut w gościu
+(`fbgrab /dev/fb0` -> PNG, transfer base64 przez serial), a nie przez
+monitor QEMU. Screendump monitora na std VGA nie łapie tekstowego VT1
+(720x400 pusty), choć po zalogowaniu (DRM 1280x800) działa.
+
+**Uwaga:** wymaga pakietu `fbgrab` w rootfs-ie testowym (tylko obraz
+smoke). Zwykły `--screenshot` (monitor) nadal działa dla pulpitu.
+
+---
+
+## 2026-12-12 — Konsola serialna smoke: hasło zamiast autologin
+
+**Decyzja:** `getty` w obrazie smoke nie ma już `--autologin`: logowanie
+root/root (hasło ustawiane tylko dla obrazu testowego w
+`build-rootfs.sh`). Sonda konsoli loguje się tymi danymi po serialu.
+Docelowo konsoli tekstowej nie ma w ogóle (jest greetd na VT1);
+w ISO konsola serialna nie będzie miała autologina w żadnej formie.
+
+---
+
+## 2026-12-12 — Etap 9: PipeWire/WirePlumber w sesji działa
+
+**Decyzja:** usługi użytkownika `pipewire`, `pipewire-pulse`,
+`wireplumber` (TOML-e, kolejność przez `After=`). Bez systemd userowej
+i bez sesyjnego D-Bus PipeWire wstaje i trzyma gniazda
+`pipewire-0`/`pulse/native` w runtime dir sesji.
+
+**Dowód QEMU:** `wpctl status` widzi WirePlumber i waybara jako klientów,
+Dummy Output jako sink; `pactl info` odpowiada (protokół 35).
+
+**Ograniczenie:** brak rtkit/sesyjnego busa — PipeWire loguje błąd
+pobrania priorytetów realtime (`pw_rtkit_bus_get`) i działa bez nich.
+Ewentualna sesja D-Bus (`dbus-user`) to osobny temat na później.

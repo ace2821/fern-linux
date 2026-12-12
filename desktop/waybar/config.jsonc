@@ -5,10 +5,14 @@
     "spacing": 6,
     "modules-left": [],
     "modules-center": ["clock"],
-    "modules-right": ["network", "cpu", "memory"],
+    "modules-right": ["network", "pulseaudio", "cpu", "memory"],
     "clock": {
         "format": "{:%H:%M}",
         "tooltip-format": "{:%Y-%m-%d}"
+    },
+    "pulseaudio": {
+        "format": "Audio {volume}%",
+        "format-muted": "Audio wyciszony"
     },
     "network": {
         "format-wifi": "WiFi {essid}",

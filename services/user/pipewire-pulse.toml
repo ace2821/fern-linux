@@ -1,0 +1,13 @@
+# Usługa sesji: PipeWire-Pulse (kompatybilność PulseAudio).
+[Unit]
+Description = "PipeWire-Pulse (kompatybilność PulseAudio)"
+After = ["pipewire.service"]
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/pipewire-pulse"
+Restart = "on-failure"
+RestartSec = 1
+
+[Install]
+WantedBy = ["session.target"]

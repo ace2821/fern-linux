@@ -273,6 +273,14 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
     W systemie bez systemd trzeba wystartować `udev` (systemd-udevd)
     i coldplug (`udevadm trigger --action=add`) PRZED NetworkManagerem
     — inaczej interfejs zostaje DOWN/unmanaged (sprawdzone w QEMU).
+21. **Screendump monitora QEMU (std VGA) nie łapie tekstowego VT1**
+    (pusty 720x400 mimo rysowania tuigreet). Na pulpit po zalogowaniu
+    działa (1280x800). Zrzuty greeterze robimy w gościu przez `fbgrab`
+    (`scripts/qemu/console_probe.py --greeter-screenshot`).
+22. **PipeWire bez sesyjnego busa/rtkit działa z błędami w logu**
+    (`pw_rtkit_bus_get`) — priorytety realtime pominięte, sinki działają.
+    Własny systemowy bus jest, sesyjnego (`dbus-user`) nie ma.
+
 
 ---
 

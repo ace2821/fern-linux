@@ -11,6 +11,8 @@ Użycie:
     --screenshot P  przed wyłączeniem: monitor screendump do pliku PPM
     --login-test    zaloguj się w tuigreet (fern/fern) klawiszami monitora
                     i uruchom sesję (trinit --user -> labwc)
+    --greeter-screenshot P
+                    zrzut ekranu greeterze tuigreet PRZED logowaniem
     --timeout N     ogólny limit sekund na komendę (domyślnie 30)
 
 Wyjście: transkrypt konsoli na stdout; kod 0, gdy QEMU skończył się
@@ -82,6 +84,32 @@ def wait_for_prompt(sock, buffer, timeout=60.0):
     raise TimeoutError("nie doczekaliśmy się shella gościa (prompt #)")
 
 
+def read_until_marker(sock, buffer, marker, timeout=30.0):
+    """Czyta konsolę do wystąpienia markera, co 2 s ciszy wysyłając Enter."""
+    start = len(buffer)
+    deadline = time.time() + timeout
+    last_data = time.time()
+    sock.settimeout(1.0)
+    while time.time() < deadline:
+        try:
+            chunk = sock.recv(65536)
+        except (socket.timeout, TimeoutError):
+            chunk = b""
+        if chunk:
+            buffer += chunk
+            last_data = time.time()
+            if marker in bytes(buffer[start:]):
+                return
+            continue
+        if time.time() - last_data > 2.0:
+            try:
+                sock.sendall(b"\r\n")
+            except OSError:
+                pass
+            last_data = time.time()
+    raise TimeoutError(f"nie doczekaliśmy się markera {marker!r}")
+
+
 def monitor_send(command):
     """Wysyła jedną komendę monitora QEMU i czyta odpowiedź."""
     mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -114,7 +142,7 @@ def main(argv):
         if skip_next:
             skip_next = False
             continue
-        if arg in ("--screenshot", "--timeout"):
+        if arg in ("--screenshot", "--greeter-screenshot", "--timeout"):
             if arg == "--timeout" and i + 1 < len(argv):
                 timeout = float(argv[i + 1])
             skip_next = True
@@ -152,6 +180,7 @@ def main(argv):
             "-monitor", f"unix:{MONITOR_SOCK},server,nowait",
             "-vga", "std",
             "-nic", "user,model=e1000",
+            "-device", "intel-hda", "-device", "hda-duplex",
             "-no-reboot",
         ],
         stdout=subprocess.DEVNULL,
@@ -176,10 +205,43 @@ def main(argv):
         if sock is None:
             raise TimeoutError("nie mogę połączyć się z konsolą QEMU")
 
+        # Logowanie na konsoli szeregowej (agetty bez autologin).
+        read_until_marker(sock, buffer, b"login:")
+        sock.sendall(b"root\r\n")
+        read_until_marker(sock, buffer, b"Password:")
+        sock.sendall(b"root\r\n")
         wait_for_prompt(sock, buffer)
         print("--- shell gościa gotowy ---", flush=True)
 
         if "--login-test" in argv:
+            greeter_shot = None
+            for i, arg in enumerate(argv):
+                if arg == "--greeter-screenshot" and i + 1 < len(argv):
+                    greeter_shot = argv[i + 1]
+            if greeter_shot:
+                time.sleep(4)
+                # Zrzut framebuffera przez fbgrab w gościu (screendump
+                # monitora nie łapie tekstowego VT1 na std VGA).
+                sock.sendall(b"fbgrab /tmp/greeter.ppm; echo FBSTART; base64 /tmp/greeter.ppm; echo FBEND\r\n")
+                out = read_until_quiet(sock, 20.0, overall=60.0)
+                buffer += out
+                text = out.decode(errors="replace").replace("\r\n", "\n")
+                if "\nFBSTART\n" in text and "\nFBEND\n" in text:
+                    import base64 as _b64
+                    payload = text.split("\nFBSTART\n", 1)[1].split("\nFBEND\n", 1)[0]
+                    payload = "".join(payload.split())
+                    try:
+                        raw = _b64.b64decode(payload)
+                        dest = greeter_shot
+                        if not os.path.isabs(dest):
+                            dest = os.path.join(REPO, dest)
+                        with open(dest, "wb") as handle:
+                            handle.write(raw)
+                        print(f"--- zrzut greeterze (fbgrab): {dest} ({len(raw)} B) ---", flush=True)
+                    except Exception as error:
+                        print(f"UWAGA: dekodowanie FB nieudane: {error}", file=sys.stderr)
+                else:
+                    print("UWAGA: brak danych FB w odpowiedzi gościa", file=sys.stderr)
             print("--- logowanie przez tuigreet (monitor sendkey) ---", flush=True)
             time.sleep(6)
             login_via_monitor()

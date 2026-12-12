@@ -317,6 +317,12 @@ próbujemy `elogind` — nie walczymy z tym na siłę.
 
 **Gotowe, gdy:** dźwięk jest w VM i nie wymaga roota.
 
+**Zrobione (2026-12-12):** usługi sesji pipewire/pipewire-pulse/wireplumber;
+QEMU z `-device intel-hda -device hda-duplex`: `wpctl status` pokazuje
+sink „Built-in Audio Analog Stereo" jako domyślny, waybar jest klientem
+PipeWire, `pactl info` odpowiada. Brak rtkit/sesyjnego busa = tylko błąd
+w logu o priorytetach realtime, działanie bez zmian.
+
 ---
 
 ## Etap 10 — Wygląd "jak GNOME" ⬜

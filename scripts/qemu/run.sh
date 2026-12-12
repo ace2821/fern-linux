@@ -40,6 +40,7 @@ timeout "$TIMEOUT" qemu-system-x86_64 \
     -append "root=/dev/vda rw console=ttyS0 loglevel=7 init=/usr/bin/trinit" \
     -display none "${SERIAL_ARGS[@]}" \
     -nic user,model=e1000 \
+    -device intel-hda -device hda-duplex \
     -no-reboot
 status=$?
 echo "QEMU zakończył się z kodem $status"

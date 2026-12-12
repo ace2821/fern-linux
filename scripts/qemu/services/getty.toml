@@ -1,13 +1,13 @@
-# Tylko obraz smoke QEMU (scripts/qemu/) — NIGDY w docelowym systemie:
-# autologin rootem na konsoli szeregowej to świadome uproszczenie testowe.
-# Docelowy dostęp do konsoli to greetd + logowanie użytkownika (etap 8).
+# Tylko obraz smoke QEMU (scripts/qemu/) — NIGDY w docelowym systemie.
+# Zwykłe logowanie hasłem (root/root — ustawiane w build-rootfs.sh tylko
+# dla obrazu testowego). Docelowo konsolę tekstową zastępuje greetd (VT1).
 
 [Unit]
-Description = "Getty autologin root (smoke QEMU)"
+Description = "Getty logowania root (smoke QEMU)"
 
 [Service]
 Type = "simple"
-ExecStart = "/usr/bin/agetty --noclear --autologin root ttyS0 115200"
+ExecStart = "/usr/bin/agetty --noclear ttyS0 115200"
 Restart = "always"
 RestartSec = 1
 

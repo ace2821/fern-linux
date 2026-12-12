@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–15 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 9 następny**.
+Stan na dziś: **zadania 1–16 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 10 następny**.
 
 ---
 
@@ -219,6 +219,20 @@ konfiguracje w `desktop/`. W QEMU: logowanie tuigreet -> labwc + waybar
 
 **Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
 i `python3 scripts/qemu/console_probe.py --login-test --screenshot build/vm/desktop.ppm "sleep 6; pgrep -a labwc; pgrep -a waybar"`.
+
+---
+
+## 16. [x] PipeWire/WirePlumber w sesji (etap 9) — 2026-12-12
+
+Usługi użytkownika pipewire/pipewire-pulse/wireplumber; QEMU
+z intel-hda: sink Built-in Audio domyślny w `wpctl status`, waybar
+jako klient PipeWire, `pactl info` działa. Poprawki przy okazji:
+screendump greeterze przez fbgrab w gościu (monitor QEMU nie łapie
+tekstowego VT1), konsola serialna smoke z hasłem root/root zamiast
+autologin. Probe: `--login-test`, `--greeter-screenshot <png>`.
+
+**Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
+i `python3 scripts/qemu/console_probe.py --login-test "sleep 8; runuser -u fern -- env XDG_RUNTIME_DIR=/home/fern/.runtime wpctl status"`.
 
 ---
 
