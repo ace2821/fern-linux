@@ -53,6 +53,33 @@ Fala 2 (równolegle, 1):
   network-manager.service
 ```
 
+## `trinitd` — menedżer usług
+
+Uruchamiany przez PID 1. Na hoście można go wywołać ręcznie, np. do
+testów. Nie wymaga gniazda sterowania.
+
+| Komenda | Znaczenie | Stan |
+|---|---|---|
+| `trinitd <katalog>` | startuje usługi z katalogu według planu | działa (część 1) |
+| `trinitd <katalog> --log-dir <katalog>` | gdzie zapisywać logi usług | działa |
+| `trinitd --version` | wersja | działa |
+
+Etap 5a: startuje tylko `Type=simple` (reszta typów są pomijane z
+komunikatem), uruchamia falę po fali, w jednej fali równolegle. Działą:
+`User`/`Group`, `Type=oneshot`, `notify`, `dbus`, `Restart=` — to
+pozostałe części etapu 5.
+
+Logi: `trinitd` wypisuje `[START ]`, `[  OK  ]`, `[ FAIL ]`,
+`[ KONIEC]`, `[ POMIN]`, `[ UWAGA]`, `[STOP  ]`,
+`[ ZATRZYMANY]`; plik na usługę. Proces zatrzymany przez menedżera
+na `SIGTERM` nie jest błędem.
+
+Przykład:
+
+```bash
+trinitd /tmp/uslugi --log-dir /tmp/uslugi-logs
+```
+
 ## `trinit` — PID 1
 
 Nie ma komend dla użytkownika. Uruchamia go jądro (`init=/usr/bin/trinit`).
@@ -61,7 +88,8 @@ Sterowanie wyłączeniem odbywa się przez `trictl poweroff` / `trictl reboot`.
 ## `trinitd` — menedżer
 
 Uruchamiany przez `trinit` jako proces potomny. Nie wywołujemy go ręcznie
-w docelowym systemie (w testach na hoście — tak, etap 5).
+w docelowym systemie (w testach na hoście — tak, etap 5). Komendy
+(`trinitd <katalog>`) opisuje sekcja powyżej.
 
 ## Skrypty pomocnicze
 

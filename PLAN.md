@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–4 ✅, etap 5 (menedżer usług) następny**.
+Stan na dziś: **etapy 0–4 ✅, etap 5 (część 1: menedżer Type=simple) 🔄**.
 
 ---
 
@@ -152,6 +152,22 @@ WantedBy = ["multi-user.target"]
 
 **Test:** uruchamiamy na hoście z usługami-atrapami (`/bin/sleep`, skrypt
 wypisujący tekst). Sprawdzamy: równoległość, restart po `kill`, `oneshot`.
+
+**Zrobiona część (2026-12-12, „etap 5a”):**
+- `trinitd <katalog> [--log-dir <katalog>]` startuje według planu:
+  fala po fali, w jednej fali równolegle,
+- startuje tylko `Type=simple`; szablony (`foo@.service`) i typy z innej
+  listy (`notify`, `oneshot`, `forking`, `dbus`, `exec`, `idle`) są
+  pomijane z komunikatem `[ POMIN ]`,
+- `WorkingDirectory` i `Environment` działają; `EnvironmentFile=`
+  (z `=` i z `-` dla opcjonalnych) są czytane,
+- logi: `[START ]`, `[  OK  ]`, `[ FAIL ]`, `[ KONIEC]`,
+  `[ POMIN]`, `[ UWAGA]`, `[STOP  ]`; plik na usługę,
+- `SIGTERM` zatrzymuje w dobrej wierności (po 5 s `SIGKILL`),
+- testy w `trinitd/tests/manager_start.rs`.
+
+**Pozostałe (5b):** `User`/`Group`, pozostałe typy, `Restart=`, gniazdo
+sterowania (`trictl`).
 
 **Gotowe, gdy:** 5 atrap startuje równolegle, jedna się wywala i wstaje
 ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.

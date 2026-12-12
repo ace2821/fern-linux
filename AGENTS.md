@@ -139,6 +139,14 @@ PlateOS/
   produkcyjnym (w testach wolno).
 - Logi Trinita: `[  OK  ] nazwa-usługi` / `[ FAIL ] nazwa-usługi: powód`,
   w stylu systemd, bo to znany format.
+- Dodatkowe markery (żeby testy i skrypty miały co sprawdzić):
+  `[START ] nazwa (pid N)` — proces raz uruchomiony,
+  `[ KONIEC] nazwa: kod N` — proces zakończył się sukcesem,
+  `[ POMIN] nazwa: powód` — usługa pominięta,
+  `[ UWAGA] ...` — informacja bez blokowania startu,
+  `[ ZATRZYMANY] nazwa: przerwany sygnałem` — proces zatrzymany
+  przez menedżer (nie błąd),
+  `[STOP  ] ...` — zatrzymywanie.
 - Usługi nazywamy `kebab-case.toml` (np. `network-manager.toml`).
 - Nie logujemy sekretów z `Environment=`.
 

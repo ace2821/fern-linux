@@ -274,18 +274,18 @@ i dopiero po jej awarii zależne są zatrzymywane. Zgodność z systemd oznacza,
 
 ---
 
-## 2026-12-12 — Cykl = błąd, brakująca nazwa = informacja
+## 2026-12-12 — Cykl = błąd, brakująca nazwa = informacja (przesunięte)
 
-**Decyzja:** cykl w `After`/`Before` przerywa planowanie z listą usług
-w cyklu. Brakujące `.socket`/`.target`/`.mount` trafiają do `missing`
-i nie blokują startu.
+**Dawna decyzja:** cykl w `After`/`Before` przerywał planowanie z listą
+usług w cyklu. Brakujące `.socket`/`.target`/`.mount` trafiały do `missing`
+i nie blokowały startu.
 
-**Powód:** cykl to błąd w plikach, którego nie da się sensownie rozwiązać
-automatycznie — lepiej pokazać go wprost. Braki są normalne w 0.1, bo
-czytamy tylko `.service`.
-
-**Skutek:** `--plan /usr/lib/systemd/system` daje 322 usługi, 11 fal,
-kilkadziesiąt brakujących nazw (głównie `.socket`).
+**Zmiana (2026-12-12):** komplet zainstalowanych jednostek z Archa
+tworzy realny cykl, którego systemd nie widzi (nie uruchamia tych
+jednostek naraz). Plan nie może się na nim zawiesić — teraz cykl
+jest przerywany jak systemd (pierwsza krawędź, deterministycznie) i
+zapisywany jako ostrzeżenie. Pełny opis: „Cykl w zależnościach =
+ostrzeżenie + pominięcie jednej krawędzi”.
 
 ---
 
@@ -296,3 +296,80 @@ o `BTreeMap`/`BTreeSet`.
 
 **Powód:** dwa booty z tymi samymi plikami mają wyglądać tak samo.
 `HashMap` dawałby losową kolejność i utrudniał porównywanie logów.
+
+---
+
+## 2026-12-12 — Cykl w zależnościach = ostrzeżenie + pominięcie jednej krawędzi
+
+**Decyzja:** cykl (`a After=b`, `b After=a`) **nie** wywala planu.
+Rozwiązujemy go „jak systemd”: wybieramy deterministycznie najmniejszą
+usługę w cyklu i pomijamy jedną z jej zależności (`After=`/`Before=`),
+zapisując ostrzeżenie z przyczyną.
+
+**Powód:** kompletnie zainstalowane jednostki z Archa tworzą cykl
+(m.in. `breakpoint-pre-*` z initrd), którego systemd nigdy nie widzi,
+bo nie uruchamia tych jednostek naraz. Przy starcie systemu nie może się
+na takim cyklu zawiesić — boot musi pójść dalej.
+
+**Skutek:** `--plan /usr/lib/systemd/system` daje teraz 322 usługi w
+22 falach (wcześniej test blokuł się na cyklu).
+
+---
+
+## 2026-12-12 — Cele `.target` w grafie
+
+**Decyzja:** nazwy kończące się na `.target`, które odwołują się z `After`/
+`Before`/`Requires`/`Wants`, stają się **węzłami wirtualnymi** (pole
+`Plan.anchors`). Porządkują kolejność, ale nie są uruchamiane i nie
+wliczają się do `unit_count()` ani do fal.
+
+**Powód:** bez nich `After=basic.target` nie działa, bo nie mamy plików
+`.target` z pakietów. Bez dodatkowych węzłów usługa zależna od targeta
+wyglądałaby jak niezależna.
+
+**Skutek:** brakujące nazwy typu `.target` to już nie `missing`.
+
+---
+
+## 2026-12-12 — Cykle, restarty w trinitd, zależności runtime
+
+**Decyzja:** w etapie 5a (menedżer):
+
+- startujemy tylko `Type=simple` (reszta typów są pominiowane z komunikatem),
+- nie wdrażamy `User=`/`Group=` (procesy startujemy jako użytkownik, który
+  uruchomił menedżer),
+- nie wdrażamy `Restart=`/`RestartSec=` ani limitu restartów,
+- nie wdrażamy `Type=oneshot`/`forking`/`notify`/`dbus`.
+
+**Powód:** jeden etap = jedna mała, działająca rzecz (zasada 1 z AGENTS.md).
+Reszta do etap 5b.
+
+---
+
+## 2026-12-12 — Zależności runtime menedżera: `nix` i `signal-hook`
+
+**Decyzja:** `trinitd` zależy od
+
+- `nix = "=0.32.0"` z funkcją `signal` (bezpieczne `kill(2)` dla
+  `SIGTERM`/`SIGKILL`),
+- `signal-hook = "=0.4.6"` (obsługa sygnałów przez `Signals::forever`).
+
+**Powód:** `std` nie ma API do wysyłania sygnałów do innych procesów i
+nie pozwala sprawdzić, czy sygnał dotarł (żeby zatrzymać w 5 s
+i dać procesom czas na `SIGTERM`).
+
+**Ryzyko:** `nix`/`signal-hook` dodane do `trinitd` tylko (nie do
+`trinit-core`). Trinit (PID 1) nadal nie używa żadnej z nich.
+
+---
+
+## 2026-12-12 — Precedence zmiennych środowiska
+
+**Decyzja:** pliki `EnvironmentFile=` są czytane **przed** jawne
+`Environment=`, więc jawne `Environment=` wygrywa przy tej samej
+nazwie. Wartości z plików trafiają dalej w kolejności ich pliku.
+
+**Powód:** zgodnie z dokumentacją systemd rzadko jest dwie wartości dla
+tej samej nazwy. Decyzja uproszczona: jasno określa, co jest „ostateczne”.
+
+**Do weryfikacji:** co dokładnie jest ważniejsze w systemd (man systemd.exec).

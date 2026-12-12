@@ -21,10 +21,26 @@
 //! `After=dbus.service`, więc kolejność i tak jest — ale to zasługa
 //! `After`, nie `Requires`.
 //!
+//! ## Cele pośrednie (`.target`)
+//!
+//! Nie mamy plików `.target` z pakietów, ale usługi odwołują się do nich
+//! (`After=basic.target`). Tworzymy więc **węzły wirtualne**: porządkują
+//! start, ale same się nie uruchamiają.
+//!
+//! ## Cykle
+//!
+//! W komplecie zainstalowanych jednostek z Archa istnieje cykl, którego
+//! systemd nigdy nie widzi, bo nie uruchamia tych jednostek naraz (np.
+//! `breakpoint-pre-mount.service` z initrd i `auditd.service`). Przy
+//! starcie systemu **nie można** się na tym wywrócić: systemd w takiej
+//! sytuacji loguje „ordering cycle” i pomija jedną zależność, a boot leci
+//! dalej. Robimy tak samo, tylko deterministycznie: przerywamy
+//! alfabetycznie pierwszą krawędź w cyklu i zapisujemy ostrzeżenie.
+//!
 //! ## Brakujące nazwy
 //!
-//! W 0.1 czytamy tylko `.service`. Pliki odwołują się też do `.socket`,
-//! `.target`, `.mount`, których nie ma w grafie. Takie nazwy trafiają do
+//! W 0.1 czytamy tylko `.service` i nasze `.toml`. Pliki odwołują się też
+//! do `.socket`, `.mount`, których nie ma w grafie. Takie nazwy trafiają do
 //! `missing` — nie blokują startu i nie są błędem.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,15 +56,19 @@ use crate::unit::service::Unit;
 pub struct Plan {
     /// Fala 0, 1, 2... — każda to lista nazw usług.
     pub waves: Vec<Vec<String>>,
+    /// Cele pośrednie (`basic.target` itd.), które tylko porządkują start.
+    /// Nie są uruchamiane — menedżer ich nie dotyka.
+    pub anchors: Vec<String>,
     /// Nazwy, do których odwołują się pliki, ale których nie mamy.
     /// Posortowane i bez duplikatów.
     pub missing: Vec<String>,
-    /// Problemy, które nie blokują startu (np. zduplikowana nazwa usługi).
+    /// Problemy, które nie blokują startu (np. zduplikowana nazwa usługi
+    /// albo przerwany cykl zależności).
     pub warnings: Vec<String>,
 }
 
 impl Plan {
-    /// Liczba usług w planie (bez brakujących).
+    /// Liczba usług w planie (bez brakujących i bez celów pośrednich).
     pub fn unit_count(&self) -> usize {
         self.waves.iter().map(Vec::len).sum()
     }
@@ -67,21 +87,12 @@ impl Plan {
 pub enum PlanError {
     /// Nie ma żadnej usługi — nie ma czego planować.
     NoUnits,
-    /// Zależności tworzą zamknięty krąg; wypisujemy usługi w cyklu.
-    Cycle(Vec<String>),
 }
 
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PlanError::NoUnits => write!(f, "brak usług do zaplanowania"),
-            PlanError::Cycle(units) => {
-                write!(
-                    f,
-                    "cykl w zależnościach — te usługi czekają na siebie nawzajem: {}",
-                    units.join(", ")
-                )
-            }
         }
     }
 }
@@ -111,29 +122,77 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
         ));
     }
 
+    // Cele pośrednie (`.target`) są tylko punktami porządkowymi. Nie mamy
+    // plików `.target` z pakietów, ale bez nich `After=basic.target` nie
+    // działa. Dodajemy je jako „węzły wirtualne”: porządkują, ale się nie
+    // startują.
+    let mut anchors: BTreeSet<String> = BTreeSet::new();
+    for unit in units {
+        for dependency in unit
+            .after
+            .iter()
+            .chain(unit.before.iter())
+            .chain(unit.requires.iter())
+            .chain(unit.wants.iter())
+        {
+            if dependency.ends_with(".target") {
+                anchors.insert(dependency.clone());
+            }
+        }
+    }
+    for anchor in &anchors {
+        nodes.insert(anchor.clone());
+    }
+
     // Krawędzie: `successors[a]` = usługi, które startują po `a`.
+    // `reasons` pamięta, z której dyrektywy powstała krawędź — dzięki temu
+    // ostrzeżenie o cyklu mówi konkretnie, co zostało pominięte.
     let mut successors: BTreeMap<String, BTreeSet<String>> = nodes
         .iter()
         .map(|name| (name.clone(), BTreeSet::new()))
         .collect();
+    let mut predecessors: BTreeMap<String, BTreeSet<String>> = nodes
+        .iter()
+        .map(|name| (name.clone(), BTreeSet::new()))
+        .collect();
+    let mut reasons: BTreeMap<(String, String), String> = BTreeMap::new();
     let mut missing: BTreeSet<String> = BTreeSet::new();
+
+    // Dodaje krawędź `from` -> `to` i zapamiętuje powód (pierwszy wygrywa).
+    let mut add_edge = |from: String, to: String, reason: String| {
+        if from == to {
+            return;
+        }
+        if successors
+            .entry(from.clone())
+            .or_default()
+            .insert(to.clone())
+        {
+            predecessors
+                .entry(to.clone())
+                .or_default()
+                .insert(from.clone());
+            reasons.entry((from, to)).or_insert(reason);
+        }
+    };
 
     for unit in units {
         // After=x: x przed nami.
         for dependency in &unit.after {
             if nodes.contains(dependency) {
-                if dependency != &unit.name {
-                    successors
-                        .entry(dependency.clone())
-                        .or_default()
-                        .insert(unit.name.clone());
-                } else {
+                if dependency == &unit.name {
                     warnings.push(format!(
                         "`{}` ma `After=` samo na siebie — pomijam",
                         unit.name
                     ));
+                } else {
+                    add_edge(
+                        dependency.clone(),
+                        unit.name.clone(),
+                        format!("`{}` ma `After={dependency}`", unit.name),
+                    );
                 }
-            } else {
+            } else if !dependency.ends_with(".target") {
                 missing.insert(dependency.clone());
             }
         }
@@ -141,25 +200,29 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
         // Before=x: my przed x.
         for dependency in &unit.before {
             if nodes.contains(dependency) {
-                if dependency != &unit.name {
-                    successors
-                        .entry(unit.name.clone())
-                        .or_default()
-                        .insert(dependency.clone());
-                } else {
+                if dependency == &unit.name {
                     warnings.push(format!(
                         "`{}` ma `Before=` samo na siebie — pomijam",
                         unit.name
                     ));
+                } else {
+                    add_edge(
+                        unit.name.clone(),
+                        dependency.clone(),
+                        format!("`{}` ma `Before={dependency}`", unit.name),
+                    );
                 }
-            } else {
+            } else if !dependency.ends_with(".target") {
                 missing.insert(dependency.clone());
             }
         }
 
         // Requires/Wants nie zmieniają kolejności — tylko zbieramy braki.
         for dependency in unit.requires.iter().chain(unit.wants.iter()) {
-            if !nodes.contains(dependency) && dependency != &unit.name {
+            if !nodes.contains(dependency)
+                && dependency != &unit.name
+                && !dependency.ends_with(".target")
+            {
                 missing.insert(dependency.clone());
             }
         }
@@ -184,7 +247,61 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
         .collect();
 
     let mut visited = 0usize;
-    while let Some(name) = ready.pop_first() {
+    while visited < nodes.len() {
+        // Cykl: żadna usługa nie jest gotowa. Przerywamy jedną krawędź
+        // (deterministycznie: najmniejsza nazwa usługi i jej najmniejszy
+        // poprzednik), tak jak systemd pomija jedną zależność w cyklu.
+        if ready.is_empty() {
+            let stuck = indegree
+                .iter()
+                .filter(|(_, count)| **count > 0)
+                .map(|(name, _)| name.clone())
+                .min();
+            let Some(stuck) = stuck else {
+                break;
+            };
+            let predecessor = predecessors
+                .get(&stuck)
+                .and_then(|set| set.iter().next().cloned());
+
+            match predecessor {
+                Some(predecessor) => {
+                    if let Some(targets) = successors.get_mut(&predecessor) {
+                        targets.remove(&stuck);
+                    }
+                    if let Some(sources) = predecessors.get_mut(&stuck) {
+                        sources.remove(&predecessor);
+                    }
+                    if let Some(count) = indegree.get_mut(&stuck) {
+                        *count = count.saturating_sub(1);
+                    }
+
+                    let reason = reasons
+                        .get(&(predecessor.clone(), stuck.clone()))
+                        .cloned()
+                        .unwrap_or_else(|| format!("zależność `{predecessor}` -> `{stuck}`"));
+                    warnings.push(format!(
+                        "cykl zależności: pomijam {reason}, żeby usługi mogły wystartować"
+                    ));
+
+                    if indegree.get(&stuck).copied().unwrap_or(0) == 0 {
+                        ready.insert(stuck);
+                    }
+                }
+                None => {
+                    // Nie powinno się zdarzyć, ale nie pozwalamy pętli wisieć.
+                    if let Some(count) = indegree.get_mut(&stuck) {
+                        *count = 0;
+                    }
+                    ready.insert(stuck);
+                }
+            }
+            continue;
+        }
+
+        let Some(name) = ready.pop_first() else {
+            break;
+        };
         visited += 1;
         let current_level = level[&name];
 
@@ -208,23 +325,21 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
         }
     }
 
-    if visited != nodes.len() {
-        let stuck: Vec<String> = indegree
-            .iter()
-            .filter(|(_, count)| **count > 0)
-            .map(|(name, _)| name.clone())
-            .collect();
-        return Err(PlanError::Cycle(stuck));
-    }
-
+    // Do fal trafiają tylko prawdziwe usługi — cele pośrednie pomijamy.
+    let runnable: BTreeSet<&String> = units.iter().map(|unit| &unit.name).collect();
     let wave_count = level.values().max().copied().unwrap_or(0) + 1;
     let mut waves: Vec<Vec<String>> = vec![Vec::new(); wave_count];
     for (name, wave) in &level {
-        waves[*wave].push(name.clone());
+        if runnable.contains(name) {
+            waves[*wave].push(name.clone());
+        }
     }
+    // Puste fale (same cele) nie mają sensu — usuwamy je.
+    waves.retain(|wave| !wave.is_empty());
 
     Ok(Plan {
         waves,
+        anchors: anchors.into_iter().collect(),
         missing: missing.into_iter().collect(),
         warnings,
     })
@@ -332,7 +447,9 @@ mod tests {
     }
 
     #[test]
-    fn cykl_jest_bledem_z_lista_uslug() {
+    fn cykl_jest_przerywany_z_ostrzezeniem() {
+        // systemd w takiej sytuacji nie pada — loguje cykl i pomija jedną
+        // zależność. My robimy tak samo, deterministycznie.
         let units = vec![
             unit(
                 "a.service",
@@ -344,13 +461,13 @@ mod tests {
             ),
         ];
 
-        let error = build_plan(&units).unwrap_err();
-        match error {
-            PlanError::Cycle(names) => {
-                assert_eq!(names, vec!["a.service", "b.service"]);
-            }
-            other => panic!("oczekiwano cyklu, jest: {other:?}"),
-        }
+        let plan = build_plan(&units).expect("cykl nie może wywalić planu");
+        assert_eq!(plan.unit_count(), 2);
+        assert!(plan
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("cykl zależności")));
+        assert_eq!(plan.waves, vec![vec!["a.service"], vec!["b.service"]]);
     }
 
     #[test]
@@ -366,6 +483,29 @@ mod tests {
             .warnings
             .iter()
             .any(|warning| warning.contains("samo na siebie")));
+    }
+
+    #[test]
+    fn cel_posredni_porzadkuje_ale_nie_jest_usluga() {
+        let units = vec![
+            unit(
+                "a.service",
+                "[Unit]\nBefore=basic.target\n[Service]\nExecStart=/bin/true\n",
+            ),
+            unit(
+                "b.service",
+                "[Unit]\nAfter=basic.target\n[Service]\nExecStart=/bin/true\n",
+            ),
+        ];
+
+        let plan = build_plan(&units).unwrap();
+        assert_eq!(plan.anchors, vec!["basic.target"]);
+        assert_eq!(plan.waves, vec![vec!["a.service"], vec!["b.service"]]);
+        assert!(
+            plan.missing.is_empty(),
+            "cel nie może być w brakujących: {:?}",
+            plan.missing
+        );
     }
 
     #[test]

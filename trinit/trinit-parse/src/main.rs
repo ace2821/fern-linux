@@ -12,7 +12,9 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use trinit_core::compat;
 use trinit_core::graph;
+use trinit_core::unit::ini;
 use trinit_core::unit::service::{Unit, DEFAULT_RESTART_SEC};
 
 /// Ile ostrzeżeń pokazujemy bez przewijania ekranu.
@@ -27,6 +29,19 @@ fn main() {
     if args.is_empty() {
         print_usage();
         std::process::exit(2);
+    }
+
+    if args[0] == "--compat" {
+        let targets: Vec<String> = if args.len() > 1 {
+            args[1..].to_vec()
+        } else {
+            vec!["/usr/lib/systemd/system".to_string()]
+        };
+        if let Err(message) = print_compat(&targets) {
+            eprintln!("błąd: {message}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     if args[0] == "--plan" {
@@ -65,6 +80,7 @@ fn print_usage() {
     println!("użycie:");
     println!("  trinit-parse <plik.service|plik.toml>   # model jednej usługi");
     println!("  trinit-parse --plan <katalog|pliki...>  # fale startu");
+    println!("  trinit-parse --compat [katalog]         # zmierz zgodność z systemd");
 }
 
 /// Wczytuje usługi z podanych ścieżek (pliki albo katalogi) i pokazuje plan.
@@ -125,6 +141,83 @@ fn print_plan(targets: &[String]) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Mierzy zgodność z pakietami systemd — to miara, nie obietnica.
+fn print_compat(targets: &[String]) -> Result<(), String> {
+    let files = collect_files(targets)?;
+    let service_files: Vec<_> = files
+        .into_iter()
+        .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("service"))
+        .collect();
+
+    if service_files.is_empty() {
+        return Err("nie znaleziono plików .service".to_string());
+    }
+
+    let mut pairs = Vec::new();
+    for file in &service_files {
+        let ini = match ini::load_file(file) {
+            Ok(ini) => ini,
+            Err(error) => return Err(format!("{}: {error}", file.display())),
+        };
+        let name = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("nieznana.service")
+            .to_string();
+        let unit = trinit_core::unit::service::Unit::from_ini(name, &ini);
+        pairs.push((ini, unit));
+    }
+
+    let report = compat::analyze(&pairs);
+
+    println!("Zgodność z pakietami systemd (miara, nie obietnica)");
+    println!("  zbadane pliki:   {}", report.total);
+    println!(
+        "  pełna:           {} ({:.1}%)",
+        report.full,
+        percent(report.full, report.total)
+    );
+    println!(
+        "  częściowa:       {} ({:.1}%)",
+        report.partial,
+        percent(report.partial, report.total)
+    );
+    println!(
+        "  niezgodna:       {} ({:.1}%)",
+        report.unsupported,
+        percent(report.unsupported, report.total)
+    );
+    println!();
+    println!(
+        "  ocena:           {:.1}%   (pełna=1, częściowa=0,5, niezgodna=0)",
+        report.score_percent()
+    );
+    println!(
+        "  piaskownica:     {} usług używa Protect*/Private* itd. (ignorujemy, nie liczy się)",
+        report.hardened
+    );
+
+    if !report.reasons.is_empty() {
+        println!();
+        println!("Powody częściowej/braku zgodności:");
+        let mut reasons: Vec<_> = report.reasons.iter().collect();
+        reasons.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        for (reason, count) in reasons.iter().take(12) {
+            println!("  {count:4}x {reason}");
+        }
+    }
+
+    Ok(())
+}
+
+fn percent(part: usize, total: usize) -> f64 {
+    if total == 0 {
+        0.0
+    } else {
+        part as f64 * 100.0 / total as f64
+    }
 }
 
 /// Zbiera pliki usług z argumentów. Katalogi są czytane płytko (bez

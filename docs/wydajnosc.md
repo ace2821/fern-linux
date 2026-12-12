@@ -37,7 +37,7 @@ Metoda: `scripts/bench-parse.sh` (build `--release`, 5 prób).
 | Co | Wynik |
 |---|---|
 | Parsowanie **322** plików `.service` z Archa (jeden proces) | **7,3–10,3 ms** |
-| Parsowanie + graf + plan startu (322 usług, 11 fal) | **7,5–8,7 ms** |
+| Parsowanie + graf + plan startu (322 usług, 22 fal) | **9,1–11,4 ms** |
 | Start procesu `trinit` (szkielet, bez pracy) | **1,3–1,6 ms** |
 | Rozmiar `trinit` (dynamiczny, bez musl) | ~276 KB |
 | Rozmiar `trinit-parse` (z `serde` + `toml`) | ~515 KB |
@@ -98,3 +98,49 @@ gotowej usługi i do gotowej sesji. Znaczniki czasu wypisujemy na `ttyS0`.
 
 Wynik trafi do tego pliku jako tabela. **Dopóki tego nie zmierzymy,
 nie twierdzimy, że jesteśmy szybsi.**
+
+---
+
+## Mierzenie zgodności z pakietami systemd (2026-12-12)
+
+Narzędzie: `trinit-parse --compat [katalog]`. Wynik to **miara**, nie
+obietnica.
+
+```bash
+cd ~/PlateOS/trinit
+cargo run -q -p trinit-parse -- --compat /usr/lib/systemd/system
+```
+
+Pierwszy pomiar (przed uwzględnieniem celów `.target` i cykli):
+
+| Co | Wynik |
+|---|---:|
+| zbadane pliki `.service` | 385 |
+| pełna | 44 (5,7%) |
+| częściowa | 269 (69,9%) |
+| niezgodna | 94 (24,4%) |
+| **ocena** | **40,6%** |
+
+Po uwzględnieniu celów `.target` (cykle w plikach z Archa są teraz
+przywracane jako ostrzeżenia, nie błędy) wynik:
+
+| Co | Wynik |
+|---|---:|
+| zbadane pliki `.service` | 385 |
+| pełna | 44 (11,4%) |
+| częściowa | 247 (64,2%) |
+| niezgodna | 94 (24,4%) |
+| **ocena** | **43,5%** |
+
+Główne przyczyny częściowych/niezgodnych: `Condition*`/`Assert*`
+(187 jednostek), szablony `foo@.service` (78), zależności od `.socket`
+(44) i `.mount` (56), pomijane klucze (`WatchdogSec` itd.).
+
+**Sweet spot 80–90% nie został osiągnięty i nie zostaliśmy o niemno.
+To świadome, zliczane w pomiarze. Największy potencjał do podwyższenia
+oceny (w kolejnych etapach, bez obiecania): obsługa `Condition*`,
+targety (`WantedBy`), usługi typu `oneshot`/`notify`/`forking` oraz
+wybór "co startować" (tylko usługi w transakcji bootu, nie wszystkie
+zainstalowane).
+
+---

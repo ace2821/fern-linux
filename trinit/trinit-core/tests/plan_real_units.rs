@@ -9,7 +9,7 @@ use trinit_core::graph;
 use trinit_core::unit::service::Unit;
 
 #[test]
-fn plan_dla_wszystkich_uslug_z_archa_jest_acykliczny() {
+fn plan_dla_wszystkich_uslug_z_archa_jest_budowany_mimo_cykli() {
     let dir = Path::new("/usr/lib/systemd/system");
     if !dir.is_dir() {
         eprintln!("pomijam: brak {dir:?} (to nie Arch?)");
@@ -25,7 +25,7 @@ fn plan_dla_wszystkich_uslug_z_archa_jest_acykliczny() {
         units.push(Unit::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
     }
 
-    let plan = graph::build_plan(&units).expect("prawdziwe usługi nie powinny mieć cyklu");
+    let plan = graph::build_plan(&units).expect("plan dla wszystkich usług z Archa");
 
     assert!(
         plan.unit_count() >= 300,

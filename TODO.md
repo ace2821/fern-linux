@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–10 zrobione, zadanie 12 (menedżer) następne**.
+Stan na dziś: **zadania 1–11 zrobione, zadanie 12 (część 1) 🔄**.
 
 ---
 
@@ -121,7 +121,9 @@ Przykłady: `services/system/dbus.toml`, `services/system/network-manager.toml`,
 Fale startu, deterministyczne sortowanie alfabetyczne, wykrywanie cykli,
 brakujące nazwy (`basic.target`, `dbus.socket`) w osobnej liście.
 CLI: `trinit-parse --plan <katalog>`.
-Na 322 prawdziwych usługach: 11 fal, brak cykli.
+Na 322 prawdziwych usługach: plan buduje się (cykle z Archa są
+przerywane z ostrzeżeniami, jak systemd), brakujące nazwy typu
+`.socket` są w `missing`.
 
 **Jak sprawdzić:** `cargo run -p trinit-parse -- --plan ../services`
 oraz `cargo run -p trinit-parse -- --plan /usr/lib/systemd/system`.
@@ -144,16 +146,17 @@ Po pierwszym działającym PID 1 zmierzyć i wpisać do `docs/wydajnosc.md`:
 
 Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
 
-1. [ ] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
+1. [x] start procesów z planu (fala po fali, w fali równolegle) —
+   „etap 5a” (`trinitd/src/manager.rs`, testy `trinitd/tests/manager_start.rs`)
+2. [ ] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
    (`status`, `start`, `stop`) i `trictl` po drugiej stronie,
-2. [ ] start procesów z planu (fala po fali, w fali równolegle),
-3. [ ] `User`/`Group`/`WorkingDirectory`/`Environment`,
-4. [ ] `Type=simple`, `oneshot` (+ `RemainAfterExit`), `forking` (`PIDFile`),
-5. [ ] `Type=notify` (`NOTIFY_SOCKET` + `READY=1`),
-6. [ ] `Restart` + `RestartSec` + limit restartów (bez pętli),
-7. [ ] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę,
+3. [ ] `User`/`Group` (przez `CommandExt` + `initgroups`),
+4. [x] `WorkingDirectory`, `Environment`, `EnvironmentFile` — działają,
+5. [ ] `Type=oneshot` (+ `RemainAfterExit`), `forking` (`PIDFile`),
+6. [ ] `Type=notify` (`NOTIFY_SOCKET` + `READY=1`), `Type=dbus` wiernie,
+7. [ ] `Restart` + `RestartSec` + limit restartów (bez pętli),
 8. [ ] `stop` całego drzewa + kolejność odwrotna do startu,
-9. [ ] test na hoście z atrapami (`/bin/sleep`), bez roota.
+9. [x] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę — działają (5a).
 
 **Jak sprawdzić:** 5 atrap startuje równolegle, jedna pada i wstaje
 ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
