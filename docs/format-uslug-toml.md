@@ -62,6 +62,12 @@ WantedBy = ["multi-user.target"]
 | `Before` | lista tekstów | uruchom **przed** tymi usługami |
 | `Requires` | lista tekstów | twarda zależność: jeśli tamta padnie, ta też jest zatrzymana |
 | `Wants` | lista tekstów | miękka zależność: jeśli tamta padnie, ta działa dalej |
+| `BindsTo` | lista tekstów | twarda zależność jak `Requires`, dodatkowo: awaria tamtej zatrzymuje tę |
+| `PartOf` | lista tekstów | propagacja stop/restart (częściowo) |
+| `OnFailure` | lista tekstów | usługi startowane po awarii tej usługi |
+| `Upholds` | lista tekstów | podtrzymywanie tamtych usług (częściowo) |
+| `Condition*…` | tekst | warunek (AND); prefiks `!` neguje, `|` = trigger OR |
+| `Assert*…` | tekst | asercja: niespełnienie = błąd usługi |
 
 Różnica `Requires` vs `Wants` jest ważna:
 **`Requires` = „bez tego nie ma sensu”**, **`Wants` = „miło by było”**.
@@ -83,6 +89,11 @@ Różnica `Requires` vs `Wants` jest ważna:
 | `RemainAfterExit` | bool | `false` | czy usługa zostaje „aktywna” po zakończeniu |
 | `PIDFile` | tekst | brak | dla `Type = "forking"` |
 | `BusName` | tekst | brak | dla `Type = "dbus"` |
+| `WatchdogSec` | liczba (sekundy) | brak | usługa musi wysyłać `WATCHDOG=1` (notify) |
+| `SuccessExitStatus` | lista kodów/sygnałów | `[0]` + sygnały | zakończenia uznawane za sukces |
+| `RestartPreventExitStatus` | lista | puste | blokują restart |
+| `RestartForceExitStatus` | lista | puste | wymuszają restart |
+| `ExecStopPost` | lista poleceń | puste | wykonywane po zatrzymaniu |
 
 ### `[Install]` — gdzie podpiąć
 
@@ -125,6 +136,6 @@ Komunikaty są po polsku i mówią, co poprawić.
 ## Czego jeszcze nie ma (świadomie)
 
 - `$ZMIENNE` i `%specyfikatory` w `ExecStart` — dojdzie później,
-- wiele `ExecStart` dla `oneshot` — w 0.1 wykonywane jest pierwsze,
+- `ExecStartPre=`/`ExecStartPost=` — jeszcze nieobsługiwane (luka w zgodności),
 - `Condition*`, piaskownica (`Protect*`), limity — pomijane,
 - timery, sockety, mounty — osobny etap.

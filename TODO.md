@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–11 zrobione, zadanie 12 (część 1) 🔄**.
+Stan na dziś: **zadania 1–11 zrobione, zadanie 12 (5a+5b ✅, zostało gniazdo sterowania) 🔄**.
 
 ---
 
@@ -150,16 +150,24 @@ Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
    „etap 5a” (`trinitd/src/manager.rs`, testy `trinitd/tests/manager_start.rs`)
 2. [ ] gniazdo sterowania `/run/trinit/control.sock` + protokół tekstowy
    (`status`, `start`, `stop`) i `trictl` po drugiej stronie,
-3. [ ] `User`/`Group` (przez `CommandExt` + `initgroups`),
+3. [x] `User`/`Group` (jedyne `unsafe`: `pre_exec` z setgroups/
+   setgid/setuid przez nix; bez roota usługa z obcym User= dostaje
+   błąd zamiast ruszyć z cudzymi uprawnieniami) — 5b,
 4. [x] `WorkingDirectory`, `Environment`, `EnvironmentFile` — działają,
-5. [ ] `Type=oneshot` (+ `RemainAfterExit`), `forking` (`PIDFile`),
-6. [ ] `Type=notify` (`NOTIFY_SOCKET` + `READY=1`), `Type=dbus` wiernie,
-7. [ ] `Restart` + `RestartSec` + limit restartów (bez pętli),
-8. [ ] `stop` całego drzewa + kolejność odwrotna do startu,
+5. [x] `Type=oneshot` (+ `RemainAfterExit`), `forking` (`PIDFile`) — 5b,
+6. [x] `Type=notify` (`NOTIFY_SOCKET` + `READY=1`), `notify-reload`
+   (SIGUSR1), `Type=dbus` (czekanie przez busctl) — 5b,
+7. [x] `Restart` + `RestartSec` + limit restartów (bez pętli) — 5b,
+8. [x] `stop` całego drzewa + kolejność odwrotna do startu — 5b,
 9. [x] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę — działają (5a).
 
 **Jak sprawdzić:** 5 atrap startuje równolegle, jedna pada i wstaje
 ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
+
+**Zgodność (miara, `trinit-parse --compat`):** transakcja bootu
+multi-user.target = **83,3%** (322 definicje: 56,5%). Sweet spot
+80–90% dotyczy transakcji bootu — większości usług realnie
+startujących. Szczegóły: `docs/wydajnosc.md`.
 
 ---
 

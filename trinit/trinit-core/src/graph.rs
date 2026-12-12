@@ -99,6 +99,66 @@ impl fmt::Display for PlanError {
 
 impl std::error::Error for PlanError {}
 
+/// Wybiera usługi należące do transakcji bootu dla danego targetu.
+///
+/// Reguły (uproszczenie systemd):
+///
+/// - start: usługi z `WantedBy=<target>` w `[Install]`,
+/// - domknięcie: ich `Requires=` i `Wants=` (rekurencyjnie, tylko
+///   istniejące usługi),
+/// - `After=`/`Before=` **nie** domykają transakcji (to tylko kolejność).
+///
+/// Zwraca klony wybranych usług w pierwotnej kolejności listy.
+pub fn units_for_target(units: &[Unit], target: &str) -> Vec<Unit> {
+    use std::collections::VecDeque;
+
+    let mut by_name: BTreeMap<&str, &Unit> = BTreeMap::new();
+    for unit in units {
+        by_name.entry(unit.name.as_str()).or_insert(unit);
+    }
+
+    // Szablonów `foo@.service` nie da się uruchomić bez instancji
+    // (`foo@bar.service`) — systemd też ich wprost nie startuje.
+    // Pomijamy je w transakcji (instancje `foo@bar.service` zostają).
+    let is_template = |name: &str| name.ends_with("@.service");
+
+    let mut selected: BTreeSet<String> = BTreeSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    for unit in units {
+        if !is_template(&unit.name)
+            && unit.install.wanted_by.iter().any(|w| w == target)
+            && selected.insert(unit.name.clone())
+        {
+            queue.push_back(unit.name.clone());
+        }
+    }
+    while let Some(name) = queue.pop_front() {
+        let Some(unit) = by_name.get(name.as_str()) else {
+            continue;
+        };
+        for dependency in unit.requires.iter().chain(unit.wants.iter()) {
+            if !is_template(dependency)
+                && by_name.contains_key(dependency.as_str())
+                && selected.insert(dependency.clone())
+            {
+                queue.push_back(dependency.clone());
+            }
+        }
+    }
+
+    units
+        .iter()
+        .filter(|unit| selected.contains(&unit.name))
+        .cloned()
+        .collect()
+}
+
+/// Buduje plan startu wyłącznie dla transakcji danego targetu.
+pub fn build_plan_for_target(units: &[Unit], target: &str) -> Result<Plan, PlanError> {
+    let selected = units_for_target(units, target);
+    build_plan(&selected)
+}
+
 /// Buduje plan startu z listy usług.
 pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
     if units.is_empty() {

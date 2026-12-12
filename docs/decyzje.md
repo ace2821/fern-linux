@@ -373,3 +373,70 @@ nazwie. Wartości z plików trafiają dalej w kolejności ich pliku.
 tej samej nazwy. Decyzja uproszczona: jasno określa, co jest „ostateczne”.
 
 **Do weryfikacji:** co dokładnie jest ważniejsze w systemd (man systemd.exec).
+
+---
+
+## 2026-12-12 — Etap 5b: typy usług, User/Group, restart, watchdog
+
+**Decyzja:** `trinitd` obsługuje typy `simple`, `exec`, `idle`,
+`oneshot`, `forking`, `notify`, `notify-reload` i `dbus`, oraz
+`Restart=` (limit 5), `WatchdogSec`, `SuccessExitStatus`,
+`Restart*ExitStatus`, `Condition*`/`Assert*`, `BindsTo=`,
+`OnFailure=`, `ExecStopPost=`, transakcję `--target`.
+
+**User/Group:** jedyne `unsafe` w `trinitd` — `pre_exec` z
+`setgroups`/`setgid`/`setuid` przez `nix` (kolejność: grupy przed
+uid). `CommandExt::groups()` jest niestabilne (E0658, zweryfikowane
+`rustc`), więc stabilnego API na supplementary groups nie ma.
+W closure są tylko wywołania systemowe na danych policzonych
+w rodzicu. Bez roota usługa z obcym `User=` dostaje `[ FAIL ]`
+z komunikatem „wymaga roota” — nigdy nie rusza po cichu z innym
+uid. Prefiks `+`/`!` ignoruje User/Group (jak systemd).
+
+**Type=dbus:** czekamy na nazwę w busie przez `busctl call
+... NameHasOwner` (bez powłoki), z degradacją do READY, gdy busctl
+nie istnieje. Dlatego wynik zgodności dla dbus zostaje „częściowy”
+— zależny od zewnętrznego narzędzia (do zastąpienia wbudowanym
+klientem D-Bus, gdy będzie potrzebny).
+
+---
+
+## 2026-12-12 — Wyjście przed gotowością to porażka; stop przez nas to nie błąd
+
+**Decyzja:** proces, który zakończy się przed `READY=1` (notify)
+albo przed nazwą w busie (dbus), liczy się jako FAIL nawet z kodem 0.
+Proces zatrzymany naszym SIGTERM/SIGKILL liczy się jako
+`[ ZATRZYMANY]` i nie jest błędem — rozróżniamy to flagą
+`stopped_by_us` per proces (wcześniej sygnałowy exit mógł wejść
+jako błąd ogólny).
+
+**Powód:** semantyka systemd: start usługi notify kończy się dopiero
+przy READY; jawny stop menedżera nie jest awarią usługi.
+
+---
+
+## 2026-12-12 — Miernik zgodności: transakcja bootu + korekta mianownika
+
+**Decyzja:** obok wyniku dla wszystkich plików (322 definicje)
+raportujemy osobno **transakcję bootu `multi-user.target`**
+(45 usług: `WantedBy` + domknięcie `Requires`/`Wants`, bez szablonów
+`foo@.service`, których systemd nigdy nie uruchamia wprost).
+Sweet spot 80–90% mierzymy na transakcji bootu.
+
+**Korekta:** wcześniejszy pomiar liczył 385 plików, bo rekurencja
+wchodziła też do katalogów `*.target.wants/` (symlinki włączeń) —
+ta sama usługa liczyła się wielokrotnie. Pomiar `--compat` bierze
+teraz tylko pliki najwyższego poziomu katalogu (322 jak reszta
+projektu). Poprawione wyniki (2026-12-12, po 5b):
+
+- wszystkie definicje: **56,5%** (133 pełna, 98 częściowa, 91 niezgodna),
+- transakcja bootu: **83,3%** (32 pełna, 11 częściowa, 2 niezgodna:
+  obie to `Sockets=` systemd-networkd/systemd-udevd — aktywacja
+  gniazdami to etap 12).
+
+Warunki (`Condition*`) z obsługiwanych dyrektyw nie są luką;
+`ExecStartPre=`/`ExecStartPost=`, zależności `.socket`/`.mount`
+i szablony nadal obniżają wynik surowy — świadomie, dopóki nie
+zostaną zaimplementowane.
+
+---

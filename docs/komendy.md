@@ -62,17 +62,18 @@ testów. Nie wymaga gniazda sterowania.
 |---|---|---|
 | `trinitd <katalog>` | startuje usługi z katalogu według planu | działa (część 1) |
 | `trinitd <katalog> --log-dir <katalog>` | gdzie zapisywać logi usług | działa |
+| `trinitd <katalog> --target <target>` | transakcja bootu (tylko WantedBy + Requires/Wants) | działa (5b) |
 | `trinitd --version` | wersja | działa |
 
-Etap 5a: startuje tylko `Type=simple` (reszta typów są pomijane z
-komunikatem), uruchamia falę po fali, w jednej fali równolegle. Działą:
-`User`/`Group`, `Type=oneshot`, `notify`, `dbus`, `Restart=` — to
-pozostałe części etapu 5.
+Etap 5b: startuje typy simple/exec/idle/oneshot/forking/notify/
+notify-reload/dbus, działa `User`/`Group`, `Restart=`, watchdog,
+warunki i transakcja targetu. Sygnały do menedżera: `SIGTERM`/`SIGINT`
+= stop, `SIGUSR1` = reload usług notify-reload.
 
-Logi: `trinitd` wypisuje `[START ]`, `[  OK  ]`, `[ FAIL ]`,
-`[ KONIEC]`, `[ POMIN]`, `[ UWAGA]`, `[STOP  ]`,
-`[ ZATRZYMANY]`; plik na usługę. Proces zatrzymany przez menedżera
-na `SIGTERM` nie jest błędem.
+Logi: `trinitd` wypisuje `[START ]`, `[ READY ]`, `[RESTART]`,
+`[RELOAD]`, `[  OK  ]`, `[ FAIL ]`, `[ KONIEC]`, `[ POMIN]`,
+`[ UWAGA]`, `[STOP  ]`, `[ ZATRZYMANY]`, `[ POST ]`; plik na usługę.
+Proces zatrzymany przez menedżera na `SIGTERM` nie jest błędem.
 
 Przykład:
 

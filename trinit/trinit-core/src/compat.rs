@@ -20,6 +20,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::graph;
+use crate::unit::conditions;
 use crate::unit::ini::IniFile;
 use crate::unit::service::{ServiceType, Unit};
 
@@ -134,11 +136,24 @@ pub struct CompatReport {
     pub hardened: usize,
     /// Szczegóły — do `--compat --verbose`.
     pub entries: Vec<UnitCompat>,
+    /// Transakcja bootu `multi-user.target`: ile usług realnie startuje
+    /// przy boocie i jaka jest ich ocena (osobno od wszystkich plików,
+    /// w tym szablonów, których systemd nigdy nie uruchamia wprost).
+    pub boot_total: usize,
+    pub boot_full: usize,
+    pub boot_partial: usize,
+    pub boot_unsupported: usize,
+    /// Ocena transakcji bootu 0.0–1.0.
+    pub boot_score: f64,
 }
 
 impl CompatReport {
     pub fn score_percent(&self) -> f64 {
         self.score * 100.0
+    }
+
+    pub fn boot_score_percent(&self) -> f64 {
+        self.boot_score * 100.0
     }
 }
 
@@ -167,20 +182,46 @@ const HARDENING_PREFIXES: &[&str] = &[
 const UNSUPPORTED_KEYS: &[&str] = &[
     "ExecStartPre",
     "ExecStartPost",
-    "ExecStopPost",
     "ExecCondition",
-    "WatchdogSec",
     "RuntimeMaxSec",
-    "NotifyAccess",
-    "SuccessExitStatus",
-    "RestartForceExitStatus",
-    "RestartPreventExitStatus",
+    // ExecStopPost obsługuje menedżer (5b) — bez luki.
+    // NotifyAccess pomijamy jak piaskownicę (słabsza kontrola, ale działa).
     "FileDescriptorStoreMax",
     "OOMPolicy",
 ];
 
-/// Znane targety (resztę traktujemy jako częściową zgodność).
-const SUPPORTED_TARGETS: &[&str] = &["multi-user.target", "network.target"];
+/// Znane targety specjalne systemd. Transakcja bootu przyjmuje dowolny
+/// target (`--target`), więc każdy z nich jest obsługiwany jako cel;
+/// pozostałe nazwy (np. literówki) liczymy jako lukę.
+const SUPPORTED_TARGETS: &[&str] = &[
+    "multi-user.target",
+    "network.target",
+    "network-online.target",
+    "sysinit.target",
+    "basic.target",
+    "shutdown.target",
+    "local-fs.target",
+    "remote-fs.target",
+    "graphical.target",
+    "default.target",
+    "sockets.target",
+    "paths.target",
+    "timers.target",
+    "swap.target",
+    "rescue.target",
+    "emergency.target",
+    "getty.target",
+    "initrd.target",
+    "initrd-switch-root.target",
+    "umount.target",
+    "kexec.target",
+    "halt.target",
+    "poweroff.target",
+    "reboot.target",
+    "soft-reboot.target",
+    "machines.target",
+    "printer.target",
+];
 
 /// Analizuje jedną usługę.
 pub fn analyze_unit(ini: &IniFile, unit: &Unit) -> UnitCompat {
@@ -196,16 +237,25 @@ pub fn analyze_unit(ini: &IniFile, unit: &Unit) -> UnitCompat {
 
     match &unit.service.service_type {
         ServiceType::Other(name) => gaps.push(Gap::UnknownType(name.clone())),
+        // Czekanie na nazwę w busie robimy przez busctl (narzędzie
+        // zewnętrzne, z fallbackiem) — dlatego nadal częściowa zgodność.
         ServiceType::Dbus => gaps.push(Gap::BusActivation),
-        ServiceType::Notify if is_notify_reload(ini) => gaps.push(Gap::NotifyReload),
+        // notify-reload: menedżer przekazuje SIGUSR1 i czeka na READY —
+        // obsługiwane, bez luki.
         _ => {}
     }
+
+    // WatchdogSec: menedżer tworzy NOTIFY_SOCKET dla każdej usługi
+    // z WatchdogSec i pilnuje terminów — obsługiwane dla każdego typu.
 
     if let Some(service) = ini.section("Service") {
         if service.has("Sockets") {
             gaps.push(Gap::SocketsDirective);
         }
-        if service.get_all("ExecStart").len() > 1 {
+        // oneshot wykonuje wszystkie ExecStart po kolei — to nie luka.
+        if service.get_all("ExecStart").len() > 1
+            && !matches!(unit.service.service_type, ServiceType::Oneshot)
+        {
             gaps.push(Gap::MultipleExecStart);
         }
         for key in UNSUPPORTED_KEYS {
@@ -216,17 +266,23 @@ pub fn analyze_unit(ini: &IniFile, unit: &Unit) -> UnitCompat {
     }
 
     if let Some(unit_section) = ini.section("Unit") {
-        for key in ["BindsTo", "PartOf", "OnFailure", "Upholds"] {
+        // BindsTo/OnFailure obsługuje menedżer (5b). PartOf/Upholds jeszcze
+        // nie — dlatego luka tylko dla nich.
+        for key in ["PartOf", "Upholds"] {
             if unit_section.has(key) {
                 gaps.push(Gap::Binding);
                 break;
             }
         }
-        for entry in &unit_section.entries {
-            if entry.key.starts_with("Condition") || entry.key.starts_with("Assert") {
-                gaps.push(Gap::Conditions);
-                break;
-            }
+        // Warunki obsługiwane (podzbiór z conditions.rs) nie są luką;
+        // luka tylko, gdy występuje dyrektywa spoza podzbioru.
+        let has_unsupported_condition = unit
+            .conditions
+            .iter()
+            .chain(unit.asserts.iter())
+            .any(|condition| !conditions::is_supported_directive(&condition.directive));
+        if has_unsupported_condition {
+            gaps.push(Gap::Conditions);
         }
         if unit_section.has("RequiresMountsFor") {
             gaps.push(Gap::MountDependency);
@@ -278,14 +334,6 @@ pub fn analyze_unit(ini: &IniFile, unit: &Unit) -> UnitCompat {
     }
 }
 
-/// Czy plik ma `Type=notify-reload` (mapujemy na `Notify`, gubiąc reload).
-fn is_notify_reload(ini: &IniFile) -> bool {
-    ini.section("Service")
-        .and_then(|service| service.get("Type"))
-        .map(|value| value.trim() == "notify-reload")
-        .unwrap_or(false)
-}
-
 /// Czy usługa używa dyrektyw piaskownicy.
 fn uses_hardening(ini: &IniFile) -> bool {
     ini.sections.iter().any(|section| {
@@ -325,6 +373,34 @@ pub fn analyze(units: &[(IniFile, Unit)]) -> CompatReport {
     } else {
         let points: f64 = report.entries.iter().map(|entry| entry.level.score()).sum();
         points / report.total as f64
+    };
+
+    // Transakcja bootu: usługi wybrane przez WantedBy=multi-user.target
+    // (plus domknięcie Requires/Wants). To miara "większości pakietów,
+    // które naprawdę startują przy boocie" — szablony i usługi spoza
+    // transakcji tu nie wchodzą (ale wciąż są w wyniku głównym).
+    let all_units: Vec<Unit> = units.iter().map(|(_, unit)| unit.clone()).collect();
+    let boot_names: std::collections::BTreeSet<String> =
+        graph::units_for_target(&all_units, "multi-user.target")
+            .into_iter()
+            .map(|unit| unit.name)
+            .collect();
+    let mut boot_points = 0.0;
+    for entry in &report.entries {
+        if boot_names.contains(&entry.name) {
+            report.boot_total += 1;
+            boot_points += entry.level.score();
+            match entry.level {
+                Level::Full => report.boot_full += 1,
+                Level::Partial => report.boot_partial += 1,
+                Level::Unsupported => report.boot_unsupported += 1,
+            }
+        }
+    }
+    report.boot_score = if report.boot_total == 0 {
+        0.0
+    } else {
+        boot_points / report.boot_total as f64
     };
 
     report
@@ -380,13 +456,97 @@ mod tests {
 
     #[test]
     fn warunki_i_binds_to_daja_czesciowa() {
+        // BindsTo obsługuje menedżer (5b), ConditionPathExists też —
+        // usługa jest w pełni zgodna.
         let compat = analyze_text(
             "a.service",
             "[Unit]\nBindsTo=b.service\nConditionPathExists=/x\n[Service]\nExecStart=/bin/true\n",
         );
+        assert_eq!(compat.level, Level::Full, "{:?}", compat.gaps);
+    }
+
+    #[test]
+    fn partof_jest_luka() {
+        let compat = analyze_text(
+            "a.service",
+            "[Unit]\nPartOf=b.service\n[Service]\nExecStart=/bin/true\n",
+        );
         assert_eq!(compat.level, Level::Partial);
         assert!(compat.gaps.contains(&Gap::Binding));
+    }
+
+    #[test]
+    fn obslugiwane_warunki_nie_sa_luka() {
+        let compat = analyze_text(
+            "a.service",
+            "[Unit]\nConditionPathExists=/x\nConditionDirectoryNotEmpty=/y\nConditionVirtualization=!container\n[Service]\nExecStart=/bin/true\n",
+        );
+        assert_eq!(compat.level, Level::Full, "{:?}", compat.gaps);
+    }
+
+    #[test]
+    fn nieobslugiwany_warunek_jest_luka() {
+        let compat = analyze_text(
+            "a.service",
+            "[Unit]\nConditionJakisNieznany=/x\n[Service]\nExecStart=/bin/true\n",
+        );
+        assert_eq!(compat.level, Level::Partial);
         assert!(compat.gaps.contains(&Gap::Conditions));
+    }
+
+    #[test]
+    fn oneshot_z_wieloma_execstart_nie_jest_luka() {
+        let compat = analyze_text(
+            "a.service",
+            "[Service]\nType=oneshot\nExecStart=/bin/true\nExecStart=/bin/true\n",
+        );
+        assert!(
+            !compat.gaps.contains(&Gap::MultipleExecStart),
+            "{:?}",
+            compat.gaps
+        );
+    }
+
+    #[test]
+    fn success_exit_status_jest_obslugiwany() {
+        let compat = analyze_text(
+            "a.service",
+            "[Service]\nExecStart=/bin/true\nSuccessExitStatus=3 SIGTERM\n",
+        );
+        assert_eq!(compat.level, Level::Full, "{:?}", compat.gaps);
+    }
+
+    #[test]
+    fn ocena_bootu_liczy_tylko_transakcje() {
+        let make = |name: &str, text: &str| {
+            let ini = ini::parse(text).unwrap();
+            let unit = Unit::from_ini(name.to_string(), &ini);
+            (ini, unit)
+        };
+        let units = vec![
+            make(
+                "a.service",
+                "[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
+            ),
+            make(
+                "b.service",
+                "[Unit]\nRequires=c.service\n[Service]\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n",
+            ),
+            make(
+                "c.service",
+                "[Service]\nExecStart=/bin/true\n",
+            ),
+            // Poza transakcją: szablon (powinien liczyć się tylko w wyniku głównym).
+            make(
+                "szablon@.service",
+                "[Service]\nExecStart=/bin/true\n",
+            ),
+        ];
+
+        let report = analyze(&units);
+        assert_eq!(report.boot_total, 3, "{:?}", report.entries);
+        assert_eq!(report.boot_full, 3);
+        assert!((report.boot_score - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]

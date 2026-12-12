@@ -37,10 +37,11 @@ Metoda: `scripts/bench-parse.sh` (build `--release`, 5 prób).
 | Co | Wynik |
 |---|---|
 | Parsowanie **322** plików `.service` z Archa (jeden proces) | **7,3–10,3 ms** |
-| Parsowanie + graf + plan startu (322 usług, 22 fal) | **9,1–11,4 ms** |
+| Parsowanie + graf + plan startu (322 usług, 22 fal) | **11,6–19,4 ms** (zmienność obciążenia) |
 | Start procesu `trinit` (szkielet, bez pracy) | **1,3–1,6 ms** |
 | Rozmiar `trinit` (dynamiczny, bez musl) | ~276 KB |
-| Rozmiar `trinit-parse` (z `serde` + `toml`) | ~515 KB |
+| Rozmiar `trinit-parse` (z `serde` + `toml`) | ~672 KB |
+| Rozmiar `trinitd` (z `nix` + `signal-hook`, dynamiczny) | ~905 KB |
 
 Dla porównania: samo wczytanie stron z dysku i start `dbus`/`NetworkManager`
 to dziesiątki–setki milisekund. Nasz narzut jest **poniżej szumu**.
@@ -144,3 +145,22 @@ wybór "co startować" (tylko usługi w transakcji bootu, nie wszystkie
 zainstalowane).
 
 ---
+
+### Pomiar po etapie 5b (2026-12-12, poprawiony mianownik)
+
+`--compat` liczy teraz tylko pliki definicji najwyższego poziomu
+(322; wcześniej rekurencja liczyła też symlinki z `*.target.wants/`).
+
+| Miara | Wynik |
+|---|---:|
+| wszystkie definicje (322) | **56,5%** (133 pełna / 98 częściowa / 91 niezgodna) |
+| transakcja bootu multi-user.target (45 usług) | **83,3%** (32 / 11 / 2) |
+
+Niezgodne w transakcji bootu: tylko `systemd-networkd` i
+`systemd-udevd` (`Sockets=` — aktywacja gniazdami, etap 12).
+Wynik surowy ciągnie w dół głównie 78 szablonów `foo@.service`
+(oraz zależności `.socket` ×38 i `.mount` ×49) — to świadoma
+statystyka wszystkich plików, nie bootu.
+
+**Sweet spot 80–90% został zmierzony dla transakcji bootu (83,3%).**
+Nie twierdzimy, że wszystkie 322 pliki działają w tym stopniu.

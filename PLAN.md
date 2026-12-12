@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–4 ✅, etap 5 (część 1: menedżer Type=simple) 🔄**.
+Stan na dziś: **etapy 0–4 ✅, etap 5 częściowo (5a+5b ✅, zostało gniazdo sterowania) 🔄**.
 
 ---
 
@@ -166,8 +166,18 @@ wypisujący tekst). Sprawdzamy: równoległość, restart po `kill`, `oneshot`.
 - `SIGTERM` zatrzymuje w dobrej wierności (po 5 s `SIGKILL`),
 - testy w `trinitd/tests/manager_start.rs`.
 
-**Pozostałe (5b):** `User`/`Group`, pozostałe typy, `Restart=`, gniazdo
-sterowania (`trictl`).
+**Zrobiona część 5b (2026-12-12):**
+- typy `simple`/`exec`/`idle`/`oneshot`/`forking`/`notify`/
+  `notify-reload`/`dbus`, `User=`/`Group=`, `Restart=` (+ limit),
+  `WatchdogSec`, `SuccessExitStatus`, `Restart*ExitStatus`,
+  `Condition*`/`Assert*`, `BindsTo=`/`OnFailure=`, `ExecStopPost=`,
+- transakcja bootu: `trinitd --target multi-user.target`,
+- sygnały: `SIGTERM` = stop (procesy zatrzymane przez nas to nie błąd),
+  `SIGUSR1` = reload usług notify-reload.
+
+**Pozostałe:** gniazdo sterowania (`trictl`) — krok 5c;
+`ExecStartPre=`/`ExecStartPost=` (luka w pomiarze zgodności);
+aktywacja gniazdami (`.socket`) — etap 12.
 
 **Gotowe, gdy:** 5 atrap startuje równolegle, jedna się wywala i wstaje
 ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.

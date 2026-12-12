@@ -38,7 +38,17 @@ use super::UnitError;
 const ALLOWED_SECTIONS: &[&str] = &["Unit", "Service", "Install"];
 
 /// Klucze dozwolone w `[Unit]`.
-const UNIT_KEYS: &[&str] = &["Description", "After", "Before", "Requires", "Wants"];
+const UNIT_KEYS: &[&str] = &[
+    "Description",
+    "After",
+    "Before",
+    "Requires",
+    "Wants",
+    "BindsTo",
+    "PartOf",
+    "OnFailure",
+    "Upholds",
+];
 
 /// Klucze dozwolone w `[Service]`.
 const SERVICE_KEYS: &[&str] = &[
@@ -55,6 +65,9 @@ const SERVICE_KEYS: &[&str] = &[
     "RemainAfterExit",
     "PIDFile",
     "BusName",
+    "WatchdogSec",
+    "SuccessExitStatus",
+    "ExecStopPost",
 ];
 
 /// Klucze dozwolone w `[Install]`.
@@ -62,7 +75,14 @@ const INSTALL_KEYS: &[&str] = &["WantedBy"];
 
 /// Typy usług, które rozumiemy w TOML.
 const ALLOWED_TYPES: &[&str] = &[
-    "simple", "oneshot", "forking", "notify", "dbus", "exec", "idle",
+    "simple",
+    "oneshot",
+    "forking",
+    "notify",
+    "notify-reload",
+    "dbus",
+    "exec",
+    "idle",
 ];
 
 /// Polityki restartu, które rozumiemy w TOML.
@@ -81,7 +101,7 @@ struct RawUnit {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+#[serde(rename_all = "PascalCase")]
 struct RawUnitSection {
     #[serde(default)]
     description: Option<String>,
@@ -93,6 +113,17 @@ struct RawUnitSection {
     requires: Vec<String>,
     #[serde(default)]
     wants: Vec<String>,
+    #[serde(default)]
+    binds_to: Vec<String>,
+    #[serde(default)]
+    part_of: Vec<String>,
+    #[serde(default)]
+    on_failure: Vec<String>,
+    #[serde(default)]
+    upholds: Vec<String>,
+    /// `Condition*=` / `Assert*=` — dowolne klucze (walidowane wyżej).
+    #[serde(flatten)]
+    conditions: std::collections::BTreeMap<String, toml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -125,6 +156,13 @@ struct RawService {
     pid_file: Option<String>,
     #[serde(default)]
     bus_name: Option<String>,
+    /// Sekundy — jak RestartSec.
+    #[serde(default)]
+    watchdog_sec: Option<u64>,
+    #[serde(default)]
+    success_exit_status: Vec<String>,
+    #[serde(default)]
+    exec_stop_post: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -218,7 +256,9 @@ fn validate_sections_and_keys(text: &str) -> Result<(), UnitError> {
         };
 
         for key in section_table.keys() {
-            if !allowed.contains(&key.as_str()) {
+            let is_condition_key =
+                section == "Unit" && (key.starts_with("Condition") || key.starts_with("Assert"));
+            if !allowed.contains(&key.as_str()) && !is_condition_key {
                 return Err(UnitError::Toml(format!(
                     "nieznany klucz `{key}` w sekcji [{section}]; dozwolone: {}",
                     allowed.join(", ")
@@ -252,6 +292,19 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     push_list(&mut unit_section, "Before", &raw.unit.before);
     push_list(&mut unit_section, "Requires", &raw.unit.requires);
     push_list(&mut unit_section, "Wants", &raw.unit.wants);
+    push_list(&mut unit_section, "BindsTo", &raw.unit.binds_to);
+    push_list(&mut unit_section, "PartOf", &raw.unit.part_of);
+    push_list(&mut unit_section, "OnFailure", &raw.unit.on_failure);
+    push_list(&mut unit_section, "Upholds", &raw.unit.upholds);
+    for (key, value) in &raw.unit.conditions {
+        if key.starts_with("Condition") || key.starts_with("Assert") {
+            let text = value
+                .as_str()
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| value.to_string());
+            push(&mut unit_section, key, text);
+        }
+    }
     file.sections.push(unit_section);
 
     let mut service_section = IniSection {
@@ -329,6 +382,15 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     }
     if let Some(bus_name) = raw.service.bus_name {
         push(&mut service_section, "BusName", bus_name);
+    }
+    if let Some(seconds) = raw.service.watchdog_sec {
+        push(&mut service_section, "WatchdogSec", format!("{seconds}s"));
+    }
+    for item in &raw.service.success_exit_status {
+        push(&mut service_section, "SuccessExitStatus", quote(item));
+    }
+    for command in &raw.service.exec_stop_post {
+        push(&mut service_section, "ExecStopPost", quote(command));
     }
 
     file.sections.push(service_section);
@@ -572,6 +634,24 @@ WantedBy = ["multi-user.target"]
         )
         .unwrap();
         assert_eq!(unit.service.exec_start.unwrap().program, "/bin/true");
+    }
+
+    #[test]
+    fn czyta_pola_5b() {
+        let unit = Unit::from_toml_str(
+            "x.service",
+            "[Unit]\nBindsTo = [\"a.service\"]\nConditionPathExists = \"/tmp\"\n\n[Service]\nType = \"notify-reload\"\nExecStart = \"/bin/true\"\nWatchdogSec = 5\nSuccessExitStatus = [\"3\"]\nExecStopPost = [\"/bin/true\"]\n",
+        )
+        .unwrap();
+        assert_eq!(unit.binds_to, vec!["a.service"]);
+        assert_eq!(unit.conditions.len(), 1);
+        assert!(unit.service.notify_reload);
+        assert_eq!(
+            unit.service.watchdog_sec,
+            Some(std::time::Duration::from_secs(5))
+        );
+        assert_eq!(unit.service.success_exit_status, vec![3]);
+        assert_eq!(unit.service.exec_stop_post.len(), 1);
     }
 
     #[test]

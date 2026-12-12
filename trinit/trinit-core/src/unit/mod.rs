@@ -4,6 +4,7 @@
 //! - `service` — zamiana sekcji na model usługi,
 //! - `toml_unit` — nasz własny format TOML dla usług PlateOS.
 
+pub mod conditions;
 pub mod ini;
 pub mod service;
 pub mod toml_unit;

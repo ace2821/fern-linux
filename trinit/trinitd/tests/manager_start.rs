@@ -92,15 +92,24 @@ fn szablon_z_ogon_ma_plik_jako_pominany() {
 }
 
 #[test]
-fn tylko_simple_startuje_reszta_typow() {
-    let dir = test_dir("typy");
-    write_service(
-        &dir,
-        "notify.toml",
-        "[Service]\nType = \"notify\"\nExecStart = \"/bin/sleep 0.1\"\n",
+fn notify_startuje_po_ready() {
+    let dir = test_dir("notify");
+    // Skrypt wysyłający READY=1 do NOTIFY_SOCKET (jak robią prawdziwe usługi).
+    let script = dir.join("ready.py");
+    fs::write(
+        &script,
+        "import os, socket, time\ns = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)\ns.sendto(b'READY=1', os.environ['NOTIFY_SOCKET'])\ntime.sleep(0.2)\n",
+    )
+    .unwrap();
+    let body = format!(
+        "[Service]\nType = \"notify\"\nExecStart = \"/usr/bin/python3 {}\"\n",
+        script.display()
     );
+    write_service(&dir, "notify.toml", &body);
 
     let (ok, output) = run_manager(&dir);
-    assert!(ok);
-    assert!(output.contains("Type=notify jeszcze nieobsługiwany"));
+    assert!(ok, "exit != 0: {output}");
+    assert!(output.contains("[START ] notify.service"), "{output}");
+    assert!(output.contains("[ READY ] notify.service"), "{output}");
+    assert!(output.contains("[ KONIEC] notify.service"), "{output}");
 }

@@ -10,7 +10,7 @@ trinit-core.workspace = true
 
 # Bezpieczne wrappery na `kill(2)`/`waitpid(2)`. Dzięki temu nie piszemy
 # `unsafe` (zasada 7 z AGENTS.md). Wersja sprawdzona na crates.io.
-nix = { version = "=0.32.0", features = ["signal"] }
+nix = { version = "=0.32.0", features = ["signal", "user"] }
 
 # Czekanie na SIGTERM/SIGINT bez odpytywania w pętli (zasada wydajności).
 signal-hook = "=0.4.6"

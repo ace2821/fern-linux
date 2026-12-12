@@ -203,7 +203,11 @@ pub struct EnvironmentFile {
 pub struct ServiceConfig {
     pub service_type: ServiceType,
     pub exec_start: Option<ExecCommand>,
+    /// Wszystkie `ExecStart=` w kolejności (oneshot wykonuje je po kolei).
+    pub exec_starts: Vec<ExecCommand>,
     pub exec_stop: Option<ExecCommand>,
+    /// `ExecStopPost=` — wykonywane po zatrzymaniu usługi.
+    pub exec_stop_post: Vec<ExecCommand>,
     pub user: Option<String>,
     pub group: Option<String>,
     pub restart: RestartPolicy,
@@ -214,6 +218,18 @@ pub struct ServiceConfig {
     pub remain_after_exit: bool,
     pub pid_file: Option<PathBuf>,
     pub bus_name: Option<String>,
+    /// `SuccessExitStatus=`: kody wyjścia albo numery sygnałów uznawane
+    /// za sukces (patrz `unit::service::is_success_outcome`).
+    pub success_exit_status: Vec<i32>,
+    /// `RestartPreventExitStatus=`: kody/sygnały, które blokują restart.
+    pub restart_prevent_exit_status: Vec<i32>,
+    /// `RestartForceExitStatus=`: kody/sygnały, które wymuszają restart.
+    pub restart_force_exit_status: Vec<i32>,
+    /// `Type=notify-reload`: jak notify, ale po SIGUSR1 usługa przeładowuje
+    /// konfigurację i wysyła ponowne `READY=1`.
+    pub notify_reload: bool,
+    /// `WatchdogSec=`: co ile usługa ma wysyłać `WATCHDOG=1` (notify).
+    pub watchdog_sec: Option<Duration>,
 }
 
 impl Default for ServiceConfig {
@@ -221,7 +237,9 @@ impl Default for ServiceConfig {
         Self {
             service_type: ServiceType::Simple,
             exec_start: None,
+            exec_starts: Vec::new(),
             exec_stop: None,
+            exec_stop_post: Vec::new(),
             user: None,
             group: None,
             restart: RestartPolicy::No,
@@ -232,6 +250,11 @@ impl Default for ServiceConfig {
             remain_after_exit: false,
             pid_file: None,
             bus_name: None,
+            success_exit_status: Vec::new(),
+            restart_prevent_exit_status: Vec::new(),
+            restart_force_exit_status: Vec::new(),
+            notify_reload: false,
+            watchdog_sec: None,
         }
     }
 }
@@ -255,6 +278,18 @@ pub struct Unit {
     pub wants: Vec<String>,
     pub service: ServiceConfig,
     pub install: InstallConfig,
+    /// `Condition*=` z sekcji `[Unit]` (niespełnienie pomija start usługi).
+    /// `BindsTo=` (między innymi).
+    pub binds_to: Vec<String>,
+    /// `PartOf=`.
+    pub part_of: Vec<String>,
+    /// `OnFailure=` — usługi startowane po awarii tej usługi.
+    pub on_failure: Vec<String>,
+    /// `Upholds=`.
+    pub upholds: Vec<String>,
+    pub conditions: Vec<super::conditions::Condition>,
+    /// `Assert*=` z sekcji `[Unit]` (niespełnienie = błąd usługi).
+    pub asserts: Vec<super::conditions::Condition>,
     /// Rzeczy, które pominęliśmy albo potraktowaliśmy inaczej.
     /// To **nie** są błędy — usługa i tak się uruchomi.
     pub warnings: Vec<String>,
@@ -279,6 +314,10 @@ impl Unit {
             .filter(|v| !v.is_empty())
             .map(str::to_string);
 
+        let binds_to = collect_words(unit_section, "BindsTo");
+        let part_of = collect_words(unit_section, "PartOf");
+        let on_failure = collect_words(unit_section, "OnFailure");
+        let upholds = collect_words(unit_section, "Upholds");
         let after = collect_words(unit_section, "After");
         let before = collect_words(unit_section, "Before");
         let requires = collect_words(unit_section, "Requires");
@@ -301,8 +340,9 @@ impl Unit {
             }
             // `notify-reload` mapuje się na Notify — powiedz o tym wprost.
             if value.trim() == "notify-reload" {
+                service.notify_reload = true;
                 warnings.push(
-                    "[Service] Type=`notify-reload` potraktowany jak `notify` (bez przeładowania)"
+                    "[Service] Type=`notify-reload` obsługiwany jak `notify` (reload przez SIGUSR1)"
                         .to_string(),
                 );
             }
@@ -329,7 +369,11 @@ impl Unit {
             ));
         }
 
-        service.exec_start = exec_starts.first().and_then(|raw| ExecCommand::parse(raw));
+        service.exec_starts = exec_starts
+            .iter()
+            .filter_map(|raw| ExecCommand::parse(raw))
+            .collect();
+        service.exec_start = service.exec_starts.first().cloned();
         if service.exec_start.is_none() && !exec_starts.is_empty() {
             warnings.push("ExecStart= nie zawiera nazwy programu".to_string());
         }
@@ -338,6 +382,16 @@ impl Unit {
             .and_then(|s| s.get("ExecStop"))
             .filter(|v| !v.is_empty())
             .and_then(ExecCommand::parse);
+
+        if let Some(section) = service_section {
+            for value in section.get_all("ExecStopPost") {
+                if !value.trim().is_empty() {
+                    if let Some(cmd) = ExecCommand::parse(value) {
+                        service.exec_stop_post.push(cmd);
+                    }
+                }
+            }
+        }
 
         // Są prawdziwe usługi z samym `ExecStop=` i `RemainAfterExit=yes`
         // (np. systemd-homed-activate). To nie błąd, ale warto o tym
@@ -424,10 +478,82 @@ impl Unit {
             .map(PathBuf::from);
         service.bus_name = non_empty(service_section.and_then(|s| s.get("BusName")));
 
+        // --- SuccessExitStatus / WatchdogSec ---
+        if let Some(section) = service_section {
+            for value in section.get_all("SuccessExitStatus") {
+                if value.trim().is_empty() {
+                    // Puste przypisanie w systemd resetuje listę.
+                    service.success_exit_status.clear();
+                    continue;
+                }
+                for token in value.split_whitespace() {
+                    // Wartości z TOML-a przychodzą w cudzysłowach.
+                    let token = token.trim_matches(|c| c == '"' || c == '\'');
+                    match parse_exit_status(token) {
+                        Some(parsed) => service.success_exit_status.push(parsed),
+                        None => warnings.push(format!(
+                            "[Service] nie rozumiem SuccessExitStatus=`{token}` — pomijam"
+                        )),
+                    }
+                }
+            }
+            for value in section.get_all("RestartPreventExitStatus") {
+                for token in value.split_whitespace() {
+                    let token = token.trim_matches(|c| c == '"' || c == '\'');
+                    match parse_exit_status(token) {
+                        Some(parsed) => service.restart_prevent_exit_status.push(parsed),
+                        None => warnings.push(format!(
+                            "[Service] nie rozumiem RestartPreventExitStatus=`{token}` — pomijam"
+                        )),
+                    }
+                }
+            }
+            for value in section.get_all("RestartForceExitStatus") {
+                for token in value.split_whitespace() {
+                    let token = token.trim_matches(|c| c == '"' || c == '\'');
+                    match parse_exit_status(token) {
+                        Some(parsed) => service.restart_force_exit_status.push(parsed),
+                        None => warnings.push(format!(
+                            "[Service] nie rozumiem RestartForceExitStatus=`{token}` — pomijam"
+                        )),
+                    }
+                }
+            }
+            if let Some(value) = section.get("WatchdogSec") {
+                match parse_duration(value) {
+                    Some(duration) if duration > Duration::ZERO => {
+                        service.watchdog_sec = Some(duration);
+                    }
+                    _ => warnings.push(format!(
+                        "[Service] nie umiem odczytać WatchdogSec=`{value}` — pomijam"
+                    )),
+                }
+            }
+        }
+
         // --- Install ---
         let install = InstallConfig {
             wanted_by: collect_words(install_section, "WantedBy"),
         };
+
+        // --- Condition*/Assert* (sekcja [Unit]) ---
+        let mut conditions = Vec::new();
+        let mut asserts = Vec::new();
+        if let Some(section) = unit_section {
+            for entry in &section.entries {
+                if entry.key.starts_with("Condition") {
+                    conditions.push(super::conditions::Condition {
+                        directive: entry.key.clone(),
+                        value: entry.value.clone(),
+                    });
+                } else if entry.key.starts_with("Assert") {
+                    asserts.push(super::conditions::Condition {
+                        directive: entry.key.clone(),
+                        value: entry.value.clone(),
+                    });
+                }
+            }
+        }
 
         // --- Nieznane klucze ---
         collect_unknown_keys(file, &mut warnings);
@@ -435,12 +561,18 @@ impl Unit {
         Unit {
             name,
             description,
+            binds_to,
+            part_of,
+            on_failure,
+            upholds,
             after,
             before,
             requires,
             wants,
             service,
             install,
+            conditions,
+            asserts,
             warnings,
         }
     }
@@ -461,11 +593,22 @@ impl Unit {
 /// Klucze, które naprawdę czytamy — reszta idzie do ostrzeżeń.
 fn used_keys(section: &str) -> &'static [&'static str] {
     match section {
-        "Unit" => &["Description", "After", "Before", "Requires", "Wants"],
+        "Unit" => &[
+            "Description",
+            "After",
+            "Before",
+            "Requires",
+            "Wants",
+            "BindsTo",
+            "PartOf",
+            "OnFailure",
+            "Upholds",
+        ],
         "Service" => &[
             "Type",
             "ExecStart",
             "ExecStop",
+            "ExecStopPost",
             "User",
             "Group",
             "Restart",
@@ -476,6 +619,10 @@ fn used_keys(section: &str) -> &'static [&'static str] {
             "RemainAfterExit",
             "PIDFile",
             "BusName",
+            "SuccessExitStatus",
+            "RestartPreventExitStatus",
+            "RestartForceExitStatus",
+            "WatchdogSec",
         ],
         "Install" => &["WantedBy"],
         _ => &[],
@@ -591,6 +738,90 @@ fn non_empty(value: Option<&str>) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
+}
+
+/// Czyta jeden element `SuccessExitStatus=`: liczbę albo nazwę sygnału
+/// (`SIGTERM`) albo nazwę statusu bez prefiksu (`FAILURE`, `SUCCESS`).
+/// Zwraca numer sygnału dla nazw sygnałów, kod wyjścia dla reszty.
+fn parse_exit_status(token: &str) -> Option<i32> {
+    if let Ok(number) = token.parse::<i32>() {
+        return Some(number);
+    }
+    let signal = match token {
+        "SIGHUP" => 1,
+        "SIGINT" => 2,
+        "SIGQUIT" => 3,
+        "SIGILL" => 4,
+        "SIGTRAP" => 5,
+        "SIGABRT" | "SIGIOT" => 6,
+        "SIGBUS" => 7,
+        "SIGFPE" => 8,
+        "SIGKILL" => 9,
+        "SIGUSR1" => 10,
+        "SIGSEGV" => 11,
+        "SIGUSR2" => 12,
+        "SIGPIPE" => 13,
+        "SIGALRM" => 14,
+        "SIGTERM" => 15,
+        _ => 0,
+    };
+    if signal != 0 {
+        return Some(signal);
+    }
+    // Nazwy statusów systemd (bez `EXIT_`/`EX_`): tylko najczęstsze.
+    match token {
+        "SUCCESS" => Some(0),
+        "FAILURE" => Some(1),
+        "INVALIDARGUMENT" => Some(2),
+        "UNIMPLEMENTED" => Some(3),
+        "NOPERMISSION" => Some(4),
+        "CONFIGURATION" => Some(5),
+        "NOTEXECUTABLE" => Some(7),
+        _ => None,
+    }
+}
+
+/// Czy zakończenie procesu liczy się jako sukces usługi.
+///
+/// Reguła systemd (`SuccessExitStatus=`): kod 0 zawsze jest sukcesem;
+/// dodatkowo dla typów innych niż `oneshot` sukcesem są też sygnały
+/// SIGHUP (1), SIGINT (2), SIGPIPE (13) i SIGTERM (15). Kody/sygnały
+/// z `SuccessExitStatus=` dokładamy do listy.
+pub fn is_success_outcome(config: &ServiceConfig, code: Option<i32>, signal: Option<i32>) -> bool {
+    if let Some(signal) = signal {
+        if config.success_exit_status.contains(&signal) {
+            return true;
+        }
+        return !matches!(config.service_type, ServiceType::Oneshot)
+            && matches!(signal, 1 | 2 | 13 | 15);
+    }
+    match code {
+        Some(code) => code == 0 || config.success_exit_status.contains(&code),
+        None => false,
+    }
+}
+
+/// Czy restart jest wymagany po tym zakończeniu (z listami force/prevent).
+pub fn is_restart_outcome(
+    config: &ServiceConfig,
+    code: Option<i32>,
+    signal: Option<i32>,
+    success: bool,
+) -> bool {
+    let matches_list = |list: &[i32]| match (code, signal) {
+        (Some(code), _) => list.contains(&code),
+        (_, Some(signal)) => list.contains(&signal),
+        _ => false,
+    };
+    if matches_list(&config.restart_force_exit_status) {
+        return true;
+    }
+    if matches_list(&config.restart_prevent_exit_status) {
+        return false;
+    }
+    matches!(config.restart, RestartPolicy::Always)
+        || (matches!(config.restart, RestartPolicy::OnFailure) && !success)
+        || (matches!(config.restart, RestartPolicy::OnSuccess) && success)
 }
 
 /// Czyta `RemainAfterExit=`: systemd akceptuje `yes`/`no`, `true`/`false`,

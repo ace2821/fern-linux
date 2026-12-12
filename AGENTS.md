@@ -141,6 +141,10 @@ PlateOS/
   w stylu systemd, bo to znany format.
 - Dodatkowe markery (żeby testy i skrypty miały co sprawdzić):
   `[START ] nazwa (pid N)` — proces raz uruchomiony,
+  `[ READY ] nazwa` — usługa notify/dbus zgłosiła gotowość,
+  `[RESTART] nazwa (próba k/N) po T: powód` — zaplanowany restart,
+  `[RELOAD] nazwa` — wysłano SIGUSR1 do usługi notify-reload,
+  `[ POST ] nazwa` — ExecStop/ExecStopPost zakończony,
   `[ KONIEC] nazwa: kod N` — proces zakończył się sukcesem,
   `[ POMIN] nazwa: powód` — usługa pominięta,
   `[ UWAGA] ...` — informacja bez blokowania startu,

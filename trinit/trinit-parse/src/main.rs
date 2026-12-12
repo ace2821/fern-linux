@@ -32,12 +32,16 @@ fn main() {
     }
 
     if args[0] == "--compat" {
-        let targets: Vec<String> = if args.len() > 1 {
-            args[1..].to_vec()
-        } else {
-            vec!["/usr/lib/systemd/system".to_string()]
-        };
-        if let Err(message) = print_compat(&targets) {
+        let verbose = args.iter().any(|arg| arg == "--verbose");
+        let mut targets: Vec<String> = args[1..]
+            .iter()
+            .filter(|arg| *arg != "--verbose")
+            .cloned()
+            .collect();
+        if targets.is_empty() {
+            targets.push("/usr/lib/systemd/system".to_string());
+        }
+        if let Err(message) = print_compat(&targets, verbose) {
             eprintln!("błąd: {message}");
             std::process::exit(1);
         }
@@ -144,11 +148,29 @@ fn print_plan(targets: &[String]) -> Result<(), String> {
 }
 
 /// Mierzy zgodność z pakietami systemd — to miara, nie obietnica.
-fn print_compat(targets: &[String]) -> Result<(), String> {
+fn print_compat(targets: &[String], verbose: bool) -> Result<(), String> {
     let files = collect_files(targets)?;
+    // Liczą się tylko pliki definicji najwyższego poziomu — podkatalogi
+    // typu `sysinit.target.wants/` to symlinki włączeń, nie osobne usługi
+    // (bez tego ta sama usługa liczyłaby się kilka razy).
+    let top_dirs: Vec<PathBuf> = targets
+        .iter()
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir())
+        .collect();
     let service_files: Vec<_> = files
         .into_iter()
         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("service"))
+        .filter(|path| {
+            top_dirs.is_empty()
+                || targets
+                    .iter()
+                    .any(|target| Path::new(target) == path.as_path())
+                || path
+                    .parent()
+                    .map(|parent| top_dirs.iter().any(|dir| dir == parent))
+                    .unwrap_or(false)
+        })
         .collect();
 
     if service_files.is_empty() {
@@ -198,6 +220,56 @@ fn print_compat(targets: &[String]) -> Result<(), String> {
         "  piaskownica:     {} usług używa Protect*/Private* itd. (ignorujemy, nie liczy się)",
         report.hardened
     );
+    println!();
+    println!("Transakcja bootu (multi-user.target — usługi, które naprawdę startują):");
+    println!("  w transakcji:   {} usług", report.boot_total);
+    println!(
+        "  pełna:           {} ({:.1}%)",
+        report.boot_full,
+        percent(report.boot_full, report.boot_total)
+    );
+    println!(
+        "  częściowa:       {} ({:.1}%)",
+        report.boot_partial,
+        percent(report.boot_partial, report.boot_total)
+    );
+    println!(
+        "  niezgodna:       {} ({:.1}%)",
+        report.boot_unsupported,
+        percent(report.boot_unsupported, report.boot_total)
+    );
+    println!(
+        "  ocena bootu:     {:.1}%   (główna miara zgodności dla większości pakietów)",
+        report.boot_score_percent()
+    );
+
+    if verbose {
+        println!();
+        println!("Szczegóły transakcji bootu (multi-user.target, tylko częściowe/niezgodne):");
+        let all_units: Vec<Unit> = pairs.iter().map(|(_, unit)| unit.clone()).collect();
+        let boot_names: std::collections::BTreeSet<String> =
+            graph::units_for_target(&all_units, "multi-user.target")
+                .into_iter()
+                .map(|unit| unit.name)
+                .collect();
+        let mut shown = 0usize;
+        for entry in &report.entries {
+            if entry.level == compat::Level::Full || !boot_names.contains(&entry.name) {
+                continue;
+            }
+            let gaps: Vec<String> = entry.gaps.iter().map(|gap| gap.label()).collect();
+            println!(
+                "  [{}] {}: {}",
+                entry.level.label(),
+                entry.name,
+                gaps.join(", ")
+            );
+            shown += 1;
+        }
+        if shown == 0 {
+            println!("  (wszystkie usługi transakcji są w pełni zgodne)");
+        }
+    }
 
     if !report.reasons.is_empty() {
         println!();
@@ -239,6 +311,8 @@ fn collect_files(targets: &[String]) -> Result<Vec<PathBuf>, String> {
         }
     }
 
+    files.sort();
+    files.dedup();
     Ok(files)
 }
 
@@ -299,6 +373,27 @@ fn print_unit(unit: &Unit) {
         "Pozostaje po wyjściu: {}",
         yes_no(unit.service.remain_after_exit)
     );
+    println!("Warunki:          {}", conditions_line(unit));
+    println!(
+        "Watchdog:         {}",
+        match &unit.service.watchdog_sec {
+            Some(duration) => format_duration(*duration),
+            None => "(brak)".to_string(),
+        }
+    );
+    println!(
+        "Sukces też dla:   {}",
+        if unit.service.success_exit_status.is_empty() {
+            "(tylko kod 0)".to_string()
+        } else {
+            unit.service
+                .success_exit_status
+                .iter()
+                .map(i32::to_string)
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    );
     println!("Środowisko:       {}", environment_line(unit));
     println!("Pliki środowiska: {}", environment_files_line(unit));
 
@@ -358,6 +453,24 @@ fn flags(cmd: &trinit_core::unit::service::ExecCommand) -> String {
         flags.push("bez rozwijania $ZMIENNYCH");
     }
     flags.join(", ")
+}
+
+fn conditions_line(unit: &Unit) -> String {
+    let mut parts: Vec<String> = unit
+        .conditions
+        .iter()
+        .map(|c| format!("{}={}", c.directive, c.value.trim()))
+        .collect();
+    parts.extend(
+        unit.asserts
+            .iter()
+            .map(|c| format!("{}={}", c.directive, c.value.trim())),
+    );
+    if parts.is_empty() {
+        "(brak)".to_string()
+    } else {
+        parts.join(" ")
+    }
 }
 
 fn environment_line(unit: &Unit) -> String {

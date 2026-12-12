@@ -4,15 +4,16 @@
 //! go użyć do testów:
 //!
 //! ```text
-//! trinitd <katalog z usługami> [--log-dir <katalog>]
+//! trinitd <katalog z usługami> [--log-dir <katalog>] [--target <target>]
 //! ```
 //!
 //! Menedżer startuje usługi według planu (fala po fali, w fali równolegle)
 //! i kończy pracę, gdy wszystkie uruchomione procesy się zakończą. Na
-//! `Ctrl+C`/`SIGTERM` zatrzymuje je po dobroci.
+//! `Ctrl+C`/`SIGTERM` zatrzymuje je po dobroci; `SIGUSR1` przekazuje
+//! usługom `Type=notify-reload`.
 //!
-//! W etapie 5a obsługiwany jest tylko `Type=simple`. Reszta typów jest
-//! pomijana z komunikatem — to nie błąd, tylko jeszcze niezrobiona część.
+//! Etap 5b: typy simple/exec/idle/oneshot/forking/notify/notify-reload/dbus,
+//! `User=`/`Group=`, `Restart=`, watchdog, warunki, BindsTo/OnFailure.
 
 mod manager;
 
@@ -23,6 +24,7 @@ fn main() {
 
     let mut dir: Option<PathBuf> = None;
     let mut log_dir: Option<PathBuf> = None;
+    let mut target: Option<String> = None;
     let mut index = 0;
 
     while index < args.len() {
@@ -42,6 +44,14 @@ fn main() {
                     std::process::exit(2);
                 };
                 log_dir = Some(PathBuf::from(value));
+            }
+            "--target" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    eprintln!("trinitd: `--target` wymaga nazwy targetu");
+                    std::process::exit(2);
+                };
+                target = Some(value.clone());
             }
             value if value.starts_with('-') => {
                 eprintln!("trinitd: nieznana opcja `{value}`");
@@ -65,7 +75,7 @@ fn main() {
         std::process::exit(2);
     };
 
-    match manager::run(&dir, manager::Options { log_dir }) {
+    match manager::run(&dir, manager::Options { log_dir, target }) {
         Ok(summary) => {
             if !summary.is_success() {
                 std::process::exit(1);
@@ -85,14 +95,16 @@ fn print_help() {
     );
     println!();
     println!("użycie:");
-    println!("  trinitd <katalog z usługami> [--log-dir <katalog>]");
+    println!("  trinitd <katalog z usługami> [--log-dir <katalog>] [--target <target>]");
     println!();
     println!("opcje:");
+    println!("  --target <target>    startuj tylko transakcję targetu, np.");
+    println!("                       multi-user.target (WantedBy + Requires/Wants)");
     println!("  --log-dir <katalog>  gdzie zapisywać logi usług");
     println!("                       (domyślnie: katalog tymczasowy procesu)");
     println!("  --help               ta pomoc");
     println!("  --version            wersja");
     println!();
-    println!("Etap 5a: tylko `Type=simple`. Reszta typów jest pomijana.");
+    println!("Sygnały: SIGTERM/SIGINT = stop, SIGUSR1 = reload (notify-reload).");
     println!("Podgląd planu bez uruchamiania: trinit-parse --plan <katalog>.");
 }
