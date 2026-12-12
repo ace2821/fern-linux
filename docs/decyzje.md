@@ -173,3 +173,63 @@ dodajemy ostrzeżenie „nie ma czego uruchomić”. Jeśli jest sam `ExecStop=`
 **Powód:** test na 322 plikach z Archa wywalił się właśnie na takich
 trzech usługach. To nie był błąd parsera, tylko zbyt naiwne założenie
 w teście.
+
+---
+
+## 2026-12-12 — TOML jest tłumaczony na INI, a nie parsowany drugi raz
+
+**Decyzja:** `toml_unit.rs` zamienia TOML na `IniFile` (sekcje + wpisy)
+i wywołuje `Unit::from_ini`. Osobny, „prawdziwy” parser TOML-a nie powstaje.
+
+**Powód:** dwa parsery = dwa miejsca na błędy i rozjazd zachowania.
+Jedno źródło prawdy oznacza, że `Type`, `ExecStart`, `Environment` działają
+identycznie w obu formatach. Test `toml_i_service_daja_ten_sam_model`
+pilnuje równoważności.
+
+**Ryzyko:** tłumaczenie musi poprawnie cytować wartości ze spacjami.
+Stąd `quote()` i test z `B=ma spacje i "cudzysłów"`. Przy dodawaniu nowego
+pola trzeba pamiętać o obu stronach mostka.
+
+---
+
+## 2026-12-12 — TOML jest surowy, `.service` wyrozumiały
+
+**Decyzja:** w TOML nieznany klucz/sekcja/`Type` to **błąd**. W `.service`
+z pakietów to tylko ostrzeżenie.
+
+**Powód:** pliki z pakietów są poza naszą kontrolą i muszą działać.
+Nasze pliki są nasze — literówka `ExecStrat` powinna boleć od razu,
+a nie cicho nie uruchamiać usługi.
+
+---
+
+## 2026-12-12 — Wersje `serde` i `toml` (sprawdzone na crates.io)
+
+**Decyzja:** `serde = "=1.0.230"`, `toml = "=1.2.3"`.
+
+**Powód:** pinowanie dokładne (zasada z AGENTS.md) dla powtarzalnych buildów.
+Sprawdzone przez API crates.io, nie zgadywane.
+
+**Uwaga:** `toml` 1.x ma inne API niż 0.8 (feature flags `parse`/`display`).
+Przy aktualizacji przeczytać changelog, nie kopiować starych przykładów.
+
+---
+
+## 2026-12-12 — Ścieżki w `WorkingDirectory`/`EnvironmentFile` mogą być w cudzysłowach
+
+**Decyzja:** `service.rs` czyta te pola przez `split_words` i bierze pierwsze
+słowo, zamiast brać całą wartość.
+
+**Powód:** TOML→INI mostek cytuje wartości ze spacjami; bez tego
+`WorkingDirectory = "/tmp"` dawał ścieżkę z literalnymi cudzysłowami.
+Wyszło w teście, poprawione.
+
+---
+
+## 2026-12-12 — Punkt odniesienia wydajności
+
+**Decyzja:** parser 322 plików = 7–10 ms (release), start `trinit` = ~1,4 ms.
+Budżety i metoda w `docs/wydajnosc.md`, pomiar: `scripts/bench-parse.sh`.
+
+**Powód:** bez liczby „szybki” nic nie znaczy. Od teraz każda zmiana
+w parserze ma być porównana z tą tabelą.

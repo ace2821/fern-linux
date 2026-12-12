@@ -6,3 +6,7 @@ license.workspace = true
 description = "Wspólna biblioteka Trinita: model usług i parsery plików jednostek"
 
 [dependencies]
+# Wersje sprawdzone na crates.io 2026-12-12. Pinujemy dokładnie,
+# żeby build był powtarzalny (zasada z AGENTS.md).
+serde = { version = "=1.0.230", features = ["derive"] }
+toml = "=1.2.3"

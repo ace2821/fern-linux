@@ -1,8 +1,55 @@
 //! Model plików jednostek.
 //!
-//! Na razie jest tu tylko parser struktury (format INI). W etapie 2 dojdzie
-//! `service.rs`, które zamieni sekcje na konkretne pola (`ExecStart`,
-//! `Restart`, `After`...), a w etapie 3 — wczytywanie własnego formatu TOML.
+//! - `ini` — parser struktury plików `.service` (format systemd),
+//! - `service` — zamiana sekcji na model usługi,
+//! - `toml_unit` — nasz własny format TOML dla usług PlateOS.
 
 pub mod ini;
 pub mod service;
+pub mod toml_unit;
+
+use std::fmt;
+
+/// Błąd wczytywania usługi z dowolnego formatu.
+///
+/// Rozróżniamy trzy źródła, bo użytkownik chce wiedzieć, czy problem jest
+/// w pliku (składnia), w dostępie do dysku, czy w naszym formacie TOML.
+#[derive(Debug)]
+pub enum UnitError {
+    /// Nie udało się przeczytać pliku.
+    Io(std::io::Error),
+    /// Błąd w pliku `.service` (składnia INI) albo w jego odczycie.
+    Ini(ini::LoadError),
+    /// Błąd w naszym pliku TOML — komunikat po polsku, gotowy do pokazania.
+    Toml(String),
+}
+
+impl fmt::Display for UnitError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UnitError::Io(error) => write!(f, "błąd wejścia/wyjścia: {error}"),
+            UnitError::Ini(error) => write!(f, "{error}"),
+            UnitError::Toml(message) => write!(f, "{message}"),
+        }
+    }
+}
+
+impl std::error::Error for UnitError {}
+
+impl From<std::io::Error> for UnitError {
+    fn from(error: std::io::Error) -> Self {
+        UnitError::Io(error)
+    }
+}
+
+impl From<ini::LoadError> for UnitError {
+    fn from(error: ini::LoadError) -> Self {
+        UnitError::Ini(error)
+    }
+}
+
+impl From<ini::IniError> for UnitError {
+    fn from(error: ini::IniError) -> Self {
+        UnitError::Ini(ini::LoadError::Ini(error))
+    }
+}

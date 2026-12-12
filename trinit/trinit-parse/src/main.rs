@@ -31,7 +31,7 @@ fn main() {
         if index > 0 {
             println!();
         }
-        match Unit::load(path) {
+        match Unit::load_any(path) {
             Ok(unit) => print_unit(&unit),
             Err(error) => {
                 eprintln!("błąd: {path}: {error}");

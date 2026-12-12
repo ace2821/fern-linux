@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–2 ✅, etap 3 (TOML) następny**.
+Stan na dziś: **etapy 0–3 ✅, etap 4 (graf zależności) następny**.
 
 ---
 
@@ -79,7 +79,7 @@ zachowania, wpisz przypadek do `docs/decyzje.md` jako "uproszczenie 0.1".
 
 ---
 
-## Etap 3 — Własny format TOML + model usług PlateOS ⬜
+## Etap 3 — Własny format TOML + model usług PlateOS ✅
 
 **Cel:** usługi PlateOS piszemy po ludzku w TOML, a program je rozumie.
 
@@ -181,6 +181,10 @@ ponownie, `stop` zatrzymuje wszystko w rozsądnym czasie.
 **Test:** QEMU, `-append "... console=ttyS0 init=/usr/bin/trinit"`.
 Na konsoli: komunikaty montowania, `trinitd` startuje, `trinitctl poweroff`
 wyłącza maszynę czysto.
+
+**Budżet wydajności (patrz `docs/wydajnosc.md`):** PID 1 → pierwsza usługa
+< 50 ms, wszystkie usługi systemowe gotowe < 2 s, `trinit` statyczny < 1 MB.
+Mierzymy znacznikami czasu na `ttyS0`.
 
 **Gotowe, gdy:** system wstaje do konsoli, `Ctrl+A X` nie jest potrzebne
 do wyłączenia, po `poweroff` QEMU się zamyka.

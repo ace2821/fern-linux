@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–8 zrobione, zadanie 9 (TOML) następne**.
+Stan na dziś: **zadania 1–9 zrobione, zadanie 10 (graf) następne**.
 
 ---
 
@@ -99,22 +99,18 @@ Działa na wielu plikach naraz.
 
 ---
 
-## 9. [ ] Model TOML + loader + walidacja
+## 9. [x] Model TOML + loader + walidacja — 2026-12-12
 
-**Cel:** nasze własne usługi piszemy w TOML, a loader daje **ten sam** typ
-`Unit` co parser `.service`.
+`trinit/trinit-core/src/unit/toml_unit.rs` + `docs/format-uslug-toml.md`.
+TOML jest tłumaczony na sekcje INI i puszczany przez ten sam parser
+(`Unit::from_ini`) — jedno źródło prawdy. Walidacja po polsku: brak
+`ExecStart`, nieznana sekcja/klucz, zły `Type`/`Restart`, zły `Environment`.
+Surowe wersje `serde = "=1.0.230"`, `toml = "=1.2.3"`.
+Przykłady: `services/system/dbus.toml`, `services/system/network-manager.toml`,
+`services/user/labwc.toml`.
 
-Zakres:
-- `docs/format-uslug-toml.md` — opis formatu z przykładami
-- `trinit-core/src/unit/toml_unit.rs` — `serde` + `toml` (wersje do
-  sprawdzenia na crates.io, pinować `=x.y.z`)
-- walidacja: brak `ExecStart`, zły `Type`, nieznane pole → czytelny błąd
-  po polsku
-- przykłady: `services/system/dbus.toml`, `services/user/labwc.toml`
-- test: TOML i `.service` dają równoważny `Unit`
-
-**Jak sprawdzić:** `cargo test` + `trinit-parse` czyta plik `.toml`
-(należy dodać wykrywanie rozszerzenia).
+**Jak sprawdzić:** `cargo test` (53 testy) oraz
+`cargo run -p trinit-parse -- ../services/system/dbus.toml`.
 
 ---
 
@@ -126,6 +122,19 @@ cykl, brakująca zależność.
 
 **Jak sprawdzić:** `cargo test -p trinit-core` + CLI wypisuje plan:
 `fala 1: dbus` → `fala 2: NetworkManager`.
+Budżet: plan dla 322 usług < 5 ms (`scripts/bench-parse.sh`).
+
+---
+
+## 11. [ ] Pomiar bootu w QEMU (etap 6)
+
+Po pierwszym działającym PID 1 zmierzyć i wpisać do `docs/wydajnosc.md`:
+- czas od „Run /init as init process” do pierwszej usługi,
+- czas do wszystkich usług systemowych,
+- porównanie z Arch + systemd i (jeśli dostępny) Arch + dinit,
+  ta sama maszyna i konfiguracja QEMU.
+
+**Jak sprawdzić:** logi na `ttyS0` ze znacznikami czasu.
 
 ---
 

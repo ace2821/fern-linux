@@ -1,0 +1,23 @@
+# Usługa systemowa: NetworkManager.
+#
+# Wersja PlateOS. W etapie 7 porównamy ją z plikiem z pakietu
+# (/usr/lib/systemd/system/NetworkManager.service), żeby sprawdzić,
+# czy nasz TOML daje ten sam efekt.
+#
+# Uwaga: NetworkManager ma w systemd Type=dbus. U nas w 0.1 to uproszczenie.
+
+[Unit]
+Description = "Menedżer sieci"
+After = ["dbus.service"]
+Requires = ["dbus.service"]
+
+[Service]
+Type = "dbus"
+BusName = "org.freedesktop.NetworkManager"
+ExecStart = "/usr/bin/NetworkManager --no-daemon"
+Restart = "on-failure"
+RestartSec = 2
+Environment = ["NM_DEBUG=0"]
+
+[Install]
+WantedBy = ["multi-user.target"]

@@ -1,0 +1,98 @@
+# Wydajność Trinita
+
+Wymóg właściciela: **Trinit ma być szybki jak runit albo dinit.**
+
+Ten plik mówi, co to konkretnie znaczy, ile obecnie kosztujemy i jakie
+są budżety. Nie porównujemy „na oko”.
+
+---
+
+## Co naprawdę decyduje o czasie bootu
+
+W typowym systemie czas od włączenia do pulpitu to w większości **usługi**,
+a nie init:
+
+- ~1 s — firmware + bootloader + jądro,
+- kilkaset ms — montowanie systemów plików, `udev`, initramfs,
+- **init** — od kilku do kilkudziesięciu ms,
+- kilka sekund — dbus, NetworkManager, sesja graficzna, kompozytor.
+
+runit i dinit są szybkie, bo mają mały narzut własny (pojedyncze ms)
+i startują niezależne usługi równolegle. Nie dlatego, że „piszą w C”.
+
+Dlatego Trinit musi mieć:
+
+1. **mały narzut startu** (parsowanie + plan + fork),
+2. **równoległy start** niezależnych usług,
+3. **zero zbędnej pracy** w pętli głównej (bez odpytywania w kółko),
+4. **brak ciężkich zależności runtime** (żadnego asynchronicznego runtime,
+   żadnego journala, żadnego D-Bus w PID 1).
+
+---
+
+## Zmierzone (2026-12-12, ten komputer, QEMU jeszcze nie wchodzi w grę)
+
+Metoda: `scripts/bench-parse.sh` (build `--release`, 5 prób).
+
+| Co | Wynik |
+|---|---|
+| Parsowanie **322** plików `.service` z Archa (jeden proces) | **7,3–10,3 ms** |
+| Start procesu `trinit` (szkielet, bez pracy) | **1,3–1,6 ms** |
+| Rozmiar `trinit` (dynamiczny, bez musl) | ~276 KB |
+| Rozmiar `trinit-parse` (z `serde` + `toml`) | ~515 KB |
+
+Dla porównania: samo wczytanie stron z dysku i start `dbus`/`NetworkManager`
+to dziesiątki–setki milisekund. Nasz narzut jest **poniżej szumu**.
+
+**Uwaga:** to jeszcze nie jest czas bootu systemu. Prawdziwy pomiar
+„jądro → usługi gotowe” będzie w etapie 6, w QEMU.
+
+---
+
+## Budżety (nie przekraczać bez dyskusji)
+
+| Miara | Budżet | Jak sprawdzić |
+|---|---|---|
+| Parsowanie wszystkich usług (release) | **< 20 ms** | `scripts/bench-parse.sh` |
+| Narzut PID 1 → pierwsza usługa startuje | **< 50 ms** | logi z czasem w etapie 6 |
+| Czas do „wszystkie usługi systemowe gotowe” | **< 2 s** w QEMU (bez sieci) | znaczniki czasu na konsoli |
+| Rozmiar `trinit` (statyczny musl) | **< 1 MB** | `ls -lh` |
+| Zależności runtime | **0** (tylko libc/musl) | `ldd` |
+
+---
+
+## Zasady dla kolejnych modeli (obowiązkowe)
+
+1. **Nie dodawaj asynchronicznego runtime** (`tokio`, `async-std`, `smol`).
+   Do startu procesów wystarczą wątki i `waitpid`.
+2. **Nie uruchamiaj powłoki** (`sh -c`) do obsługi usług — tylko `execve`
+   po podzieleniu argumentów. Powłoka to dodatkowe ~2–5 ms na usługę.
+3. **Startuj równolegle.** Krytyczna ścieżka = najdłuższa zależność,
+   nie suma czasów. To zadanie etapu 4/5.
+4. **Parsuj raz.** Wszystkie pliki wczytujemy na starcie do pamięci;
+   w pętli zdarzeń nie ma miejsca na czytanie plików.
+5. **Nie odpytuj w pętli** (`while { sleep 10ms }`) — czekaj na zdarzenia
+   (`waitpid`, `signalfd`, `poll`). Puste budzenie co 10 ms to zmarnowane
+   CPU i gorsze czasy.
+6. **Nie loguj przez fork/exec** na każdą linię. Zapisujemy do pliku
+   i na konsolę bezpośrednio.
+7. **Mierz po każdej zmianie**, która dotyka parsera albo pętli startu:
+   `scripts/bench-parse.sh`. Wynik zapisz w tym pliku, jeśli się zmieni.
+8. **Profil release** (`opt-level = "z"`, LTO, strip) zostaje. Nie zmieniaj
+   na `opt-level = 3` „bo szybciej” — różnica w ns, a binarka rośnie.
+
+---
+
+## Jak porównamy się z dinit/runit (etap 6)
+
+W QEMU, ta sama maszyna, ten sam kernel, trzy inity:
+
+- Arch z systemd (punkt odniesienia),
+- Arch z dinit (z pakietu AUR/repo, jeśli dostępny),
+- PlateOS z Trinitem.
+
+Miara: czas od komunikatu jądra „Run /init as init process” do pierwszej
+gotowej usługi i do gotowej sesji. Znaczniki czasu wypisujemy na `ttyS0`.
+
+Wynik trafi do tego pliku jako tabela. **Dopóki tego nie zmierzymy,
+nie twierdzimy, że jesteśmy szybsi.**

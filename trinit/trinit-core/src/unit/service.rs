@@ -382,23 +382,31 @@ impl Unit {
                 }
             }
 
+            // systemd pozwala podać kilka plików w jednej linii, wziąć
+            // ścieżkę w cudzysłów i oznaczyć plik jako opcjonalny przez `-`.
             for value in section.get_all("EnvironmentFile") {
-                if value.trim().is_empty() {
-                    continue;
+                for word in split_words(value) {
+                    let (optional, path) = match word.strip_prefix('-') {
+                        Some(rest) => (true, rest),
+                        None => (false, word.as_str()),
+                    };
+                    if path.is_empty() {
+                        continue;
+                    }
+                    service.environment_files.push(EnvironmentFile {
+                        path: PathBuf::from(path),
+                        optional,
+                    });
                 }
-                let (optional, path) = match value.trim().strip_prefix('-') {
-                    Some(rest) => (true, rest),
-                    None => (false, value.trim()),
-                };
-                service.environment_files.push(EnvironmentFile {
-                    path: PathBuf::from(path),
-                    optional,
-                });
             }
         }
 
-        service.working_directory =
-            non_empty(service_section.and_then(|s| s.get("WorkingDirectory"))).map(PathBuf::from);
+        // Ścieżki mogą być w cudzysłowach (np. gdy przechodzą z TOML-a).
+        service.working_directory = service_section
+            .and_then(|s| s.get("WorkingDirectory"))
+            .and_then(|value| split_words(value).into_iter().next())
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
 
         if let Some(value) = service_section.and_then(|s| s.get("RemainAfterExit")) {
             match parse_bool(value) {
@@ -409,8 +417,11 @@ impl Unit {
             }
         }
 
-        service.pid_file =
-            non_empty(service_section.and_then(|s| s.get("PIDFile"))).map(PathBuf::from);
+        service.pid_file = service_section
+            .and_then(|s| s.get("PIDFile"))
+            .and_then(|value| split_words(value).into_iter().next())
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
         service.bus_name = non_empty(service_section.and_then(|s| s.get("BusName")));
 
         // --- Install ---

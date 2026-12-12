@@ -275,3 +275,21 @@ Zanim zakończysz sesję, upewnij się, że w repo jest odpowiedź na pytania:
 - Co jest "do weryfikacji" i gdzie to sprawdzić?
 
 Jeśli tego nie ma — dopisz. Następny model nie widzi tego czatu.
+
+---
+
+## 11. Wydajność — twardy wymóg właściciela
+
+Trinit ma być **szybki jak runit albo dinit**. Szczegóły, pomiary i budżety
+są w `docs/wydajnosc.md`. Najważniejsze zasady:
+
+- **Zakaz** dodawania asynchronicznego runtime (`tokio`, `async-std`, `smol`)
+  i uruchamiania powłoki (`sh -c`) dla usług.
+- Start niezależnych usług **równolegle**; krytyczna ścieżka to najdłuższa
+  zależność, nie suma.
+- Parsujemy wszystko **raz** na starcie; w pętli zdarzeń żadnego czytania
+  plików ani odpytwania w kółko — tylko `waitpid`/`poll`/`signalfd`.
+- Po każdej zmianie w parserze lub pętli startu uruchom
+  `scripts/bench-parse.sh` i porównaj z tabelą w `docs/wydajnosc.md`.
+- Nie twierdź, że jesteśmy szybsi od dinit/runit, **dopóki nie ma pomiaru
+  w QEMU** (etap 6).
