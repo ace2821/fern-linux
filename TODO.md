@@ -13,7 +13,7 @@ Stan na dziś: **zadania 1–13 zrobione; zadanie 11 (pełny pomiar) otwarte, et
 Powstały: `AGENTS.md`, `PLAN.md`, `TODO.md`, katalogi, `.gitignore`,
 repozytorium git.
 
-**Jak sprawdzić:** `ls -R ~/PlateOS` pokazuje strukturę z `AGENTS.md`.
+**Jak sprawdzić:** `ls -R ~/FernLinux` pokazuje strukturę z `AGENTS.md`.
 
 ---
 

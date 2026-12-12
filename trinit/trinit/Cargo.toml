@@ -3,7 +3,7 @@ name = "trinit"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "PID 1 PlateOS — mały, montuje systemy plików i pilnuje menedżera"
+description = "PID 1 Fern Linux — mały, montuje systemy plików i pilnuje menedżera"
 
 [dependencies]
 # Bezpieczne wrappery syscalli (mount, waitpid, reboot, kill) — PID 1 nie

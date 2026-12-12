@@ -2,7 +2,7 @@
 //!
 //! - `ini` — parser struktury plików `.service` (format systemd),
 //! - `service` — zamiana sekcji na model usługi,
-//! - `toml_unit` — nasz własny format TOML dla usług PlateOS.
+//! - `toml_unit` — nasz własny format TOML dla usług Fern Linux.
 
 pub mod conditions;
 pub mod ini;

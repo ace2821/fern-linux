@@ -1,4 +1,4 @@
-//! Własny format TOML dla usług PlateOS.
+//! Własny format TOML dla usług Fern Linux.
 //!
 //! TOML jest **tylko innym zapisem tych samych pól** co plik `.service`.
 //! Dlatego nie piszemy drugiego parsera: zamieniamy TOML na sekcje INI

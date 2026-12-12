@@ -576,7 +576,7 @@ logi pokazują `[STOP ] powiadomiłem PID 1: poweroff|reboot` oraz
 
 ## 2026-12-12 — Instalator ISO: Calamares (wymóg właściciela)
 
-**Decyzja:** live ISO PlateOS (etap 11) ma zawierać **Calamares**
+**Decyzja:** live ISO Fern Linux (etap 11) ma zawierać **Calamares**
 jako instalator systemu (obok sesji labwc). Wymóg właściciela,
 zapisany też w PLAN.md (etap 11). Szczegóły konfiguracji Calamaresa
 (module, partycjonowanie) ustalamy w etapie 11.

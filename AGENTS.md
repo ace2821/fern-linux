@@ -1,4 +1,4 @@
-# AGENTS.md — zasady dla modeli AI pracujących nad PlateOS
+# AGENTS.md — zasady dla modeli AI pracujących nad Fern Linux
 
 Ten plik jest **pierwszym** plikiem, który czytasz. Potem czytasz `PLAN.md`,
 a na końcu `TODO.md` (TODO mówi, co robimy **teraz**).
@@ -10,14 +10,14 @@ to znaczy, że tego nie ustaliliśmy.
 
 ---
 
-## 1. Co to jest PlateOS
+## 1. Co to jest Fern Linux
 
-PlateOS to lekkie distro oparte na Arch Linux, ale nie "Arch dla
+Fern Linux to lekkie distro oparte na Arch Linux, ale nie "Arch dla
 początkujących". Ma trzy filary:
 
 1. **Trinit** — własny init (PID 1) w Rust. Ma czytać pliki `.service`
    z pakietów Archa, żeby te pakiety działały bez przepisywania.
-2. **Usługi PlateOS w TOML** — własne usługi piszemy w ładnym, czytelnym
+2. **Usługi Fern Linux w TOML** — własne usługi piszemy w ładnym, czytelnym
    formacie TOML. Pliki `.service` są **tylko do odczytu** i tylko z pakietów.
 3. **Pulpit labwc** (Wayland) wyglądający jak GNOME: górna belka, dock na
    dole, menu aplikacji. Bez blura i ciężkich efektów — ma być szybki.
@@ -47,9 +47,9 @@ Format usług:
 
 - `/usr/lib/systemd/system/*.service` — pliki z pakietów Archa, **czytamy,
   nigdy nie modyfikujemy** (to własność pacmana).
-- `/usr/lib/plateos/services/*.toml` — usługi systemowe PlateOS.
-- `/etc/plateos/services/*.toml` — nadpisania administratora (mają priorytet).
-- `~/.config/plateos/services/*.toml` — usługi sesji użytkownika
+- `/usr/lib/fern/services/*.toml` — usługi systemowe Fern Linux.
+- `/etc/fern/services/*.toml` — nadpisania administratora (mają priorytet).
+- `~/.config/fern/services/*.toml` — usługi sesji użytkownika
   (uruchamiane przez `trinit --user`, np. PipeWire, labwc).
 
 ---
@@ -71,12 +71,12 @@ Format usług:
    moment, w którym czekasz. Chcesz zacząć kolejny etap — znowu plan + "ok".
 2. **Nie pisz całego systemu naraz.** Żadnych "przy okazji dorzucę timery".
 3. **Nie usuwaj plików**, nie rób `rm -rf`, `mkfs`, `dd` na dyskach, nie
-   ruszaj partycji, bootloaderów ani niczego poza `/home/oliwier/PlateOS`.
+   ruszaj partycji, bootloaderów ani niczego poza `/home/oliwier/FernLinux`.
 4. **Nie zmieniaj systemu właściciela poza folderem projektu i QEMU.**
    Instalacja pakietów (`pacman`) wymaga **jego zgody** — zawsze pokaż
    polecenie i zapytaj. Wyjątek: on sam je uruchomi.
 5. **Nie formatuj i nie montuj prawdziwych dysków.** QEMU dostaje wyłącznie
-   pliki obrazów z `PlateOS/build/vm/`.
+   pliki obrazów z `FernLinux/build/vm/`.
 6. Kod w **Rust**, prosty i czytelny, **komentarze po polsku**.
 7. **Unikaj `unsafe`.** Jeśli musisz (np. `reboot(2)`, `setuid`), napisz
    w komentarzu: dlaczego, co może pójść źle i jak to sprawdzić.
@@ -107,7 +107,7 @@ Format usług:
 ## 4. Struktura repo
 
 ```
-PlateOS/
+FernLinux/
 ├── AGENTS.md            # ten plik — zasady
 ├── PLAN.md              # etapy od zera do ISO
 ├── TODO.md              # najbliższe 10 zadań (max 1 sesja każde)
@@ -170,7 +170,7 @@ bezpośrednio:
 
 ```
 qemu-system-x86_64 -enable-kvm -m 2048 \
-  -drive file=build/vm/plateos.qcow2,if=virtio \
+  -drive file=build/vm/fern-linux.qcow2,if=virtio \
   -kernel build/root/boot/vmlinuz-linux \
   -initrd build/root/boot/initramfs-linux.img \
   -append "root=/dev/vda rw console=ttyS0 init=/usr/bin/trinit" \

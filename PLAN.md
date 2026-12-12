@@ -1,4 +1,4 @@
-# PLAN.md — etapy PlateOS od zera do działającego systemu w QEMU
+# PLAN.md — etapy Fern Linux od zera do działającego systemu w QEMU
 
 Kolejność jest **obowiązkowa** (ustalona przez właściciela). Nie przeskakujemy
 etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
@@ -79,9 +79,9 @@ zachowania, wpisz przypadek do `docs/decyzje.md` jako "uproszczenie 0.1".
 
 ---
 
-## Etap 3 — Własny format TOML + model usług PlateOS ✅
+## Etap 3 — Własny format TOML + model usług Fern Linux ✅
 
-**Cel:** usługi PlateOS piszemy po ludzku w TOML, a program je rozumie.
+**Cel:** usługi Fern Linux piszemy po ludzku w TOML, a program je rozumie.
 
 **Co powstaje:**
 - `docs/format-uslug-toml.md` — opis formatu z przykładami
@@ -270,7 +270,7 @@ potrzebny do niczego.
 - Zarządzanie "seatem" bez logind: `seatd` **albo** `elogind` — wybór
   po teście, który działa z greetd/labwc (patrz `AGENTS.md`, pułapka 8)
 - `trinit --user`: ta sama binarka, tryb sesji użytkownika, czyta
-  `~/.config/plateos/services/*.toml`
+  `~/.config/fern/services/*.toml`
 - `labwc` jako sesja Wayland, start z greetd
 - `waybar` — górna belka (zegar, pulpit, głośność, sieć)
 - Dock na dole + menu aplikacji (`fuzzel` lub podobne lekkie narzędzie)
@@ -319,9 +319,9 @@ próbujemy `elogind` — nie walczymy z tym na siłę.
 
 ---
 
-## Etap 11 — Budowa ISO PlateOS ⬜ (najtrudniejszy)
+## Etap 11 — Budowa ISO Fern Linux ⬜ (najtrudniejszy)
 
-**Cel:** jedno `plateos.iso`, które bootuje w QEMU do pulpitu.
+**Cel:** jedno `fern-linux.iso`, które bootuje w QEMU do pulpitu.
 
 **Co powstaje:**
 - Profil `archiso` w `iso/`
@@ -336,7 +336,7 @@ próbujemy `elogind` — nie walczymy z tym na siłę.
   z sesji live (labwc)
 - `scripts/qemu/run-iso.sh`
 
-**Test:** `qemu-system-x86_64 -cdrom build/plateos.iso ...` → ekran logowania
+**Test:** `qemu-system-x86_64 -cdrom build/fern-linux.iso ...` → ekran logowania
 → pulpit.
 
 **Gotowe, gdy:** ISO bootuje w QEMU od zera do pulpitu i da się je wyłączyć.

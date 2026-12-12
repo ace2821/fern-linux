@@ -3,7 +3,7 @@ Description = "Smoke test QEMU: powitanie"
 
 [Service]
 Type = "oneshot"
-ExecStart = "/usr/bin/echo PlateOS-hello-z-QEMU"
+ExecStart = "/usr/bin/echo FernLinux-hello-z-QEMU"
 
 [Install]
 WantedBy = ["multi-user.target"]

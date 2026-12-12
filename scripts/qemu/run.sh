@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Uruchamia PlateOS w QEMU (etap 6, faza A: bez bootloadera, init= z cmdline).
+# Uruchamia Fern Linux w QEMU (etap 6, faza A: bez bootloadera, init= z cmdline).
 #
 # Użycie:  scripts/qemu/run.sh [timeout-sekundy]
 # Log z konsoli gościa trafia do build/vm/serial.log.
@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 TIMEOUT="${1:-180}"
-IMG="build/vm/plateos.img"
+IMG="build/vm/fern-linux.img"
 KERNEL="build/root/boot/vmlinuz-linux"
 INITRD="build/root/boot/initramfs-linux.img"
 SERIAL="build/vm/serial.log"

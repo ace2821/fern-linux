@@ -1,4 +1,4 @@
-# Komendy PlateOS
+# Komendy Fern Linux
 
 Ustalone z właścicielem projektu. **Nie zmieniaj nazw ani flag bez pytania**
 (zasada 0a w `AGENTS.md`).
@@ -98,4 +98,4 @@ w docelowym systemie (w testach na hoście — tak, etap 5). Komendy
 | Skrypt | Do czego |
 |---|---|
 | `scripts/bench-parse.sh` | mierzy narzut parsowania i planu (`docs/wydajnosc.md`) |
-| `scripts/qemu/run.sh` | uruchamia PlateOS w QEMU (etap 6) |
+| `scripts/qemu/run.sh` | uruchamia Fern Linux w QEMU (etap 6) |

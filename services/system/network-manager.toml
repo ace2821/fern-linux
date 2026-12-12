@@ -1,6 +1,6 @@
 # Usługa systemowa: NetworkManager.
 #
-# Wersja PlateOS. W etapie 7 porównamy ją z plikiem z pakietu
+# Wersja Fern Linux. W etapie 7 porównamy ją z plikiem z pakietu
 # (/usr/lib/systemd/system/NetworkManager.service), żeby sprawdzić,
 # czy nasz TOML daje ten sam efekt.
 #

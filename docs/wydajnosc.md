@@ -92,7 +92,7 @@ W QEMU, ta sama maszyna, ten sam kernel, trzy inity:
 
 - Arch z systemd (punkt odniesienia),
 - Arch z dinit (z pakietu AUR/repo, jeśli dostępny),
-- PlateOS z Trinitem.
+- Fern Linux z Trinitem.
 
 Miara: czas od komunikatu jądra „Run /init as init process” do pierwszej
 gotowej usługi i do gotowej sesji. Znaczniki czasu wypisujemy na `ttyS0`.
@@ -108,7 +108,7 @@ Narzędzie: `trinit-parse --compat [katalog]`. Wynik to **miara**, nie
 obietnica.
 
 ```bash
-cd ~/PlateOS/trinit
+cd ~/FernLinux/trinit
 cargo run -q -p trinit-parse -- --compat /usr/lib/systemd/system
 ```
 

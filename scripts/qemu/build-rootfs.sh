@@ -5,13 +5,13 @@
 #
 # Wymaga sudo (pacstrap + instalowanie plików do rootfs). Obraz powstaje
 # przez `mkfs.ext4 -d` — bez montowania czegokolwiek na hoście.
-# Wynik:    build/vm/plateos.img  (do bootowania przez scripts/qemu/run.sh)
+# Wynik:    build/vm/fern-linux.img  (do bootowania przez scripts/qemu/run.sh)
 
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 ROOT="build/root"
-IMG="build/vm/plateos.img"
+IMG="build/vm/fern-linux.img"
 mkdir -p build/vm
 
 # --- binarki Trinita (release) ---
@@ -34,14 +34,14 @@ sudo install -Dm755 trinit/target/release/trinit   "$ROOT/usr/bin/trinit"
 sudo install -Dm755 trinit/target/release/trinitd  "$ROOT/usr/bin/trinitd"
 sudo install -Dm755 trinit/target/release/trictl   "$ROOT/usr/bin/trictl"
 sudo install -Dm755 build/poweroff-after           "$ROOT/usr/bin/poweroff-after"
-sudo install -Dm755 scripts/qemu/services/*.toml   -t "$ROOT/usr/lib/plateos/services/"
+sudo install -Dm755 scripts/qemu/services/*.toml   -t "$ROOT/usr/lib/fern/services/"
 # QEMU (jako zwykły użytkownik) musi móc wczytać jądro i initramfs.
 sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
 
 # Smoke-test: SMOKE_SIGNAL=USR1 zamienia poweroff-demo na reboot-demo.
 if [ "${SMOKE_SIGNAL:-TERM}" = "USR1" ]; then
     sudo sed -i 's|poweroff-after 20|poweroff-after 20 USR1|' \
-        "$ROOT/usr/lib/plateos/services/poweroff-demo.toml"
+        "$ROOT/usr/lib/fern/services/poweroff-demo.toml"
 fi
 
 # Initramfs na hookach udev zamiast systemd: bez journald/daemonów systemd

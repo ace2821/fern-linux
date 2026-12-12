@@ -1,4 +1,4 @@
-//! PID 1 PlateOS (etap 6).
+//! PID 1 Fern Linux (etap 6).
 //!
 //! Zadania PID 1 (i tylko one):
 //!
@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1};
 use signal_hook::iterator::Signals;
 
-/// Katalog usług PlateOS w docelowym systemie.
-const SERVICES_DIR: &str = "/usr/lib/plateos/services";
+/// Katalog usług Fern Linux w docelowym systemie.
+const SERVICES_DIR: &str = "/usr/lib/fern/services";
 const MANAGER_BIN: &str = "/usr/bin/trinitd";
 const LOG_DIR: &str = "/run/trinit/log";
 const CONTROL_SOCK: &str = "/run/trinit/control.sock";
@@ -276,7 +276,7 @@ fn reboot_forever(kind: ShutdownKind) {
 }
 
 fn main() {
-    log_line("Trinit 0.1 — PID 1 (PlateOS, etap 6)");
+    log_line("Trinit 0.1 — PID 1 (Fern Linux, etap 6)");
 
     mount_virtual_filesystems();
     create_directories();

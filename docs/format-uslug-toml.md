@@ -1,15 +1,15 @@
-# Format usług PlateOS (TOML)
+# Format usług Fern Linux (TOML)
 
 To nasz własny, „ładny” format. Pliki `.service` z pakietów Archa czytamy
-osobno i **nigdy ich nie modyfikujemy** — TOML jest tylko dla usług PlateOS.
+osobno i **nigdy ich nie modyfikujemy** — TOML jest tylko dla usług Fern Linux.
 
 ## Gdzie leżą pliki
 
 | Katalog | Kto czyta | Przeznaczenie |
 |---|---|---|
-| `/usr/lib/plateos/services/` | root | usługi systemowe PlateOS |
-| `/etc/plateos/services/` | root | nadpisania administratora (mają priorytet) |
-| `~/.config/plateos/services/` | użytkownik | usługi sesji (`trinit --user`) |
+| `/usr/lib/fern/services/` | root | usługi systemowe Fern Linux |
+| `/etc/fern/services/` | root | nadpisania administratora (mają priorytet) |
+| `~/.config/fern/services/` | użytkownik | usługi sesji (`trinit --user`) |
 
 ## Nazwa usługi
 
@@ -43,7 +43,7 @@ Group = "messagebus"
 Restart = "on-failure"
 RestartSec = 2
 Environment = ["DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/dbus/system_bus_socket"]
-EnvironmentFile = ["-/etc/plateos/dbus.env"]
+EnvironmentFile = ["-/etc/fern/dbus.env"]
 WorkingDirectory = "/"
 RemainAfterExit = false
 
