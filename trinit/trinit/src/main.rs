@@ -130,6 +130,7 @@ fn create_directories() {
         LOG_DIR,
         "/run/trinit",
         "/run/dbus",
+        "/run/shm",
         "/var/log",
         "/var/tmp",
         "/tmp",
@@ -137,6 +138,15 @@ fn create_directories() {
         if let Err(error) = std::fs::create_dir_all(dir) {
             log_line(&format!("[ UWAGA] katalog {dir}: {error}"));
         }
+    }
+    // /run/shm: 1777 jak w tmpfiles (shm_open tworzy tu pliki użytkowników).
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions("/run/shm", std::fs::Permissions::from_mode(0o1777));
+    // /dev/shm -> /run/shm (normalnie robi to udev/tmpfiles; bez tego
+    // wlroots nie alokuje plików shm dla keymap/formatów).
+    let shm_link = Path::new("/dev/shm");
+    if !shm_link.exists() {
+        let _ = std::os::unix::fs::symlink("/run/shm", shm_link);
     }
 }
 
@@ -282,7 +292,177 @@ fn reboot_forever(kind: ShutdownKind) {
     }
 }
 
+/// Zdarzenie sesji użytkownika (`trinit --user`).
+enum UserEvent {
+    Shutdown,
+    ManagerExited(String),
+}
+
+fn current_uid() -> u32 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            if let Some(first) = rest.split_whitespace().next() {
+                return first.parse().unwrap_or(0);
+            }
+        }
+    }
+    0
+}
+
+/// Katalog runtime sesji: XDG_RUNTIME_DIR, inaczej /run/user/<uid>,
+/// a ostatecznie ~/.runtime (bez logind nikt nie tworzy /run/user/<uid>).
+fn ensure_runtime_dir() -> std::path::PathBuf {
+    if let Ok(existing) = std::env::var("XDG_RUNTIME_DIR") {
+        if !existing.is_empty() && Path::new(&existing).is_dir() {
+            return std::path::PathBuf::from(existing);
+        }
+    }
+    let run_user = std::path::PathBuf::from(format!("/run/user/{}", current_uid()));
+    if std::fs::create_dir_all(&run_user).is_ok() {
+        return run_user;
+    }
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+    let fallback = std::path::PathBuf::from(format!("{home}/.runtime"));
+    let _ = std::fs::create_dir_all(&fallback);
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&fallback, std::fs::Permissions::from_mode(0o700));
+    fallback
+}
+
+/// `trinit --user`: supervisor sesji użytkownika. Uruchamia trinitd
+/// z usługami `~/.config/fern/services` (albo katalogu z argumentu),
+/// restartuje go po awarii i przekazuje sygnały wyłączenia.
+fn user_session(args: &[String]) -> ! {
+    log_line("Trinit --user — sesja użytkownika (etap 8)");
+    let runtime = ensure_runtime_dir();
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
+    let services_dir = args
+        .iter()
+        .skip_while(|arg| *arg != "--user")
+        .nth(1)
+        .filter(|arg| !arg.starts_with('-'))
+        .cloned()
+        .unwrap_or_else(|| format!("{home}/.config/fern/services"));
+    let log_dir = runtime.join("fern/log");
+    let control_sock = runtime.join("fern/control.sock");
+
+    let (tx, rx) = mpsc::channel::<UserEvent>();
+    let signal_tx = tx.clone();
+    if let Ok(mut signals) = Signals::new([SIGTERM, SIGINT]) {
+        let _ = thread::Builder::new()
+            .name("trinit-user-sygnaly".to_string())
+            .spawn(move || {
+                for _signal in signals.forever() {
+                    if signal_tx.send(UserEvent::Shutdown).is_err() {
+                        break;
+                    }
+                }
+            });
+    }
+
+    let mut manager_pid: Option<u32> = None;
+    let mut shutting_down = false;
+    let mut restart_at: Option<Instant> = Some(Instant::now());
+    let mut attempts: u32 = 0;
+
+    loop {
+        let event = match restart_at {
+            Some(deadline) if manager_pid.is_none() && !shutting_down => rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok(),
+            _ => rx.recv().ok(),
+        };
+
+        match event {
+            None => {
+                if shutting_down {
+                    std::process::exit(0);
+                }
+                if manager_pid.is_none() {
+                    let mut command = Command::new(MANAGER_BIN);
+                    command
+                        .args([
+                            services_dir.as_str(),
+                            "--target",
+                            "session.target",
+                            "--log-dir",
+                            log_dir.to_str().unwrap_or("/tmp"),
+                            "--control-sock",
+                            control_sock.to_str().unwrap_or("/tmp/fern-user.sock"),
+                            "--stay-alive",
+                        ])
+                        .env("XDG_RUNTIME_DIR", &runtime)
+                        .env("HOME", &home);
+                    if std::env::var_os("PATH").is_none() {
+                        command.env("PATH", "/usr/bin:/bin");
+                    }
+                    match command.spawn() {
+                        Ok(mut child) => {
+                            attempts = 0;
+                            manager_pid = Some(child.id());
+                            restart_at = None;
+                            log_line(&format!("[START ] trinitd --user (pid {})", child.id()));
+                            let waiter_tx = tx.clone();
+                            let _ = thread::Builder::new()
+                                .name("trinit-user-wait".to_string())
+                                .spawn(move || {
+                                    let description = match child.wait() {
+                                        Ok(status) => format!("{status}"),
+                                        Err(error) => format!("błąd wait: {error}"),
+                                    };
+                                    let _ = waiter_tx.send(UserEvent::ManagerExited(description));
+                                });
+                        }
+                        Err(error) => {
+                            attempts += 1;
+                            let delay = backoff(attempts);
+                            log_line(&format!(
+                                "[ FAIL ] trinitd --user: {error} (ponawiam za {delay:?})"
+                            ));
+                            restart_at = Some(Instant::now() + delay);
+                        }
+                    }
+                }
+            }
+            Some(UserEvent::Shutdown) => {
+                if shutting_down {
+                    continue;
+                }
+                shutting_down = true;
+                restart_at = None;
+                log_line("[STOP  ] sesja: sygnał wyłączenia — przekazuję do trinitd --user");
+                match manager_pid {
+                    Some(pid) => {
+                        let _ = signal_manager(pid, nix::sys::signal::Signal::SIGTERM);
+                    }
+                    None => std::process::exit(0),
+                }
+            }
+            Some(UserEvent::ManagerExited(description)) => {
+                manager_pid = None;
+                if shutting_down {
+                    log_line(&format!(
+                        "[STOP  ] trinitd --user zakończył pracę ({description})"
+                    ));
+                    std::process::exit(0);
+                }
+                attempts += 1;
+                let delay = backoff(attempts);
+                log_line(&format!(
+                    "[ FAIL ] trinitd --user zakończył się ({description}); ponawiam za {delay:?}"
+                ));
+                restart_at = Some(Instant::now() + delay);
+            }
+        }
+    }
+}
+
 fn main() {
+    let cli_args: Vec<String> = std::env::args().collect();
+    if cli_args.iter().any(|arg| arg == "--user") {
+        user_session(&cli_args);
+    }
     log_line("Trinit 0.1 — PID 1 (Fern Linux, etap 6)");
 
     mount_virtual_filesystems();

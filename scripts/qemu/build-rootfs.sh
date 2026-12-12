@@ -20,12 +20,12 @@ cargo build --release -q --manifest-path trinit/Cargo.toml -p trinit -p trinitd 
 rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 
 # --- rootfs przez pacstrap (tylko raz; istnienie katalogu = gotowe) ---
-EXTRA_PKGS=(dbus networkmanager bluez)
+EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland)
 mkdir -p "$ROOT"
 if [ ! -d "$ROOT/usr/lib" ]; then
     echo "== pacstrap: base + linux + pakiety usług -> $ROOT (sudo, może potrwać) =="
     sudo pacstrap -c -G -M "$ROOT" base linux "${EXTRA_PKGS[@]}"
-elif [ ! -x "$ROOT/usr/bin/NetworkManager" ]; then
+elif [ ! -x "$ROOT/usr/bin/NetworkManager" ] || [ ! -x "$ROOT/usr/bin/greetd" ] || [ ! -x "$ROOT/usr/bin/labwc" ] || [ ! -x "$ROOT/usr/bin/Xwayland" ]; then
     echo "== Dosztukowuję brakujące pakiety usług (${EXTRA_PKGS[*]}) =="
     sudo pacman -S --root "$ROOT" --noconfirm --needed "${EXTRA_PKGS[@]}"
     # pacman w trybie --root pomija sysusers (brak /proc) — konta systemowe
@@ -43,6 +43,22 @@ sudo install -Dm755 trinit/target/release/trictl   "$ROOT/usr/bin/trictl"
 sudo install -Dm755 build/poweroff-after           "$ROOT/usr/bin/poweroff-after"
 # Usługi systemowe Fern Linux (dbus, NetworkManager, Bluetooth...)
 sudo install -Dm644 services/system/*.toml -t "$ROOT/usr/lib/fern/services/"
+# Konfiguracja pulpitu (etap 8): greetd + użytkownik fern + labwc/waybar.
+sudo install -Dm644 desktop/greetd/config.toml "$ROOT/etc/greetd/config.toml"
+sudo install -Dm644 desktop/greetd/pam.d-greetd-greeter "$ROOT/etc/pam.d/greetd-greeter"
+if ! grep -q "^fern:" "$ROOT/etc/passwd"; then
+    echo "== Zakładam użytkownika testowego fern (hasło fern) =="
+    sudo systemd-nspawn -D "$ROOT" useradd -m -s /bin/bash -G seat,video,input,audio fern
+    sudo systemd-nspawn -D "$ROOT" sh -c 'echo fern:fern | chpasswd'
+fi
+sudo systemd-nspawn -D "$ROOT" usermod -aG seat,video greeter || true
+sudo install -Dm644 -t "$ROOT/home/fern/.config/fern/services/" services/user/*.toml
+sudo install -Dm644 desktop/labwc/rc.xml      "$ROOT/home/fern/.config/labwc/rc.xml"
+sudo install -Dm644 desktop/labwc/autostart   "$ROOT/home/fern/.config/labwc/autostart"
+sudo install -Dm644 desktop/waybar/config.jsonc "$ROOT/home/fern/.config/waybar/config.jsonc"
+sudo install -Dm644 desktop/waybar/style.css    "$ROOT/home/fern/.config/waybar/style.css"
+sudo systemd-nspawn -D "$ROOT" chown -R fern:fern /home/fern
+
 # Usługi smoke QEMU; SMOKE_POWER_OFF=0 pomija auto-wyłączanie (probe interaktywny).
 for f in scripts/qemu/services/*.toml; do
     if [ "${SMOKE_POWER_OFF:-1}" = "0" ] && [ "$(basename "$f")" = "poweroff-demo.toml" ]; then

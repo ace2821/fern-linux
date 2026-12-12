@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- labwc — surowa konfiguracja Fern Linux (etap 8).
+     Klawisze: Super = W (maniak labwc/Openbox). -->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>8</gap>
+    <snapfollowscursor>yes</snapfollowscursor>
+  </core>
+  <theme>
+    <name>Clearlooks</name>
+  </theme>
+  <keyboard>
+    <default />
+    <keybind key="W-Return">
+      <action name="Execute" command="foot" />
+    </keybind>
+    <keybind key="W-space">
+      <action name="Execute" command="fuzzel" />
+    </keybind>
+    <keybind key="W-q">
+      <action name="Close" />
+    </keybind>
+    <keybind key="A-Tab">
+      <action name="NextWindow" />
+    </keybind>
+  </keyboard>
+  <windowRule identifier="*" from="title">
+    <action name="Maximize" direction="both" />
+  </windowRule>
+</labwc_config>

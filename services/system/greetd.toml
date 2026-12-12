@@ -1,0 +1,18 @@
+# Usługa systemowa: greetd — ekran logowania (etap 8).
+# Greeter (tuigreet) działa na VT1; po zalogowaniu uruchamia
+# `trinit --user` jako sesję zalogowanego użytkownika.
+
+[Unit]
+Description = "Ekran logowania greetd"
+After = ["dbus.service", "udev-trigger.service", "seatd.service"]
+Requires = ["seatd.service"]
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/greetd"
+Tty = "/dev/tty1"
+Restart = "on-failure"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]

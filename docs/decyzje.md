@@ -634,3 +634,33 @@ READY i działa bez adaptera (czeka na sprzęt).
 **Ograniczenie:** logi NM wpadają do journala/sysloga, którego
 w systemie nie ma — do pliku menedżera trafiają tylko ostrzeżenia
 GLib. Do czasu własnego zbierania logów diagnostyka NM jest uboga.
+
+---
+
+## 2026-12-12 — Etap 8: greetd/labwc/seatd bez logind (zweryfikowane w QEMU)
+
+**Decyzja:** seatd jako usługa systemowa (`seatd -g seat`), greetd
+z tuigreet na VT1, sesja przez `trinit --user` (nadzorca sesji
+w binarce trinit: runtime fallback `~/.runtime`, restart managera
+użytkownika z backoffem). Labwc + waybar z autostartu labwca.
+
+**Odkrycia z bootów (wszystkie naprawione):**
+- socket seatd bez `-g seat` (root:root 0755) odrzuca klientów
+  spoza roota — `seatd -g seat` daje root:seat 0770,
+- brak `/etc/pam.d/greetd-greeter` = PAM `other` (deny) i greeter pada
+  przed startem tuigreet — plik instalujemy z `desktop/greetd/`,
+- sesja `--cmd /usr/bin/trinit --user` bez cudzysłowu: tuigreet widzi
+  `--user` jako własną (nieznaną) opcję i wypisuje usage — komenda musi
+  być jednym argumentem: `--cmd "/usr/bin/trinit --user"`,
+- greetd potrzebuje stdio na prawdziwym VT (plik logu daje EIO przy
+  `VT_GETSTATE`) — dlatego nowe pole `Tty=` w modelu usługi,
+- wlroots potrzebuje `/run/shm` (1777) i symlinka `/dev/shm` —
+  tworzy je PID 1 przy starcie,
+- QEMU std VGA nie ma GL: session dostaje
+  `WLR_RENDERER_ALLOW_SOFTWARE=1` przez tuigreet `--env` (tylko obraz
+  testowy; na sprzęcie z GPU env będzie zbędny).
+
+**Dowód:** logowanie przez tuigreet (klawisze monitora QEMU w sondzie)
+-> `trinit --user` -> labwc + waybar; zrzut ekranu 1280x800 pokazuje
+belkę (zegar, „Sieć 10.0.2.15", CPU/RAM). Screendump std VGA nie łapie
+tekstowego ekranu tuigreet (720x400 pusty) — tylko stan po zalogowaniu.

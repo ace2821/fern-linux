@@ -599,9 +599,28 @@ fn spawn_command(
         writeln!(log, "# --- kolejny start: {} ---", command.as_line())?;
     }
 
-    let stderr = log.try_clone()?;
-    process.stdout(Stdio::from(log));
-    process.stderr(Stdio::from(stderr));
+    // Usługi z polem Tty (np. greetd na /dev/tty1) dostają prawdziwą
+    // konsolę zamiast pliku logu — ich stdio musi być terminalem VT.
+    if let Some(tty_path) = &unit.service.tty {
+        let mut tty_options = OpenOptions::new();
+        let tty_file = tty_options
+            .read(true)
+            .write(true)
+            .open(tty_path)
+            .map_err(|error| {
+                std::io::Error::new(
+                    error.kind(),
+                    format!("nie mogę otworzyć konsoli {}: {error}", tty_path.display()),
+                )
+            })?;
+        process.stdin(Stdio::from(tty_file.try_clone()?));
+        process.stdout(Stdio::from(tty_file.try_clone()?));
+        process.stderr(Stdio::from(tty_file));
+    } else {
+        let stderr = log.try_clone()?;
+        process.stdout(Stdio::from(log));
+        process.stderr(Stdio::from(stderr));
+    }
 
     process.spawn()
 }

@@ -1,0 +1,23 @@
+/* Fern Linux — surowy styl waybara (etap 8): ciemna belka, bez blurów. */
+* {
+    font-family: sans-serif;
+    font-size: 14px;
+}
+
+window#waybar {
+    background-color: rgba(24, 24, 28, 0.92);
+    color: #ececf1;
+}
+
+#workspaces button {
+    color: #ececf1;
+    padding: 0 8px;
+}
+
+#workspaces button.active {
+    background-color: #3a6ea5;
+}
+
+#clock, #network, #cpu, #memory {
+    padding: 0 10px;
+}

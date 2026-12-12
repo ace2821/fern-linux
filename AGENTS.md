@@ -260,7 +260,16 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
     przy każdym buildzie obrazu (`scripts/qemu/build-rootfs.sh`):
     virtio/ext4 bywają wbudowane (=y), `e1000`/`virtio_net` są modułami.
     Bez `e1000` w initramfs karta sieciowa nie istnieje po switch-root.
-18. **NetworkManager bez udevd+coldplug oznacza kartę jako unmanaged.**
+18. **greetd wymaga stdio na prawdziwym VT** (plik logu = EIO przy
+    `VT_GETSTATE`): usługa greetd ma `Tty = "/dev/tty1"` w TOML-u.
+    Dodatkowo: komenda sesji w tuigreet musi być jednym argumentem
+    (`--cmd "/usr/bin/trinit --user"`, inaczej `--user` jest błędem
+    parsowania tuigreet), a bez `/etc/pam.d/greetd-greeter` sesja
+    greeterze pada na PAM `other` (deny).
+19. **seatd bez `-g seat` tworzy socket root:root 0755** — klienci
+    spoza roota dostają EACCES przy connect (socket wymaga prawa
+    zapisu). Zawsze `seatd -g seat` i użytkownicy sesji w grupie `seat`.
+20. **NetworkManager bez udevd+coldplug oznacza kartę jako unmanaged.**
     W systemie bez systemd trzeba wystartować `udev` (systemd-udevd)
     i coldplug (`udevadm trigger --action=add`) PRZED NetworkManagerem
     — inaczej interfejs zostaje DOWN/unmanaged (sprawdzone w QEMU).

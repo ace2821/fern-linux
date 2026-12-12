@@ -1,0 +1,3 @@
+#!/bin/sh
+# Autostart sesji labwc: górna belka waybar w tle.
+waybar &

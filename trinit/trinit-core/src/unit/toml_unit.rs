@@ -66,6 +66,7 @@ const SERVICE_KEYS: &[&str] = &[
     "PIDFile",
     "BusName",
     "WatchdogSec",
+    "Tty",
     "SuccessExitStatus",
     "ExecStopPost",
 ];
@@ -156,6 +157,8 @@ struct RawService {
     pid_file: Option<String>,
     #[serde(default)]
     bus_name: Option<String>,
+    #[serde(rename = "Tty", default)]
+    tty: Option<String>,
     /// Sekundy — jak RestartSec.
     #[serde(default)]
     watchdog_sec: Option<u64>,
@@ -382,6 +385,9 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     }
     if let Some(bus_name) = raw.service.bus_name {
         push(&mut service_section, "BusName", bus_name);
+    }
+    if let Some(tty) = raw.service.tty {
+        push(&mut service_section, "Tty", quote(&tty));
     }
     if let Some(seconds) = raw.service.watchdog_sec {
         push(&mut service_section, "WatchdogSec", format!("{seconds}s"));

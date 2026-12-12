@@ -8,6 +8,9 @@ Użycie:
 
     --no-poweroff   nie wysyłaj końcowego `trictl poweroff` (QEMU
                     kończymy wtedy z timeoutu komend / Ctrl+C)
+    --screenshot P  przed wyłączeniem: monitor screendump do pliku PPM
+    --login-test    zaloguj się w tuigreet (fern/fern) klawiszami monitora
+                    i uruchom sesję (trinit --user -> labwc)
     --timeout N     ogólny limit sekund na komendę (domyślnie 30)
 
 Wyjście: transkrypt konsoli na stdout; kod 0, gdy QEMU skończył się
@@ -28,6 +31,7 @@ IMG = os.path.join(REPO, "build/vm/fern-linux.img")
 KERNEL = os.path.join(REPO, "build/root/boot/vmlinuz-linux")
 INITRD = os.path.join(REPO, "build/root/boot/initramfs-linux.img")
 SOCK = os.path.join(REPO, "build/vm/console.sock")
+MONITOR_SOCK = os.path.join(REPO, "build/vm/monitor.sock")
 LOG = os.path.join(REPO, "build/vm/console-probe.log")
 
 
@@ -78,22 +82,61 @@ def wait_for_prompt(sock, buffer, timeout=60.0):
     raise TimeoutError("nie doczekaliśmy się shella gościa (prompt #)")
 
 
+def monitor_send(command):
+    """Wysyła jedną komendę monitora QEMU i czyta odpowiedź."""
+    mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    mon.settimeout(5)
+    mon.connect(MONITOR_SOCK)
+    mon.sendall((command + "\n").encode())
+    try:
+        mon.recv(65536)
+    except (socket.timeout, TimeoutError):
+        pass
+    mon.close()
+
+
+def login_via_monitor():
+    """Wpisuje fern/fern do tuigreet klawiszami PS/2 przez monitor."""
+    for word in ("fern", "fern"):
+        for char in word:
+            monitor_send(f"sendkey {char}")
+            time.sleep(0.4)
+        monitor_send("sendkey ret")
+        time.sleep(2.5)
+
+
 def main(argv):
-    args = [a for a in argv if not a.startswith("--")]
     no_poweroff = "--no-poweroff" in argv
     timeout = 60.0
+    commands = []
+    skip_next = False
     for i, arg in enumerate(argv):
-        if arg == "--timeout" and i + 1 < len(argv):
-            timeout = float(argv[i + 1])
-    commands = args or ["trictl status"]
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in ("--screenshot", "--timeout"):
+            if arg == "--timeout" and i + 1 < len(argv):
+                timeout = float(argv[i + 1])
+            skip_next = True
+            continue
+        if arg.startswith("--"):
+            continue
+        commands.append(arg)
+    commands = commands or ["trictl status"]
 
     for path in (IMG, KERNEL, INITRD):
         if not os.path.isfile(path):
             print(f"brak pliku: {path} — najpierw scripts/qemu/build-rootfs.sh", file=sys.stderr)
             return 2
 
+    screenshot = None
+    for i, arg in enumerate(argv):
+        if arg == "--screenshot" and i + 1 < len(argv):
+            screenshot = argv[i + 1]
     if os.path.exists(SOCK):
         os.unlink(SOCK)
+    if os.path.exists(MONITOR_SOCK):
+        os.unlink(MONITOR_SOCK)
     os.makedirs(os.path.dirname(SOCK), exist_ok=True)
 
     qemu = subprocess.Popen(
@@ -106,7 +149,8 @@ def main(argv):
             "-append", "root=/dev/vda rw console=ttyS0 loglevel=7 init=/usr/bin/trinit",
             "-display", "none",
             "-serial", f"unix:{SOCK},server,nowait",
-            "-monitor", "none",
+            "-monitor", f"unix:{MONITOR_SOCK},server,nowait",
+            "-vga", "std",
             "-nic", "user,model=e1000",
             "-no-reboot",
         ],
@@ -135,6 +179,12 @@ def main(argv):
         wait_for_prompt(sock, buffer)
         print("--- shell gościa gotowy ---", flush=True)
 
+        if "--login-test" in argv:
+            print("--- logowanie przez tuigreet (monitor sendkey) ---", flush=True)
+            time.sleep(6)
+            login_via_monitor()
+            time.sleep(6)
+
         for command in commands:
             print(f"$ {command}", flush=True)
             sock.sendall((command + "\r\n").encode())
@@ -142,6 +192,18 @@ def main(argv):
             buffer += out
             sys.stdout.write(out.decode(errors="replace"))
             sys.stdout.flush()
+
+        if screenshot:
+            try:
+                mon = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                mon.settimeout(5)
+                mon.connect(MONITOR_SOCK)
+                mon.sendall(f"screendump {screenshot}\n".encode())
+                time.sleep(1.5)
+                mon.close()
+                print(f"--- zrzut ekranu: {screenshot} ---", flush=True)
+            except OSError as error:
+                print(f"UWAGA: screendump nieudany: {error}", file=sys.stderr)
 
         if not no_poweroff:
             print("$ trictl poweroff", flush=True)

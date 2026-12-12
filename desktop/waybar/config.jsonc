@@ -1,0 +1,18 @@
+{
+    "layer": "top",
+    "position": "top",
+    "height": 32,
+    "spacing": 6,
+    "modules-left": [],
+    "modules-center": ["clock"],
+    "modules-right": ["network", "cpu", "memory"],
+    "clock": {
+        "format": "{:%H:%M}",
+        "tooltip-format": "{:%Y-%m-%d}"
+    },
+    "network": {
+        "format-wifi": "WiFi {essid}",
+        "format-ethernet": "Sieć {ipaddr}",
+        "format-disconnected": "Offline"
+    }
+}

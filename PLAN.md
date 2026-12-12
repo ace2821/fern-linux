@@ -5,7 +5,7 @@ etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
 Legenda: ✅ zrobione · 🔄 w trakcie · ⬜ do zrobienia · 🕓 później (poza 0.1)
 
-Stan na dziś: **etapy 0–7 ✅, następny etap 8 (greetd + labwc)**.
+Stan na dziś: **etapy 0–8 ✅, następny etap 9 (PipeWire w sesji)**.
 
 ---
 
@@ -267,7 +267,7 @@ autologin tylko w obrazie smoke (nigdy docelowo) +
 
 ---
 
-## Etap 8 — greetd + labwc (pulpit jak GNOME, wersja surowa) ⬜
+## Etap 8 — greetd + labwc (pulpit jak GNOME, wersja surowa) ✅
 
 **Cel:** po boocie pojawia się graficzny ekran logowania i pulpit.
 
@@ -289,6 +289,13 @@ belkę u góry, dock na dole, tapetę, da się otworzyć terminal i menu.
 
 **Gotowe, gdy:** da się zalogować, otworzyć aplikację i wylogować bez
 zabijania PID 1.
+
+**Zrobione (2026-12-12):** boot QEMU -> tuigreet (logowanie fern/fern
+przez sondę konsoli) -> `trinit --user` -> labwc + waybar (belka z siecią
+10.0.2.15, zegarem, CPU/RAM — zrzut ekranu). Seatd wybrany (działa bez
+logind przy `-g seat`). Konfiguracje: `desktop/greetd`, `desktop/labwc`,
+`desktop/waybar`. Odkrycia: PAM greetd-greeter, cytowanie `--cmd`,
+pole `Tty=` dla greetd, `/run/shm` w PID 1 (szczegóły w decyzjach).
 
 **Ryzyko:** brak logind to najczęstszy problem. Jeśli `seatd` nie zadziała,
 próbujemy `elogind` — nie walczymy z tym na siłę.

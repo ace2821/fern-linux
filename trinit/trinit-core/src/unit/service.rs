@@ -230,6 +230,10 @@ pub struct ServiceConfig {
     pub notify_reload: bool,
     /// `WatchdogSec=`: co ile usługa ma wysyłać `WATCHDOG=1` (notify).
     pub watchdog_sec: Option<Duration>,
+    /// `Tty=` (rozszerzenie Fern Linux): urządzenie TTY dla stdio procesu,
+    /// np. `/dev/tty1` dla greetd (bez tego usługi VT dostają plik logu
+    /// zamiast konsoli).
+    pub tty: Option<PathBuf>,
 }
 
 impl Default for ServiceConfig {
@@ -255,6 +259,7 @@ impl Default for ServiceConfig {
             restart_force_exit_status: Vec::new(),
             notify_reload: false,
             watchdog_sec: None,
+            tty: None,
         }
     }
 }
@@ -477,6 +482,11 @@ impl Unit {
             .filter(|path| !path.is_empty())
             .map(PathBuf::from);
         service.bus_name = non_empty(service_section.and_then(|s| s.get("BusName")));
+        service.tty = service_section
+            .and_then(|s| s.get("Tty"))
+            .and_then(|value| split_words(value).into_iter().next())
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
 
         // --- SuccessExitStatus / WatchdogSec ---
         if let Some(section) = service_section {
@@ -623,6 +633,7 @@ fn used_keys(section: &str) -> &'static [&'static str] {
             "RestartPreventExitStatus",
             "RestartForceExitStatus",
             "WatchdogSec",
+            "Tty",
         ],
         "Install" => &["WantedBy"],
         _ => &[],

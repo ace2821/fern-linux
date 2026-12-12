@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–14 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 8 następny**.
+Stan na dziś: **zadania 1–15 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 9 następny**.
 
 ---
 
@@ -206,6 +206,19 @@ running w `trictl status`.
 
 **Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
 i `python3 scripts/qemu/console_probe.py "sleep 8; nmcli device status; ip -brief addr"`.
+
+---
+
+## 15. [x] greetd + labwc (etap 8) — 2026-12-12
+
+Pakiety greetd/greetd-tuigreet/labwc/waybar/seatd/fuzzel/foot/xorg-xwayland;
+usługi `seatd.toml`, `greetd.toml` (z polem `Tty=/dev/tty1`);
+`trinit --user` jako nadzorca sesji; użytkownik testowy `fern`;
+konfiguracje w `desktop/`. W QEMU: logowanie tuigreet -> labwc + waybar
+(zrzut ekranu 1280x800), sonda `--login-test` automatyzuje logowanie.
+
+**Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
+i `python3 scripts/qemu/console_probe.py --login-test --screenshot build/vm/desktop.ppm "sleep 6; pgrep -a labwc; pgrep -a waybar"`.
 
 ---
 

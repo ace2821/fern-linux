@@ -1,0 +1,13 @@
+# greetd — ekran logowania Fern Linux (etap 8).
+# tuigreet uwierzytelnia przez PAM (greetd), potem jako zalogowany
+# użytkownik uruchamia sesję: trinit --user (menedżer sesji + labwc).
+# WLR_RENDERER_ALLOW_SOFTWARE=1: QEMU std VGA nie ma GL — na prawdziwym
+# sprzęcie ten env można usunąć (wtedywlroots użyje GPU).
+
+[terminal]
+# VT 1 = konsola graficzna QEMU/pulpitu (getty smoke jest na ttyS0).
+vt = 1
+
+[default_session]
+command = "tuigreet --time --remember --debug /tmp/tuigreet.log --env WLR_RENDERER_ALLOW_SOFTWARE=1 --cmd \"/usr/bin/trinit --user\""
+user = "greeter"
