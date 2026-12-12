@@ -702,3 +702,23 @@ Dummy Output jako sink; `pactl info` odpowiada (protokół 35).
 **Ograniczenie:** brak rtkit/sesyjnego busa — PipeWire loguje błąd
 pobrania priorytetów realtime (`pw_rtkit_bus_get`) i działa bez nich.
 Ewentualna sesja D-Bus (`dbus-user`) to osobny temat na później.
+
+---
+
+## 2026-12-12 — Etap 10: dolny pasek jak XFCE (Menu + taskbar)
+
+**Decyzja:** pasek waybara jest na dole, jak w XFCE/Windows:
+przycisk **Menu** po lewej (uruchamia fuzzel — nasz odpowiednik
+Whisker Menu: lista aplikacji z wyszukiwaniem), moduł
+`wlr/taskbar` z przyciskami otwartych okien obok, tray po prawej
+(sieć, audio, CPU/RAM, zegar). Tapeta swaybg, motyw Adwaita-dark,
+ikony Adwaita, font DejaVu, skróty labwca (Super+Enter=foot,
+Super+Space=fuzzel, Alt+F4, Super+M).
+
+**Powód:** właściciel chce basicowego paska jak w XFCE z menu
+Whisker — fuzzel pełni tę rolę na Waylandzie (oryginalny whisker
+to plugin panelu X11 i na labwc nie zadziała).
+
+**Dowód QEMU:** zrzut 1280x800 po zalogowaniu: dolny pasek z Menu,
+przycisk okna foot na taskbarze, tray z siecią 10.0.2.15, audio,
+zegarem; okno foot otwarte z shell promptem.

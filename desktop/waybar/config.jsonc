@@ -1,22 +1,34 @@
 {
     "layer": "top",
-    "position": "top",
-    "height": 32,
-    "spacing": 6,
-    "modules-left": [],
-    "modules-center": ["clock"],
-    "modules-right": ["network", "pulseaudio", "cpu", "memory"],
+    "position": "bottom",
+    "height": 40,
+    "spacing": 4,
+    "modules-left": ["custom/menu", "wlr/taskbar"],
+    "modules-center": [],
+    "modules-right": ["network", "pulseaudio", "cpu", "memory", "clock"],
+    "custom/menu": {
+        "format": "Menu",
+        "tooltip": false,
+        "on-click": "fuzzel",
+        "class": "menu-btn"
+    },
+    "wlr/taskbar": {
+        "icon-size": 24,
+        "icon-theme": "Adwaita",
+        "tooltip-format": "{title}",
+        "on-click": "activate",
+        "on-double-click": "close"
+    },
     "clock": {
         "format": "{:%H:%M}",
         "tooltip-format": "{:%Y-%m-%d}"
     },
+    "network": {
+        "format-ethernet": "Sieć {ipaddr}",
+        "format-disconnected": "Offline"
+    },
     "pulseaudio": {
         "format": "Audio {volume}%",
         "format-muted": "Audio wyciszony"
-    },
-    "network": {
-        "format-wifi": "WiFi {essid}",
-        "format-ethernet": "Sieć {ipaddr}",
-        "format-disconnected": "Offline"
     }
 }

@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–16 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 10 następny**.
+Stan na dziś: **zadania 1–17 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 11 następny**.
 
 ---
 
@@ -233,6 +233,18 @@ autologin. Probe: `--login-test`, `--greeter-screenshot <png>`.
 
 **Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
 i `python3 scripts/qemu/console_probe.py --login-test "sleep 8; runuser -u fern -- env XDG_RUNTIME_DIR=/home/fern/.runtime wpctl status"`.
+
+---
+
+## 17. [x] Wygląd pulpitu: dolny pasek XFCE-style (etap 10) — 2026-12-12
+
+Waybar na dole: Menu (fuzzel, odpowiednik Whisker Menu) + `wlr/taskbar`
++ tray (sieć/audio/CPU/RAM/zegar); tapeta swaybg; Adwaita-dark + ikony
+Adwaita + DejaVu; skróty labwca. QEMU: zrzut z oknem foot i jego
+przyciskiem na pasku.
+
+**Jak sprawdzić:** `SMOKE_POWER_OFF=0 ./scripts/qemu/build-rootfs.sh`
+i `python3 scripts/qemu/console_probe.py --login-test --screenshot build/vm/desktop.ppm "sleep 6; pgrep -a labwc"` — na zrzucie dolny pasek z Menu i otwartym footem.
 
 ---
 

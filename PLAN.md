@@ -325,7 +325,7 @@ w logu o priorytetach realtime, działanie bez zmian.
 
 ---
 
-## Etap 10 — Wygląd "jak GNOME" ⬜
+## Etap 10 — Wygląd "jak GNOME" ✅
 
 **Cel:** wygląda znajomo i lekko.
 
@@ -337,6 +337,13 @@ w logu o priorytetach realtime, działanie bez zmian.
 - **Bez blura i animacji** — zgodnie z założeniem "lekko i szybko"
 
 **Test:** zrzut ekranu z QEMU wygląda jak uproszczony GNOME.
+
+**Zrobione (2026-12-12) — korekta właściciela:** pasek jest na **dole**
+jak w XFCE/Windows (nie belka GNOME u góry): przycisk Menu (fuzzel =
+odpowiednik Whisker Menu), `wlr/taskbar` z przyciskami okien, tray
+po prawej (sieć/audio/CPU/RAM/zegar). Tapeta swaybg (wygenerowana
+grafika w repo), Adwaita-dark, ikony Adwaita, font DejaVu, skróty
+labwca. Zrzut QEMU: okno foot + przycisk na taskbarze + tray.
 
 ---
 

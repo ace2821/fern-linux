@@ -21,6 +21,12 @@
     <keybind key="W-q">
       <action name="Close" />
     </keybind>
+    <keybind key="A-F4">
+      <action name="Close" />
+    </keybind>
+    <keybind key="W-m">
+      <action name="Maximize" />
+    </keybind>
     <keybind key="A-Tab">
       <action name="NextWindow" />
     </keybind>

@@ -1,23 +1,50 @@
-/* Fern Linux — surowy styl waybara (etap 8): ciemna belka, bez blurów. */
+/* Fern Linux — dolny pasek jak XFCE/Windows (etap 10): ciemna belka,
+   przycisk Menu po lewej, przyciski okien, tray po prawej. Bez blurów. */
 * {
-    font-family: sans-serif;
+    font-family: "DejaVu Sans", sans-serif;
     font-size: 14px;
 }
 
 window#waybar {
-    background-color: rgba(24, 24, 28, 0.92);
+    background-color: #14161a;
     color: #ececf1;
+    border-top: 1px solid #2a2e36;
 }
 
-#workspaces button {
-    color: #ececf1;
+#custom-menu {
+    background-color: #2563a8;
+    color: #ffffff;
+    font-weight: bold;
+    padding: 0 14px;
+    margin: 4px 6px 4px 4px;
+    border-radius: 6px;
+}
+
+#custom-menu:hover {
+    background-color: #2f76c4;
+}
+
+#taskbar button {
+    padding: 0 8px;
+    margin: 4px 2px;
+    border-radius: 6px;
+    color: #c9ccd4;
+}
+
+#taskbar button.active {
+    background-color: #2b3038;
+    color: #ffffff;
+    box-shadow: inset 0 -2px 0 #4da3ff;
+}
+
+#taskbar button:hover {
+    background-color: #23262d;
+}
+
+#network, #pulseaudio, #cpu, #memory, #clock {
     padding: 0 8px;
 }
 
-#workspaces button.active {
-    background-color: #3a6ea5;
-}
-
-#clock, #network, #cpu, #memory {
-    padding: 0 10px;
+#clock {
+    font-weight: bold;
 }

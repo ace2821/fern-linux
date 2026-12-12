@@ -1,3 +1,4 @@
 #!/bin/sh
-# Autostart sesji labwc: górna belka waybar w tle.
+# Autostart sesji labwc: tapeta swaybg + dolny pasek waybar w tle.
+swaybg -i "$HOME/.config/fern/wallpaper.png" -m fill &
 waybar &
