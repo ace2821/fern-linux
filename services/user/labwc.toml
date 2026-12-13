@@ -12,6 +12,7 @@ Description = "Kompozytor Wayland labwc"
 [Service]
 Type = "simple"
 ExecStart = "/usr/bin/labwc"
+Environment = ["LABWC_DEBUG=all", "WLR_RENDERER_ALLOW_SOFTWARE=1"]
 Restart = "on-failure"
 RestartSec = 1
 

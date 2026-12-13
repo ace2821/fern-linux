@@ -1,0 +1,12 @@
+# greetd Fern Linux ISO: autologin użytkownika live do sesji graficznej.
+
+[terminal]
+vt = 1
+
+[initial_session]
+command = "/usr/bin/trinit --user"
+user = "live"
+
+[default_session]
+command = "tuigreet --time --remember --debug /tmp/tuigreet.log --env WLR_RENDERER_ALLOW_SOFTWARE=1 --cmd \"/usr/bin/trinit --user\""
+user = "greeter"

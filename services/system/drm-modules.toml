@@ -1,0 +1,24 @@
+# Wczesne ładowanie modułów grafiki (DRM).
+#
+# Po co: w ISO live (systemd 262, Trinit jako PID 1) coldplug udev nie
+# załadował modułu bochs mimo poprawnego MODALIAS i modules.alias —
+# /dev/dri nie istniało, a labwc nie miał GPU (`no input devices` to
+# osobny skutek braku eventów). Sprawdzone w QEMU (etap 11): ręczne
+# `modprobe bochs` natychmiast naprawia pulpit.
+#
+# `modprobe` bez dopasowania sprzętu kończy się cicho — lista jest
+# bezpieczna na prawdziwym sprzęcie i w QEMU (bochs, virtio, qxl).
+# Każdy błąd ignorujemy: brak GPU nie może zatrzymać bootu.
+
+[Unit]
+Description = "Wczesne moduły grafiki (DRM)"
+After = ["udev-trigger.service"]
+Before = ["seatd.service", "greetd.service"]
+
+[Service]
+Type = "oneshot"
+ExecStart = "/bin/bash -c 'for m in bochs virtio_gpu qxl vkms i915 amdgpu nouveau; do /usr/bin/modprobe $m 2>/dev/null || true; done'"
+RemainAfterExit = true
+
+[Install]
+WantedBy = ["multi-user.target"]

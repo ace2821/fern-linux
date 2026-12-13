@@ -1,0 +1,48 @@
+---
+# Fern Linux — branding Calamares (etap 11).
+# componentName MUSI zgadzać się z nazwą katalogu ("fern"),
+# a `slideshow` jest wymagany w Calamares 3.4 (brak = FATAL).
+# Baza: domyślny branding.desc z pakietu Calamares 3.4.2.
+
+componentName: fern
+
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+
+windowExpanding: normal
+windowSize: 800px,520px
+windowPlacement: center
+
+sidebar: widget
+navigation: widget
+
+strings:
+    productName:         "Fern Linux"
+    shortProductName:    Fern
+    version:             "0.1"
+    shortVersion:        "0.1"
+    versionedName:       "Fern Linux 0.1"
+    shortVersionedName:  "Fern 0.1"
+    bootloaderEntryName: "Fern Linux"
+    productUrl:          ""
+    supportUrl:          ""
+    knownIssuesUrl:      ""
+    releaseNotesUrl:     ""
+    donateUrl:           ""
+
+images:
+    productIcon:         "logo.png"
+    productLogo:         "logo.png"
+    productWelcome:      "welcome.png"
+
+style:
+   SidebarBackground:        "#292F34"
+   SidebarText:              "#FFFFFF"
+   SidebarTextCurrent:       "#292F34"
+   SidebarBackgroundCurrent: "#2E7D32"
+
+slideshow:               "show.qml"
+slideshowAPI: 2
+
+uploadServer:
+    type:    "none"

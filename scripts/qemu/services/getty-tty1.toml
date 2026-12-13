@@ -1,0 +1,14 @@
+# Tylko ISO live: autologin użytkownika live na konsoli graficznej (VT1).
+# Ścieżka przez greetd initial_session blokuje labwc na aktywacji seata
+# (sprawdzone w QEMU) — agetty+login shell prowadzi wprost do sesji.
+[Unit]
+Description = "Getty autologin live na tty1 (ISO live)"
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/agetty --noclear --autologin live tty1 38400"
+Restart = "always"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]

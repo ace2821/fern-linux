@@ -722,3 +722,26 @@ to plugin panelu X11 i na labwc nie zadziała).
 **Dowód QEMU:** zrzut 1280x800 po zalogowaniu: dolny pasek z Menu,
 przycisk okna foot na taskbarze, tray z siecią 10.0.2.15, audio,
 zegarem; okno foot otwarte z shell promptem.
+
+---
+
+## 2026-12-13 — Etap 11: repo pakietów `[fern]` na GitHub Pages
+
+**Decyzja:** własny init `trinit` publikujemy jako pakiet pacman
+w repozytorium `github.com/ace2821/fern-linux-pkgs`, gałąź
+`gh-pages` (GitHub Pages). W `pacman.conf` sekcja `[fern]` z
+`SigLevel = Optional TrustAll`. Publikacja jednym skryptem:
+`scripts/publish-pkgs.sh` (makepkg + repo-add + push).
+
+**Powód:** ISO i obraz dyskowy mają pobierać trinita pacstrappem
+tak jak resztę pakietów — koniec ręcznego kopiowania binarek,
+jedno źródło prawdy o wersji. GitHub Pages = darmowy, stabilny
+HTTPS hosting bazy repo `fern.db.tar.gz` bez własnego serwera.
+
+**Ryzyko:** `TrustAll` = brak weryfikacji podpisu (v0.1);
+podpisywanie kluczem GPG repo jest osobnym zadaniem w TODO.
+Pakiet celowo BEZ `provides/replaces systemd` (późniejszy etap).
+
+**Dowód QEMU/pacman:** `pacman -Si trinit` z `[fern]` pokazuje
+0.1.0-1; w ISO `pacman -Q trinit` = 0.1.0-1; rootfs obrazu
+dyskowego instaluje pakiet z repo (build-rootfs.sh).

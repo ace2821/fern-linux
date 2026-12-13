@@ -11,6 +11,8 @@ Użycie:
     --screenshot P  przed wyłączeniem: monitor screendump do pliku PPM
     --login-test    zaloguj się w tuigreet (fern/fern) klawiszami monitora
                     i uruchom sesję (trinit --user -> labwc)
+    --iso           bootuj ISO z build/vm zamiast obrazu dysku
+                      (dysk instalacyjny: build/vm/install.img)
     --greeter-screenshot P
                     zrzut ekranu greeterze tuigreet PRZED logowaniem
     --timeout N     ogólny limit sekund na komendę (domyślnie 30)
@@ -37,24 +39,27 @@ MONITOR_SOCK = os.path.join(REPO, "build/vm/monitor.sock")
 LOG = os.path.join(REPO, "build/vm/console-probe.log")
 
 
-def read_until_quiet(sock, first_timeout, quiet=1.2, overall=60.0):
-    """Czyta odpowiedź komendy: do promptu shella (`# ` na końcu linii)
-    albo do ciszy (gdy komenda nic nie wypisuje)."""
+def strip_ansi(data):
+    return re.sub(rb"\x1b\[[0-9;]*[A-Za-z]", b"", data)
+
+
+def read_until_quiet(sock, first_timeout, quiet=1.2, overall=60.0, echo=None):
+    """Czyta odpowiedź komendy do markera __PROBE_END__ (osobna komenda
+    printf wysłana po komendzie; shell wykonuje ją dopiero po jej końcu,
+    a echo wpisywanych znaków nie zawiera markera w postaci ciągłej)."""
     data = b""
     deadline = time.time() + overall
     sock.settimeout(10.0)
-    try:
-        while time.time() < deadline:
+    while time.time() < deadline:
+        try:
             chunk = sock.recv(65536)
-            if not chunk:
-                break
-            data += chunk
-            if re.search(rb"\[root@[^\]]*\][^\n]*# $", data):
-                break
-            # Cisza nie kończy komendy (np. sleep w środku polecenia) —
-            # kończy ją dopiero prompt albo ogólny limit czasu powyżej.
-    except (socket.timeout, TimeoutError):
-        pass
+        except (socket.timeout, TimeoutError):
+            continue
+        if not chunk:
+            break
+        data += chunk
+        if b"__PROBE_END__" in strip_ansi(data):
+            break
     return data
 
 
@@ -72,7 +77,7 @@ def wait_for_prompt(sock, buffer, timeout=60.0):
         if chunk:
             buffer += chunk
             last_data = time.time()
-            if re.search(rb"\[root@[^\]]*\][^\n]*# $", bytes(buffer)):
+            if re.search(rb"root@[^\s]*[^\n]*# $", strip_ansi(bytes(buffer))):
                 return
             continue
         if time.time() - last_data > 2.0:
@@ -152,10 +157,25 @@ def main(argv):
         commands.append(arg)
     commands = commands or ["trictl status"]
 
-    for path in (IMG, KERNEL, INITRD):
-        if not os.path.isfile(path):
-            print(f"brak pliku: {path} — najpierw scripts/qemu/build-rootfs.sh", file=sys.stderr)
+    iso_mode = "--iso" in argv
+    if iso_mode:
+        import glob as _glob
+        candidates = sorted(_glob.glob(os.path.join(REPO, "build/vm/fern-linux-*-x86_64.iso")))
+        if not candidates:
+            print("brak ISO w build/vm — najpierw scripts/qemu/build-iso.sh", file=sys.stderr)
             return 2
+        iso_path = candidates[-1]
+        install_disk = os.path.join(REPO, "build/vm/install.img")
+        if not os.path.exists(install_disk):
+            with open(install_disk, "wb") as handle:
+                handle.truncate(20 * 1024 ** 3)
+    else:
+        iso_path = None
+        install_disk = None
+        for path in (IMG, KERNEL, INITRD):
+            if not os.path.isfile(path):
+                print(f"brak pliku: {path} — najpierw scripts/qemu/build-rootfs.sh", file=sys.stderr)
+                return 2
 
     screenshot = None
     for i, arg in enumerate(argv):
@@ -167,14 +187,23 @@ def main(argv):
         os.unlink(MONITOR_SOCK)
     os.makedirs(os.path.dirname(SOCK), exist_ok=True)
 
-    qemu = subprocess.Popen(
-        [
-            "qemu-system-x86_64",
-            "-enable-kvm", "-cpu", "host", "-m", "2048",
+    if iso_mode:
+        boot_args = [
+            "-cdrom", iso_path, "-boot", "order=d",
+            "-drive", f"file={install_disk},if=virtio,format=raw",
+        ]
+    else:
+        boot_args = [
             "-drive", f"file={IMG},if=virtio,format=raw",
             "-kernel", KERNEL,
             "-initrd", INITRD,
             "-append", "root=/dev/vda rw console=ttyS0 loglevel=7 init=/usr/bin/trinit",
+        ]
+    qemu = subprocess.Popen(
+        [
+            "qemu-system-x86_64",
+            "-enable-kvm", "-cpu", "host", "-m", "4096" if iso_mode else "2048",
+            *boot_args,
             "-display", "none",
             "-serial", f"unix:{SOCK},server,nowait",
             "-monitor", f"unix:{MONITOR_SOCK},server,nowait",
@@ -223,6 +252,7 @@ def main(argv):
                 # Zrzut framebuffera przez fbgrab w gościu (screendump
                 # monitora nie łapie tekstowego VT1 na std VGA).
                 sock.sendall(b"fbgrab /tmp/greeter.ppm; echo FBSTART; base64 /tmp/greeter.ppm; echo FBEND\r\n")
+                sock.sendall(b"printf '__PROBE\\137END__\\n'\r\n")
                 out = read_until_quiet(sock, 20.0, overall=60.0)
                 buffer += out
                 text = out.decode(errors="replace").replace("\r\n", "\n")
@@ -250,6 +280,7 @@ def main(argv):
         for command in commands:
             print(f"$ {command}", flush=True)
             sock.sendall((command + "\r\n").encode())
+            sock.sendall(b"printf '__PROBE\\137END__\\n'\r\n")
             out = read_until_quiet(sock, timeout, overall=timeout)
             buffer += out
             sys.stdout.write(out.decode(errors="replace"))
@@ -270,6 +301,7 @@ def main(argv):
         if not no_poweroff:
             print("$ trictl poweroff", flush=True)
             sock.sendall(b"trictl poweroff\r\n")
+            sock.sendall(b"printf '__PROBE\\137END__\\n'\r\n")
             out = read_until_quiet(sock, 10.0, overall=30.0)
             buffer += out
             sys.stdout.write(out.decode(errors="replace"))

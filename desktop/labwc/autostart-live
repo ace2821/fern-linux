@@ -1,0 +1,7 @@
+#!/bin/sh
+# Autostart sesji live ISO: tapeta, pasek i instalator Calamares.
+swaybg -i "$HOME/.config/fern/wallpaper.jpg" -m fill &
+waybar &
+# Calamares jako root, ale w środowisku sesji live (sudo bez SETENV
+# czyści WAYLAND_DISPLAY/XDG_RUNTIME_DIR — Qt by nie znalazło Waylanda).
+(sleep 2; sudo env HOME=/home/live XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" calamares) &

@@ -280,6 +280,42 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
 22. **PipeWire bez sesyjnego busa/rtkit działa z błędami w logu**
     (`pw_rtkit_bus_get`) — priorytety realtime pominięte, sinki działają.
     Własny systemowy bus jest, sesyjnego (`dbus-user`) nie ma.
+23. **Coldplug udev: jeden `trigger` może zgubić zdarzenia.**
+    W ISO live gniazdo `/run/udev/control` z initramfs bywa „martwe”,
+    gdy startuje właściwy udevd, a `udevadm trigger` i tak kończy się
+    sukcesem. `udev-trigger.service` ponawia trigger, aż powstanie
+    `/dev/input/by-path`. Skutek bez tego: węzły zostają `root:root
+    0600`, libinput w labwc widzi „no input devices” i po 5 restartach
+    `[ FAIL ] labwc.service`. Samo istnienie `/dev/input/event*`
+    (devtmpfs) NIE wystarcza — czekać na `by-path`/grupę `input`.
+24. **Brak `/dev/dri` mimo poprawnego coldplug (systemd 262).**
+    Moduł bochs nie załadował się automatycznie w QEMU (ISO live).
+    Dlatego jest `drm-modules.service` (`modprobe bochs virtio_gpu
+    qxl ...`, błędy ignorowane), `After=udev-trigger`, `Before=seatd`.
+25. **Calamares: plik to `settings.conf`, nie `calamares.conf`.**
+    Zła nazwa = cichy fallback do domyślnego z pakietu (sekwencja
+    z modułem `initramfs`, którego build AUR nie zawiera → dialog
+    „could not load initramfs”). Nasz `settings.conf` bazuje na
+    domyślnym (wymagane klucze `prompt-install`, `dont-chroot` itd.),
+    sekwencja exec własna; initramfs przebudowuje `shellprocess`
+    przez `mkinitcpio`. `branding.desc`: `componentName` musi
+    zgadzać się z nazwą katalogu brandingu, a klucz `slideshow`
+    jest wymagany (brak = FATAL).
+26. **mkarchiso: `file_permissions` są sprawdzane PRZED pacstrapem**
+    — mogą wskazywać tylko pliki z overlaya `iso/airootfs/`.
+    Binarek trinita (od etapu 11 z pakietu `[fern]`) tam NIE ma,
+    więc ich wpisów nie wolno dodawać (błąd „Outside of valid path”).
+27. **Trinit instalujemy z repo `[fern]`, nigdy ręczną kopią.**
+    Pakiet buduje i publikuje `scripts/publish-pkgs.sh` →
+    `ace2821/fern-linux-pkgs` (GitHub Pages: `fern.db.tar.gz`).
+    `iso/pacman.conf` ma sekcję `[fern]`; ISO/image pobierają
+    `trinit` pacstrappem/pacmanem. `SigLevel = Optional TrustAll`
+    to świadomy kompromis v0.1 (podpis GPG repo — później).
+    Uwaga: stary rootfs z ręcznie kopiowanymi binarkami wymaga
+    ich usunięcia przed instalacją pakietu (obsługuje build-rootfs.sh).
+28. **Sesja live ISO: agetty autologin + `.bash_profile` czeka na
+    coldplug** (by-path + `/dev/dri/card0`) przed `exec trinit --user`
+    — inaczej labwc startuje za wcześnie i wyczerpuje restart-limit.
 
 
 ---

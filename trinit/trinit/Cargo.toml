@@ -9,7 +9,7 @@ description = "PID 1 Fern Linux — mały, montuje systemy plików i pilnuje men
 # Bezpieczne wrappery syscalli (mount, waitpid, reboot, kill) — PID 1 nie
 # pisze własnego unsafe. Wersja/wybrane API zweryfikowane w niksie (źródło
 # i docs.rs) przed użyciem; dokładne pinowanie jak reszta workspace'u.
-nix = { version = "=0.32.0", features = ["mount", "process", "reboot", "signal"] }
+nix = { version = "=0.32.0", features = ["mount", "process", "reboot", "signal", "hostname", "fs", "ioctl"] }
 
 # Wątki sygnałowe dla SIGTERM/SIGINT/SIGCHLD (bez odpytywania w pętli).
 signal-hook = "=0.4.6"

@@ -347,7 +347,7 @@ labwca. Zrzut QEMU: okno foot + przycisk na taskbarze + tray.
 
 ---
 
-## Etap 11 — Budowa ISO Fern Linux ⬜ (najtrudniejszy)
+## Etap 11 — Budowa ISO Fern Linux ✅ 2026-12-13 (najtrudniejszy)
 
 **Cel:** jedno `fern-linux.iso`, które bootuje w QEMU do pulpitu.
 
@@ -368,6 +368,14 @@ labwca. Zrzut QEMU: okno foot + przycisk na taskbarze + tray.
 → pulpit.
 
 **Gotowe, gdy:** ISO bootuje w QEMU od zera do pulpitu i da się je wyłączyć.
+✅ **Zrobione 2026-12-13:** ISO 1,6 GB bootuje do pulpitu live (autologin,
+labwc+waybar), Calamares otwiera się z brandingiem Fern (Welcome).
+Trinit jako pakiet z repo `[fern]` na GitHub Pages
+(`scripts/publish-pkgs.sh`, repo `ace2821/fern-linux-pkgs`).
+Uwaga: pakiet `trinit` NIE ma jeszcze `provides/replaces systemd`
+— to osobny, późniejszy etap (inaczej pacstrap wywaliłby się na
+zależnościach); pełny klikalny test instalacji na dysk przez
+Calamaresa jest w TODO.
 
 **Ryzyko:** zależności pacmana. Może się okazać, że trzeba "oszukać"
 kilka pakietów. To etap na osobną sesję (albo dwie) i dużo cierpliwości.

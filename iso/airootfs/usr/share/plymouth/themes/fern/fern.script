@@ -1,0 +1,15 @@
+# Motyw Plymouth Fern Linux: statyczne logo na ciemnym tle.
+Window.SetBackgroundTopColor (0.02, 0.05, 0.04);
+Window.SetBackgroundBottomColor (0.01, 0.03, 0.02);
+
+logo_image = Image("fern-logo.png");
+logo_sprite = Sprite(logo_image);
+
+fun refresh_callback ()
+  {
+    logo_sprite.SetX (Window.GetX() + Window.GetWidth() / 2 - logo_image.GetWidth() / 2);
+    logo_sprite.SetY (Window.GetY() + Window.GetHeight() / 2 - logo_image.GetHeight() / 2);
+  }
+
+Plymouth.SetRefreshFunction (refresh_callback);
+refresh_callback();

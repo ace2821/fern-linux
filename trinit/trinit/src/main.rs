@@ -27,7 +27,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1};
+use signal_hook::consts::{SIGCHLD, SIGINT, SIGTERM, SIGUSR1, SIGUSR2};
 use signal_hook::iterator::Signals;
 
 /// Katalog usług Fern Linux w docelowym systemie.
@@ -147,6 +147,20 @@ fn create_directories() {
     let shm_link = Path::new("/dev/shm");
     if !shm_link.exists() {
         let _ = std::os::unix::fs::symlink("/run/shm", shm_link);
+    }
+}
+
+/// Ustawia hostname jądra z /etc/hostname (bez systemd robi to PID 1).
+fn set_hostname_from_file() {
+    let Ok(text) = std::fs::read_to_string("/etc/hostname") else {
+        return;
+    };
+    let Some(hostname) = text.lines().next().map(str::trim).filter(|l| !l.is_empty()) else {
+        return;
+    };
+    match nix::unistd::sethostname(hostname) {
+        Ok(()) => log_line(&format!("[  OK  ] hostname {hostname}")),
+        Err(error) => log_line(&format!("[ UWAGA] hostname {hostname}: {error}")),
     }
 }
 
@@ -295,6 +309,8 @@ fn reboot_forever(kind: ShutdownKind) {
 /// Zdarzenie sesji użytkownika (`trinit --user`).
 enum UserEvent {
     Shutdown,
+    /// Sygnał przełączenia VT (SIGUSR1 = przejęcie, SIGUSR2 = zwolnienie).
+    VtSwitch(i32),
     ManagerExited(String),
 }
 
@@ -333,8 +349,89 @@ fn ensure_runtime_dir() -> std::path::PathBuf {
 /// `trinit --user`: supervisor sesji użytkownika. Uruchamia trinitd
 /// z usługami `~/.config/fern/services` (albo katalogu z argumentu),
 /// restartuje go po awarii i przekazuje sygnały wyłączenia.
+/// Zamyka odziedziczone deskryptory >2 (m.in. połączenie seatd po greetd,
+/// które trzyma seat jako zajęty i labwc dostaje EBUSY przy otwieraniu).
+fn close_inherited_fds() {
+    let Ok(entries) = std::fs::read_dir("/proc/self/fd") else {
+        return;
+    };
+    let fds: Vec<i32> = entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|fd| *fd > 2)
+        .collect();
+    for fd in fds {
+        let _ = nix::unistd::close(fd);
+    }
+}
+
+/// Poświadcza przełączenie VT do jądra (VT_RELDISP). Bez tego seatd
+/// nigdy nie kończy aktywacji seata i labwc wisi przed socketem.
+/// Arg 2 = VT_ACKACQ (przejęcie), 1 = zwolnienie (kernel vt.h).
+fn ack_vt_switch(arg: i32, runtime: &Path) {
+    use std::os::unix::io::AsRawFd;
+    // FD 0 = tty sesji (supervisor jest liderem sesji i ma ctty).
+    // Otwarcie /dev/tty1 od zera pada na uprawnieniach (root:tty 0620).
+    let fd = std::io::stdin().as_raw_fd();
+    // Bezpieczeństwo (zasada 7): jedyne unsafe w nadzorcy — ioctl
+    // VT_RELDISP (0x5605) na własnym TTY sesji, stałe argumenty.
+    // Makra nix kodują _IOW/_IO, a jądro porównuje pełny numer 0x5605,
+    // więc wołamy libc::ioctl bezpośrednio. Błąd tylko logujemy.
+    const VT_RELDISP: u64 = 0x5605;
+    let result = unsafe {
+        let rc = nix::libc::ioctl(fd, VT_RELDISP, arg as nix::libc::c_ulong);
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    };
+    let _ = std::fs::create_dir_all(runtime.join("fern"));
+    let line = match &result {
+        Ok(()) => format!("VT_RELDISP({arg}) OK\n"),
+        Err(error) => format!("VT_RELDISP({arg}) BŁĄD: {error}\n"),
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(runtime.join("fern/vt-ack.log"))
+    {
+        use std::io::Write;
+        let _ = write!(file, "{line}");
+    }
+}
+
+/// Nadaje nadzorcy własną sesję i controlling terminal /dev/tty1.
+/// Bez tego kernel nie dostarcza sygnałów VT (SIGUSR1 ack) do lidera
+/// grupy fg, a seatd nigdy nie kończy aktywacji seata dla labwc.
+fn become_session_leader() {
+    if nix::unistd::setsid().is_err() {
+        return;
+    }
+    use std::os::unix::io::AsRawFd;
+    let Ok(tty) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty1")
+    else {
+        return;
+    };
+    // TIOCSCTTY = 0x540E (asm-generic/ioctls.h). Bezpieczeństwo (zasada 7):
+    // pojedynczy ioctl z stałą wartością na własnym TTY sesji.
+    // Arg 1 = pozwól ukraść ctty z poprzedniej sesji (login shell już ją ma).
+    let rc = unsafe { nix::libc::ioctl(tty.as_raw_fd(), 0x540E_u64, 1_i32) };
+    if rc != 0 {
+        log_line(&format!(
+            "[ UWAGA] TIOCSCTTY: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+}
+
 fn user_session(args: &[String]) -> ! {
     log_line("Trinit --user — sesja użytkownika (etap 8)");
+    close_inherited_fds();
+    become_session_leader();
     let runtime = ensure_runtime_dir();
     let home = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
     let services_dir = args
@@ -349,12 +446,19 @@ fn user_session(args: &[String]) -> ! {
 
     let (tx, rx) = mpsc::channel::<UserEvent>();
     let signal_tx = tx.clone();
-    if let Ok(mut signals) = Signals::new([SIGTERM, SIGINT]) {
+    if let Ok(mut signals) = Signals::new([SIGTERM, SIGINT, SIGUSR1, SIGUSR2]) {
         let _ = thread::Builder::new()
             .name("trinit-user-sygnaly".to_string())
             .spawn(move || {
-                for _signal in signals.forever() {
-                    if signal_tx.send(UserEvent::Shutdown).is_err() {
+                for signal in signals.forever() {
+                    let event = if signal == SIGUSR1 {
+                        UserEvent::VtSwitch(2) // VT_ACKACQ
+                    } else if signal == SIGUSR2 {
+                        UserEvent::VtSwitch(1)
+                    } else {
+                        UserEvent::Shutdown
+                    };
+                    if signal_tx.send(event).is_err() {
                         break;
                     }
                 }
@@ -439,6 +543,9 @@ fn user_session(args: &[String]) -> ! {
                     None => std::process::exit(0),
                 }
             }
+            Some(UserEvent::VtSwitch(arg)) => {
+                ack_vt_switch(arg, &runtime);
+            }
             Some(UserEvent::ManagerExited(description)) => {
                 manager_pid = None;
                 if shutting_down {
@@ -468,6 +575,7 @@ fn main() {
     mount_virtual_filesystems();
     create_directories();
     ensure_machine_id();
+    set_hostname_from_file();
 
     // Wątek sygnałów: zdarzenia przez kanał (bez odpytywania w pętli).
     let (tx, rx) = mpsc::channel::<Event>();

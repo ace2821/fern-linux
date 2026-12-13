@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–17 zrobione; zadanie 11 (pełny pomiar) otwarte, etap 11 następny**.
+Stan na dziś: **zadania 1–17 i etap 11 (ISO) zrobione; zadanie 11 (pełny pomiar bootu) otwarte; następny: klikalny test instalacji Calamaresa (zadanie 19)**.
 
 ---
 
@@ -250,9 +250,33 @@ i `python3 scripts/qemu/console_probe.py --login-test --screenshot build/vm/desk
 
 ## Pomysły na później (nie zaczynać bez "ok")
 
-- Instalator ISO: **Calamares** (wymóg właściciela — etap 11, zapisane w PLAN.md)
+- Podpisywanie pakietów repo `[fern]` kluczem GPG (dziś `TrustAll`)
+- Pakiet `trinit` z `provides=('systemd')` + `replaces=('systemd')`
+  (etap docelowy z PLAN.md — dopiero gdy Trinit realnie zastąpi systemd)
 
 - `trinit --user` (sesja użytkownika) — potrzebne w etapie 8
 - Gniazdo Unix `/run/trinit/control.sock` + `trictl status`
 - Logi w stylu `[  OK  ]` / `[ FAIL ]`
 - Test dymny: boot QEMU w CI (GitHub Actions ma KVM? — do weryfikacji)
+
+---
+
+## 18. [x] Etap 11: live ISO z Calamares + repo pakietów `[fern]` — 2026-12-13
+
+ISO 1,6 GB (limit 2,7 GB): autologin `live` → labwc + dolny pasek,
+Calamares z brandingiem Fern. Trinit instalowany jako pakiet pacman
+z repo `[fern]` (GitHub Pages, `ace2821/fern-linux-pkgs`);
+publikacja: `scripts/publish-pkgs.sh`. Poprawki coldplug/drm
+(pułapki 23–28 w AGENTS.md), VT-ack w `trinit --user`.
+
+**Jak sprawdzić:** `./scripts/qemu/build-iso.sh` i
+`python3 scripts/qemu/console_probe.py --iso --screenshot build/vm/iso-desktop.ppm "sleep 25; pacman -Q trinit; pgrep -a calamares"` — Calamares OK, trinit 0.1.0-1.
+
+---
+
+## 19. [ ] Klikalny test instalacji przez Calamares (etap 11 ciąg dalszy)
+
+Przejść kreator na pusty `build/vm/install.img`: partycje (erase),
+użytkownik, instalacja, reboot do zainstalowanego systemu.
+Do zrobienia ręcznie w oknie QEMU (`scripts/qemu/run-iso.sh`)
+albo przez sendkey w probe — najpierw ręcznie.

@@ -1,0 +1,32 @@
+# Pakiet Trinita dla repozytorium Fern Linux (etap 11+).
+#
+# Budowanie: scripts/publish-pkgs.sh stawia obok ten plik i tarball
+# źródeł `trinit-<wersja>.tar.gz` (katalog trinit/ z tego repo,
+# bez target/) i woła makepkg. Suma SKIP: pakujemy własne źródła
+# z bieżącego checkoutu FernLinux, a repo pacman i tak jest
+# SigLevel=TrustAll (v0.1, klucz GPG repo — etap późniejszy).
+
+pkgname=trinit
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fern Linux init: PID 1, service manager (trinitd), trictl, trinit-parse"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('glibc')
+makedepends=('cargo' 'rust')
+source=("trinit-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p trinit -p trinitd -p trictl -p trinit-parse
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/trinit       "$pkgdir/usr/bin/trinit"
+    install -Dm755 target/release/trinitd      "$pkgdir/usr/bin/trinitd"
+    install -Dm755 target/release/trictl       "$pkgdir/usr/bin/trictl"
+    install -Dm755 target/release/trinit-parse "$pkgdir/usr/bin/trinit-parse"
+}

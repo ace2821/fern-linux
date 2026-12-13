@@ -1,8 +1,15 @@
 # Coldplug urządzeń: ponowne wyemitowanie zdarzeń "add" udev.
 #
 # Odpowiednik `ExecStartPost=/usr/bin/udevadm trigger --action=add`
-# z jednostki systemd-udevd.service. Pętla ponawia trigger, dopóki
-# udevd nie zgłosi gotowości (gniazdo sterujące /run/udev/control).
+# z jednostki systemd-udevd.service. Pułapki sprawdzone w QEMU
+# (etapy 7 i 11):
+# - samo `udevadm trigger` kończy się sukcesem, nawet gdy udevd jeszcze
+#   nie słucha (gniazdo /run/udev/control z initramfs potrafi być
+#   „martwe”) — zdarzenia giną bez błędu. Dlatego czekamy na działający
+#   proces udevd i ponawiamy trigger, aż reguły faktycznie utworzą
+#   /dev/input/by-path (bez tego węzły /dev/input zostają root:root 0600
+#   i libinput w labwc widzi „no input devices”).
+# - `udevadm settle` czeka, aż kolejka udevd się opróżni.
 
 [Unit]
 Description = "Coldplug urządzeń (udevadm trigger)"
@@ -10,7 +17,7 @@ After = ["udev.service"]
 
 [Service]
 Type = "oneshot"
-ExecStart = "/bin/bash -c 'for i in $(seq 1 20); do /usr/bin/udevadm trigger --action=add && break; sleep 0.5; done'"
+ExecStart = "/bin/bash -c 'for i in $(seq 1 80); do pgrep -x systemd-udevd >/dev/null && [ -S /run/udev/control ] && break; sleep 0.25; done; for i in $(seq 1 40); do /usr/bin/udevadm trigger --action=add; /usr/bin/udevadm settle --timeout=10; [ -n \"$(ls /dev/input/by-path 2>/dev/null)\" ] && break; sleep 0.5; done'"
 RemainAfterExit = true
 
 [Install]
