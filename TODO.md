@@ -291,7 +291,11 @@ partycji, wybór DE/WM (8 opcji), bootloader GRUB/triboot,
 auto-reboot, shell tty2 przy awarii. Podetapy 12a–12f wg
 `docs/fe-installer-architektura.md`. Zrobione na razie: szkielet
 `trinit/fe-installer` (język+sieć, kompiluje się), specyfikacje
-UI/architektury, strona WWW (zad. 21). Triboot: fork robi agent.
+UI/architektury, strona WWW (zad. 21). Triboot ZROBIONY (fork `ace2821/triboot`, pakiet `triboot` w [fern],
+boot na VM jeszcze bez testu — 12f). **12a spike zaliczony
+2026-12-13:** pakiet `fe-installer` w [fern], ISO bootuje
+Cage+FE fullscreen (ekran języka 6 języków), zabicie FE =
+nadzorca restartuje (sonda, `build/vm/iso-fe.png`). Dalej: 12b backend.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
