@@ -1,0 +1,15 @@
+# Tylko ISO live (etap 12): shell ratunkowy na tty2.
+# FE Installer działa fullscreen na tty1 (Cage); awaria instalatora
+# = auto-restart, a tu jest terminal do diagnozy (root bez hasła w live).
+
+[Unit]
+Description = "Shell ratunkowy root na tty2 (ISO live)"
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/agetty --autologin root tty2 38400"
+Restart = "always"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]

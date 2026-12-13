@@ -17,6 +17,13 @@
 
 html { scroll-behavior: auto; }
 
+/* Nagłówki: krój szeryfowy, celowo inny niż sans w treści
+   (strona ma nie wyglądać jak generyczny szablon). */
+h1, h2, h3 {
+  font-family: Georgia, "Iowan Old Style", "Times New Roman", Times, serif;
+  font-weight: 700;
+}
+
 body {
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -92,7 +99,7 @@ a:focus-visible, button:focus-visible {
 .main-nav a {
   display: block;
   padding: 9px 15px;
-  border-radius: 999px;
+  border-radius: 4px;
   color: #dfe7df;
   text-decoration: none;
   font-size: 0.98rem;
@@ -105,12 +112,12 @@ a:focus-visible, button:focus-visible {
   font-weight: 600;
 }
 
-/* ---------- Hero ---------- */
+/* ---------- Hero: pełne tło, do lewej, bez gradientów ---------- */
 .hero {
-  background: linear-gradient(180deg, var(--fern-soft), var(--bg));
-  border-bottom: 1px solid var(--line);
-  padding: 52px 0 44px;
-  text-align: center;
+  background: var(--fern-soft);
+  border-bottom: 3px solid var(--fern);
+  padding: 44px 0 36px;
+  text-align: left;
 }
 
 .hero img.logo-big {
@@ -121,31 +128,30 @@ a:focus-visible, button:focus-visible {
 
 .hero h1 {
   font-size: 2.6rem;
-  line-height: 1.15;
+  line-height: 1.12;
   margin: 0 0 14px;
-  letter-spacing: -0.02em;
 }
 
 .hero .lead {
-  max-width: 680px;
-  margin: 0 auto 26px;
+  max-width: 42em;
+  margin: 0 0 26px;
   font-size: 1.15rem;
   color: var(--ink-soft);
 }
 
 .page-head { padding: 40px 0 8px; }
-.page-head h1 { font-size: 2.1rem; margin: 0 0 10px; letter-spacing: -0.015em; }
+.page-head h1 { font-size: 2.1rem; margin: 0 0 10px; }
 .page-head .lead { color: var(--ink-soft); max-width: 720px; margin: 0; font-size: 1.08rem; }
 
-/* ---------- Przyciski ---------- */
+/* ---------- Przyciski: prostokątne, bez pigułek ---------- */
 .btn {
   display: inline-block;
   padding: 11px 22px;
-  border-radius: 999px;
+  border-radius: 4px;
   text-decoration: none;
   font-weight: 600;
   border: 1px solid transparent;
-  margin: 0 6px 10px;
+  margin: 0 10px 10px 0;
 }
 
 .btn-primary { background: var(--fern); color: #ffffff; }
@@ -153,7 +159,7 @@ a:focus-visible, button:focus-visible {
 .btn-outline { border-color: var(--fern); color: var(--fern-dark); background: transparent; }
 .btn-outline:hover { background: var(--fern-soft); color: var(--fern-dark); }
 
-/* ---------- Sekcje i karty ---------- */
+/* ---------- Sekcje i bloki redakcyjne (bez pudeł i cieni) ---------- */
 main { padding: 8px 0 56px; }
 
 section { margin-top: 40px; }
@@ -161,7 +167,6 @@ section { margin-top: 40px; }
 section h2 {
   font-size: 1.55rem;
   margin: 0 0 14px;
-  letter-spacing: -0.01em;
 }
 
 section p { max-width: 46em; }
@@ -169,15 +174,13 @@ section p { max-width: 46em; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 18px;
+  gap: 28px;
   margin-top: 20px;
 }
 
 .card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 22px;
+  border-top: 2px solid var(--ink);
+  padding: 16px 0 4px;
 }
 
 .card h3 { margin: 0 0 8px; font-size: 1.12rem; }
@@ -190,8 +193,8 @@ section p { max-width: 46em; }
   text-transform: uppercase;
   color: var(--fern-dark);
   background: var(--fern-soft);
-  border-radius: 999px;
-  padding: 3px 10px;
+  border-radius: 3px;
+  padding: 3px 8px;
   margin-bottom: 12px;
 }
 
@@ -201,27 +204,21 @@ section p { max-width: 46em; }
 .steps { counter-reset: step; list-style: none; padding: 0; margin: 20px 0 0; }
 .steps li {
   counter-increment: step;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  padding: 18px 22px 18px 64px;
+  border-top: 1px solid var(--line);
+  padding: 16px 0 16px 58px;
   position: relative;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 .steps li::before {
   content: counter(step);
   position: absolute;
-  left: 18px;
-  top: 18px;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  background: var(--fern);
-  color: #ffffff;
+  left: 2px;
+  top: 10px;
+  font-family: Georgia, "Times New Roman", Times, serif;
+  font-size: 2rem;
   font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  line-height: 1;
+  color: var(--fern);
 }
 .steps h3 { margin: 2px 0 6px; font-size: 1.08rem; }
 .steps p { margin: 0; color: var(--ink-soft); }

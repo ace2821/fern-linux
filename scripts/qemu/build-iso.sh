@@ -35,15 +35,17 @@ for f in services/system/*.toml; do
 done
 sudo install -Dm644 scripts/qemu/services/getty.toml "$AIROOTFS/usr/lib/fern/services/getty.toml"
 sudo install -Dm644 scripts/qemu/services/getty-tty1.toml "$AIROOTFS/usr/lib/fern/services/getty-tty1.toml"
+sudo install -Dm644 scripts/qemu/services/getty-tty2.toml "$AIROOTFS/usr/lib/fern/services/getty-tty2.toml"
 
 # Pliki dla customize_airootfs.sh (użytkownik live, konfiguracje pulpitu).
 FF="$AIROOTFS/root/fern-files"
 sudo install -d "$FF/services-system" "$FF/services-user" \
     "$FF/desktop/labwc" "$FF/desktop/waybar" "$FF/desktop/fuzzel" "$FF/branding"
 sudo cp -a services/system/. "$FF/services-system/"
-# fe-installer.toml: kiosk Cage jeszcze NIE zastępuje labwc w live (12a).
+# Sesja live (12a): Cage+FE Installer zamiast labwc — pomijamy labwc.toml.
+# (waybar/swaybg jechały z autostartu labwc, więc też znikają z live.)
 for f in services/user/*.toml; do
-    [ "$(basename "$f")" = "fe-installer.toml" ] && continue
+    [ "$(basename "$f")" = "labwc.toml" ] && continue
     sudo install -Dm644 "$f" "$FF/services-user/$(basename "$f")"
 done
 sudo install -Dm644 desktop/labwc/rc.xml "$FF/desktop/labwc/rc.xml"

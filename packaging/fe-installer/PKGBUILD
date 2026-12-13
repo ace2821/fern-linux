@@ -1,0 +1,26 @@
+# Pakiet FE Installera dla repozytorium Fern Linux (etap 12).
+# Budowa: tarball źródeł workspace trinit/ (jak pakiet trinit) + makepkg.
+# Uwaga: wymaga gtk4 na systemie budowania (makedepends przez cargo nie
+# wystarczy — nagłówki GTK4 muszą być zainstalowane na hoście).
+
+pkgname=fe-installer
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fern Linux installer (FE Installer, GTK4 + Cage kiosk)"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('gtk4' 'networkmanager')
+makedepends=('cargo' 'rust')
+source=("trinit-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p fe-installer
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/fe-installer "$pkgdir/usr/bin/fe-installer"
+}
