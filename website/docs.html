@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs</title>
+  <meta name="description" content="Dokumentacja Fern Linux w pigułce: komendy trictl, format usług TOML, architektura Trinita oraz linki do repozytoriów.">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="Logo Fern Linux">
+      <span>Fern Linux<small>Lekki Arch z własnym initem</small></span>
+    </a>
+    <nav class="main-nav" aria-label="Nawigacja główna">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="downloads.html">Downloads</a></li>
+        <li><a href="docs.html" aria-current="page">Docs</a></li>
+        <li><a href="github.html">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <div class="page-head">
+      <h1>Docs</h1>
+      <p class="lead">Najważniejsze informacje o Fern Linux w jednym miejscu:
+      jak sterować systemem, jak pisać własne usługi i jak zbudowany jest Trinit.
+      Pełną dokumentację rozwijamy razem z projektem.</p>
+    </div>
+
+    <section aria-labelledby="trictl">
+      <h2 id="trictl">Komendy <code>trictl</code></h2>
+      <p><code>trictl</code> to małe narzędzie użytkownika do sterowania
+      Trinitem — odpowiednik <code>systemctl</code>, ale bez udawania,
+      że jesteśmy systemd. Rozmawia z menedżerem usług <code>trinitd</code>
+      przez gniazdo Unix w <code>/run/trinit/</code>.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Komenda</th><th>Znaczenie</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>trictl status</code></td><td>Co działa, co padło, co jest w trakcie uruchamiania (jedna linia na usługę).</td></tr>
+            <tr><td><code>trictl start &lt;usługa&gt;</code></td><td>Uruchamia jedną usługę.</td></tr>
+            <tr><td><code>trictl stop &lt;usługa&gt;</code></td><td>Zatrzymuje jedną usługę.</td></tr>
+            <tr><td><code>trictl restart &lt;usługa&gt;</code></td><td>Zatrzymuje usługę i uruchamia ją ponownie.</td></tr>
+            <tr><td><code>trictl reload</code></td><td>Przeładowuje usługi typu notify-reload (wysyła im signal SIGUSR1).</td></tr>
+            <tr><td><code>trictl poweroff</code></td><td>Grzeczne wyłączenie maszyny.</td></tr>
+            <tr><td><code>trictl reboot</code></td><td>Restart komputera.</td></tr>
+            <tr><td><code>trictl --version</code></td><td>Pokazuje wersję.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Przykład wyniku <code>trictl status</code>:</p>
+      <pre><code>dbus.service running 412 3s
+network-manager.service running 501 2s
+bluetooth.service failed - -</code></pre>
+      <p>Do diagnostyki służy też <code>trinit-parse</code>: pokazuje,
+      jak Trinit rozumie dany plik usługi, a z flagą <code>--plan</code> —
+      fale startu usług i braki w zależnościach. Niczego nie uruchamia
+      i nie wymaga uprawnień roota.</p>
+    </section>
+
+    <section aria-labelledby="toml">
+      <h2 id="toml">Format usług TOML</h2>
+      <p>Własne usługi Fern Linux piszemy w TOML-u. Pliki
+      <code>.service</code> z pakietów Archa są tylko do odczytu —
+      Trinit ich nie modyfikuje, bo to własność pacmana.</p>
+      <p>Pliki usług leżą w trzech miejscach:</p>
+      <ul>
+        <li><code>/usr/lib/fern/services/</code> — usługi systemowe Fern Linux;</li>
+        <li><code>/etc/fern/services/</code> — nadpisania administratora (mają priorytet);</li>
+        <li><code>~/.config/fern/services/</code> — usługi sesji użytkownika (np. PipeWire, labwc).</li>
+      </ul>
+      <p>Nazwa usługi bierze się z nazwy pliku: <code>dbus.toml</code> to
+      usługa <code>dbus.service</code>. Minimalny plik usługi to dosłownie
+      dwie linie:</p>
+      <pre><code>[Service]
+ExecStart = "/usr/bin/labwc"</code></pre>
+      <p>Pełny przykład z zależnościami, użytkownikiem i restartem:</p>
+      <pre><code>[Unit]
+Description = "System bus DBus"
+After = ["network.target"]
+Wants = ["network.target"]
+
+[Service]
+Type = "notify"
+ExecStart = "/usr/bin/dbus-broker-launch --scope system --audit"
+User = "messagebus"
+Group = "messagebus"
+Restart = "on-failure"
+RestartSec = 2
+
+[Install]
+WantedBy = ["multi-user.target"]</code></pre>
+      <p>Najważniejsze pola:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Pole</th><th>Znaczenie</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>ExecStart</code></td><td>Polecenie startowe (wymagane). Składnia jak w systemd.</td></tr>
+            <tr><td><code>After</code> / <code>Before</code></td><td>Kolejność uruchamiania względem innych usług.</td></tr>
+            <tr><td><code>Requires</code></td><td>Twarda zależność: „bez tego nie ma sensu”.</td></tr>
+            <tr><td><code>Wants</code></td><td>Miękka zależność: „miło by było” — błąd tamtej usługi nie zatrzymuje tej.</td></tr>
+            <tr><td><code>Type</code></td><td>Typ usługi: <code>simple</code>, <code>oneshot</code>, <code>forking</code>, <code>notify</code>, <code>dbus</code>, <code>exec</code>, <code>idle</code>.</td></tr>
+            <tr><td><code>User</code> / <code>Group</code></td><td>Użytkownik i grupa procesu usługi.</td></tr>
+            <tr><td><code>Restart</code>, <code>RestartSec</code></td><td>Polityka restartu po awarii i czas oczekiwania przed restartem.</td></tr>
+            <tr><td><code>Environment</code></td><td>Zmienne środowiska przekazywane do procesu.</td></tr>
+            <tr><td><code>WantedBy</code></td><td>Targety, które mają uruchamiać usługę (sekcja <code>[Install]</code>).</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Plik TOML jest surowy: brak <code>ExecStart</code>, literówka
+      w nazwie pola albo nieznany typ usługi kończą się błędem z nazwą pola
+      i komunikatem po polsku. Świadomie odkładamy na później m.in. timery,
+      aktywację gniazdami i pełną obsługę zmiennych w <code>ExecStart</code>.</p>
+    </section>
+
+    <section aria-labelledby="architektura">
+      <h2 id="architektura">Jak zbudowany jest Trinit</h2>
+      <p>Trinit to trzy małe programy:</p>
+      <div class="card">
+        <div class="table-wrap" style="margin:0">
+          <table>
+            <thead>
+              <tr><th>Program</th><th>Rola</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>trinit</code></td><td>PID&nbsp;1. Tylko montuje systemy plików, zbiera zombie, łapie sygnały wyłączenia i pilnuje menedżera. Nic więcej — PID&nbsp;1 nie może zginąć.</td></tr>
+              <tr><td><code>trinitd</code></td><td>Menedżer usług. Odpala usługi równolegle według zależności, restartuje je po awariach, loguje i zatrzymuje przy wyłączeniu.</td></tr>
+              <tr><td><code>trictl</code></td><td>Narzędzie użytkownika: <code>status</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>poweroff</code>, <code>reboot</code>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p>Dlaczego dwa procesy? Bo PID&nbsp;1 nie może umrzeć — jeśli padnie,
+      jądro wpada w panic. Mały PID&nbsp;1 jest łatwy do przejrzenia
+      i trudny do zepsucia, a gdy menedżer się wywali, PID&nbsp;1 uruchamia
+      go ponownie.</p>
+    </section>
+
+    <section aria-labelledby="rozbudowa">
+      <h2 id="rozbudowa">Do rozbudowy</h2>
+      <p>Te strony będą rosnąć razem z projektem. W przygotowaniu:</p>
+      <ul>
+        <li>pełny opis wszystkich pól formatu TOML i składni <code>ExecStart</code>;</li>
+        <li>dokumentacja aktywacji gniazdami i timerów (planowane etapy);</li>
+        <li>przewodnik po budowaniu własnego pakietu — patrz strona <a href="github.html">GitHub</a>;</li>
+        <li>porównanie wydajności bootu z pomiarami w QEMU.</li>
+      </ul>
+      <p>Już dziś działają repozytorium pakietów
+      <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>
+      oraz — równolegle powstający — fork bootloadera
+      <a href="https://github.com/ace2821/triboot">ace2821/triboot</a>.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p>Fern Linux — projekt hobbystyczny w rozwoju.</p>
+    <nav class="foot-nav" aria-label="Stopka">
+      <a href="index.html">Home</a>
+      <a href="downloads.html">Downloads</a>
+      <a href="docs.html">Docs</a>
+      <a href="github.html">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>

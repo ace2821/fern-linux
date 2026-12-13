@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GitHub — Fern Linux</title>
+  <meta name="description" content="Repozytoria Fern Linux na GitHubie: pakiety [fern], fork bootloadera triboot oraz instrukcja budowania i publikowania pakietu trinit.">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="Logo Fern Linux">
+      <span>Fern Linux<small>Lekki Arch z własnym initem</small></span>
+    </a>
+    <nav class="main-nav" aria-label="Nawigacja główna">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="downloads.html">Downloads</a></li>
+        <li><a href="docs.html">Docs</a></li>
+        <li><a href="github.html" aria-current="page">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <div class="page-head">
+      <h1>GitHub</h1>
+      <p class="lead">Kod Fern Linux żyje na GitHubie: osobno pakiety,
+      osobno bootloader, a główne źródła systemu — wkrótce.</p>
+    </div>
+
+    <section aria-labelledby="repozytoria">
+      <h2 id="repozytoria">Repozytoria projektu</h2>
+      <div class="grid">
+        <article class="card">
+          <span class="tag">Repozytorium pacmana</span>
+          <h3><a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a></h3>
+          <p>Źródła pakietów Fern Linux (gałąź <code>main</code>: PKGBUILD
+          i tarball źródłowy trinita) oraz samo repozytorium pacmana
+          <code>[fern]</code> publikowane przez GitHub Pages
+          (gałąź <code>gh-pages</code>). To stąd pacman pobiera pakiet
+          <code>trinit</code> — adres:
+          <code>https://ace2821.github.io/fern-linux-pkgs</code>.</p>
+        </article>
+        <article class="card">
+          <span class="tag">W przygotowaniu</span>
+          <h3><a href="https://github.com/ace2821/triboot">ace2821/triboot</a></h3>
+          <p>Fork bootloadera tworzony równolegle z rozwojem strony.
+          Ma obsługiwać start Fern Linux z własnym zestawem wpisów
+          i ekranem startowym w zgodzie z brandingiem projektu.
+          Prace trwają — zajrzyj po aktualności do repozytorium.</p>
+        </article>
+        <article class="card">
+          <span class="tag">Ta strona</span>
+          <h3><a href="https://github.com/ace2821/fern-linux-site">ace2821/fern-linux-site</a></h3>
+          <p>Źródła tej witryny: czysty HTML i CSS, bez frameworków,
+          bez builda. Strona działa na GitHub Pages z gałęzi
+          <code>main</code> tego repozytorium.</p>
+        </article>
+      </div>
+      <div class="note">
+        <strong>Repozytorium głównego systemu</strong>
+        <p>Kod źródłowy całego Fern Linux (Trinit, usługi, konfiguracja
+        pulpitu i profil ISO) nie jest jeszcze opublikowany w publicznym
+        repozytorium. Pracujemy nad jego przygotowaniem — link pojawi się
+        tutaj, gdy tylko repozytorium będzie gotowe.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="pakiet">
+      <h2 id="pakiet">Jak zbudować i opublikować pakiet</h2>
+      <p>Pakiety Fern Linux buduje i publikuje skrypt
+      <code>scripts/publish-pkgs.sh</code> z głównego repozytorium projektu.
+      Wymaga środowiska Archa z <code>makepkg</code> i <code>repo-add</code>
+      oraz zalogowanego klienta <code>gh</code>. Samo budowanie i publikację
+      uruchamia jedno polecenie:</p>
+      <pre><code>./scripts/publish-pkgs.sh</code></pre>
+      <p>Skrypt krok po kroku:</p>
+      <ol>
+        <li>spakowuje źródła workspace trinita do tarballa źródłowego;</li>
+        <li>buduje pakiet <code>trinit</code> przez <code>makepkg</code> z pliku PKGBUILD;</li>
+        <li>na gałęzi <code>main</code> repozytorium pakietów zapisuje PKGBUILD i tarball — to źródła pakietu;</li>
+        <li>na gałęzi <code>gh-pages</code> publikuje gotowy pakiet wraz z bazą repozytorium (<code>fern.db.tar.gz</code>) — GitHub Pages serwuje ją jako repozytorium pacmana <code>[fern]</code>;</li>
+        <li>przy pierwszym uruchomieniu włącza GitHub Pages dla repozytorium pakietów.</li>
+      </ol>
+      <p>Efekt końcowy jest ten sam, który opisuje strona
+      <a href="downloads.html">Downloads</a>: po dodaniu sekcji
+      <code>[fern]</code> do <code>/etc/pacman.conf</code> pakiet trinita
+      instaluje się zwykłym <code>pacman -S trinit</code>.</p>
+    </section>
+
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p>Fern Linux — projekt hobbystyczny w rozwoju.</p>
+    <nav class="foot-nav" aria-label="Stopka">
+      <a href="index.html">Home</a>
+      <a href="downloads.html">Downloads</a>
+      <a href="docs.html">Docs</a>
+      <a href="github.html">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>

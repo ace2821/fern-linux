@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fern Linux</title>
+  <meta name="description" content="Fern Linux to lekka dystrybucja oparta na Arch Linux, z własnym initem Trinit (Rust) zamiast systemd, usługami w formacie TOML i pulpitem labwc. Projekt hobbystyczny w rozwoju.">
+  <link rel="icon" href="assets/logo.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="wrap header-inner">
+    <a class="brand" href="index.html">
+      <img src="assets/logo.png" alt="Logo Fern Linux">
+      <span>Fern Linux<small>Lekki Arch z własnym initem</small></span>
+    </a>
+    <nav class="main-nav" aria-label="Nawigacja główna">
+      <ul>
+        <li><a href="index.html" aria-current="page">Home</a></li>
+        <li><a href="downloads.html">Downloads</a></li>
+        <li><a href="docs.html">Docs</a></li>
+        <li><a href="github.html">GitHub</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <img class="logo-big" src="assets/logo.png" alt="Logo Fern Linux — paproć">
+    <h1>Fern Linux</h1>
+    <p class="lead">Lekka dystrybucja oparta na Arch Linux, ale z własnym
+    initem <strong>Trinit</strong> zamiast systemd jako PID&nbsp;1, usługami
+    własnymi w formacie TOML i szybkim pulpitem labwc.</p>
+    <p>
+      <a class="btn btn-primary" href="downloads.html">Pobierz / zbuduj</a>
+      <a class="btn btn-outline" href="docs.html">Dokumentacja</a>
+    </p>
+  </div>
+</div>
+
+<main>
+  <div class="wrap">
+
+    <section aria-labelledby="filary">
+      <h2 id="filary">Trzy filary projektu</h2>
+      <p>Fern Linux nie jest „Archem dla początkujących”. To dystrybucja
+      zbudowana wokół własnego oprogramowania startowego — przy zachowaniu
+      pakietów i repozytoriów Archa.</p>
+      <div class="grid">
+        <article class="card">
+          <span class="tag">PID 1 · Rust</span>
+          <h3>Trinit</h3>
+          <p>Własny init napisany w Rust. Mały proces PID&nbsp;1 osobno,
+          menedżer usług <code>trinitd</code> osobno — jeśli menedżer padnie,
+          PID&nbsp;1 uruchomi go ponownie. Sterowanie odbywa się komendą
+          <code>trictl</code>.</p>
+        </article>
+        <article class="card">
+          <span class="tag">Format TOML</span>
+          <h3>Usługi we własnym formacie</h3>
+          <p>Własne usługi piszemy w czytelnym TOML-u. Pliki
+          <code>.service</code> z pakietów Archa Trinit tylko czyta —
+          dzięki temu pakiety działają bez przepisywania, a pliki pacmana
+          zostają nienaruszone.</p>
+        </article>
+        <article class="card">
+          <span class="tag">Wayland</span>
+          <h3>Pulpit labwc</h3>
+          <p>Kompozytor labwc z dolnym paskiem przypominającym GNOME:
+          górna belka, dock na dole i menu aplikacji. Bez blura
+          i ciężkich efektów — pulpit ma być szybki.</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="roznica">
+      <h2 id="roznica">Czym się różni od zwykłego Archa</h2>
+      <p>Najważniejsza różnica: <strong>systemd nie jest tutaj procesem
+      PID&nbsp;1</strong>. Zastępuje go Trinit. Pakiety Archa nadal działają,
+      bo Trinit rozumie ich pliki <code>.service</code> — czyta je, ale nigdy
+      nie modyfikuje. Własne usługi Fern Linux opisujemy natomiast
+      w prostszym formacie TOML.</p>
+      <p>Usługi niezależne startują równolegle, a wszystkie definicje
+      parsujemy raz na początku — ścieżka krytyczna bootu to najdłuższa
+      zależność, a nie suma czasów startu każdej usługi. Projekt celuje
+      w szybki boot porównywalny z lekkimi initami, ale uczciwie: to
+      projekt hobbystyczny, wciąż w rozwoju, i każdą zmianę mierzymy
+      najpierw w maszynie wirtualnej QEMU.</p>
+      <div class="grid">
+        <article class="card">
+          <h3>Szybki start systemu</h3>
+          <p>Równoległe uruchamianie usług według zależności, bez ciężkiego
+          runtime i bez pośredniej powłoki dla każdej usługi.</p>
+        </article>
+        <article class="card">
+          <h3>Pakiety Archa działają dalej</h3>
+          <p>Trinit czyta pliki <code>.service</code> z pakietów Archa,
+          więc nie trzeba przepisywać usług dla NetworkManagera, DBus
+          i innych pakietów.</p>
+        </article>
+        <article class="card">
+          <h3>Usługi w TOML</h3>
+          <p>Własne usługi to jeden czytelny plik tekstowy. Literówka
+          w nazwie pola kończy się jasnym błędem z nazwą pola — po polsku.</p>
+        </article>
+        <article class="card">
+          <h3>Lekki pulpit</h3>
+          <p>labwc z dolnym paskiem, bez blura i ciężkich efektów.
+          Pulpit ma wyglądać znajomo i działać szybko, też w QEMU.</p>
+        </article>
+      </div>
+    </section>
+
+    <section aria-labelledby="status">
+      <h2 id="status">Status projektu</h2>
+      <p>Jesteśmy na etapie <strong>11/12</strong>: działa już ISO live,
+      a instalator <strong>FE Installer</strong> jest w budowie. Poniżej
+      stan prac — bez lukrowania.</p>
+      <ul class="status-list">
+        <li><span class="dot" aria-hidden="true"></span><span><strong>Trinit</strong> — PID&nbsp;1, menedżer usług i <code>trictl</code> działają; usługi testujemy w QEMU.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>Repozytorium pakietów [fern]</strong> — pakiet <code>trinit</code> publikujemy na GitHub Pages, instaluje się go pacmanem.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>ISO live</strong> — budowane ze źródeł, bootuje z pulpitem labwc; uruchamiamy je w QEMU.</span></li>
+        <li><span class="dot next" aria-hidden="true"></span><span><strong>FE Installer</strong> — instalator w budowie (etap 11/12); klikalny test instalacji to najbliższy krok.</span></li>
+        <li><span class="dot next" aria-hidden="true"></span><span><strong>Triboot</strong> — fork bootloadera powstaje równolegle; prace trwają.</span></li>
+      </ul>
+      <div class="note warn">
+        <strong>Uczciwie o stanie projektu</strong>
+        <p>Fern Linux to przedsięwzięcie hobbystyczne w rozwoju. Nie jest
+        jeszcze systemem gotowym do codziennego użytku na głównym komputerze —
+        wszystko testujemy najpierw w QEMU.</p>
+      </div>
+    </section>
+
+    <section aria-labelledby="szybki-start">
+      <h2 id="szybki-start">Szybki start</h2>
+      <ol class="steps">
+        <li>
+          <h3>Dodaj repozytorium [fern] do pacmana</h3>
+          <p>Dzięki temu możesz zainstalować pakiet <code>trinit</code>
+          z naszego repozytorium. Gotową konfigurację znajdziesz na stronie
+          <a href="downloads.html">Downloads</a>.</p>
+        </li>
+        <li>
+          <h3>Zbuduj ISO ze źródeł</h3>
+          <p>Sklonuj źródła i uruchom skrypt budujący ISO. Obraz trafi do
+          katalogu <code>build/vm/</code>. Dokładne polecenia są na stronie
+          <a href="downloads.html">Downloads</a>.</p>
+        </li>
+        <li>
+          <h3>Uruchom w QEMU</h3>
+          <p>Najpierw przetestuj system w maszynie wirtualnej — tak pracujemy
+          nad Fern Linux na co dzień. Potem zajrzyj do <a href="docs.html">Docs</a>,
+          żeby poznać komendy <code>trictl</code> i format usług TOML.</p>
+        </li>
+      </ol>
+    </section>
+
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <p>Fern Linux — projekt hobbystyczny w rozwoju.</p>
+    <nav class="foot-nav" aria-label="Stopka">
+      <a href="index.html">Home</a>
+      <a href="downloads.html">Downloads</a>
+      <a href="docs.html">Docs</a>
+      <a href="github.html">GitHub</a>
+    </nav>
+  </div>
+</footer>
+
+</body>
+</html>
