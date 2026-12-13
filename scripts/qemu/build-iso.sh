@@ -41,7 +41,11 @@ FF="$AIROOTFS/root/fern-files"
 sudo install -d "$FF/services-system" "$FF/services-user" \
     "$FF/desktop/labwc" "$FF/desktop/waybar" "$FF/desktop/fuzzel" "$FF/branding"
 sudo cp -a services/system/. "$FF/services-system/"
-sudo cp -a services/user/. "$FF/services-user/"
+# fe-installer.toml: kiosk Cage jeszcze NIE zastępuje labwc w live (12a).
+for f in services/user/*.toml; do
+    [ "$(basename "$f")" = "fe-installer.toml" ] && continue
+    sudo install -Dm644 "$f" "$FF/services-user/$(basename "$f")"
+done
 sudo install -Dm644 desktop/labwc/rc.xml "$FF/desktop/labwc/rc.xml"
 sudo install -Dm644 desktop/labwc/autostart-live "$FF/desktop/labwc/autostart-live"
 sudo install -Dm644 desktop/waybar/config.jsonc "$FF/desktop/waybar/config.jsonc"

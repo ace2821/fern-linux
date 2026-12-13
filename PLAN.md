@@ -382,7 +382,18 @@ kilka pakietów. To etap na osobną sesję (albo dwie) i dużo cierpliwości.
 
 ---
 
-## Etap 12+ — 🕓 Poza wersją 0.1
+## Etap 12 — FE Installer + triboot 🚧 (w trakcie, 2026-12-13)
+
+**Cel:** własny instalator GUI bez pulpitu (Cage kiosk + GTK4):
+język → sieć → dysk (wymaż/edytor) → użytkownik → DE/WM →
+instalacja (kopia squashfs + pacman DE) → GRUB/triboot → reboot.
+Szczegóły: `docs/fe-installer-architektura.md` (oracle),
+`docs/fe-installer-ui.md` (designer), decyzje w `docs/decyzje.md`.
+Podetapy 12a (kiosk spike) → 12b (backend CLI) → 12c (kreator v1)
+→ 12d (DE po jednym) → 12e (edytor partycji) → 12f (triboot+i18n).
+Calamares zostaje w ISO do zielonego 12c.
+
+## Etap 13+ — 🕓 Poza wersją 0.1 (dawny „12+”)
 
 - Aktywacja gniazdami (`.socket`) — potrzebne m.in. dla `dbus.socket`
 - Timery (`.timer`)

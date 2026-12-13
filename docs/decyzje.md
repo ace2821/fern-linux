@@ -745,3 +745,36 @@ Pakiet celowo BEZ `provides/replaces systemd` (późniejszy etap).
 **Dowód QEMU/pacman:** `pacman -Si trinit` z `[fern]` pokazuje
 0.1.0-1; w ISO `pacman -Q trinit` = 0.1.0-1; rootfs obrazu
 dyskowego instaluje pakiet z repo (build-rootfs.sh).
+
+---
+
+## 2026-12-13 — Etap 12 start: FE Installer (GTK4+Cage), triboot, strona WWW
+
+**Decyzje (właściciel, po 3 rundach pytań):** własny instalator
+GUI `fe-installer` (Rust + goły GTK4, pin `gtk4 =0.11.5` z feature
+`v4_18`, bez libadwaita) fullscreen pod Cage (kiosk Wayland, seatd),
+BEZ pulpitu — jak instalator openSUSE. Kolejność ekranów: język
+(PL/EN/DE/ES/RU/TR, własna mapa stringów, przełączanie w runtime)
+→ **sieć (nmcli)** → dysk (wymaż GPT albo pełny edytor partycji;
+backend CLI: `sgdisk`/`parted`/`mkfs.*`, świadomie NIE crate
+libparted — martwy od 2021) → użytkownik (dowolne hasło) →
+wybór DE/WM (labwc/GNOME/KDE/XFCE/Cinnamon/Hyprland/Niri/terminal;
+baza = kopia squashfs, DE dociągane pacmanem w chroocie) →
+podsumowanie → instalacja → auto-reboot. Bootloader: GRUB albo
+**triboot** (fork systemd-boot agenta, pakiet w [fern]). Awaria:
+auto-restart kreatora + shell na tty2. Architektura: monolit root
+z twardą granicą GUI/backend i journalem faz (docs/fe-installer-
+architektura.md, spec UI: docs/fe-installer-ui.md).
+
+**Strona WWW:** statyczna, bez JS/frameworków; repo
+`ace2821/fern-linux-site` (GitHub Pages, gałąź main):
+https://ace2821.github.io/fern-linux-site/ — podstrony Downloads,
+Docs, Github. Źródła w `website/` tego repo.
+
+**Powód:** instalator bez pulpitu jest docelową formą ISO
+(boot → instalator), a własny kreator daje pełną kontrolę
+(Hasła bez limitów, triboot, wybór DE) bez ograniczeń Calamaresa.
+
+**Ryzyko:** GNOME/KDE bez logind mogą nie działać — żaden DE
+nie trafia do UI bez zielonego bootu w QEMU (12d, jeden na raz).
+Pełny edytor partycji = najdelikatniejsza część (12e).

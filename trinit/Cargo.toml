@@ -17,6 +17,7 @@ members = [
     "trinitd",
     "trictl",
     "trinit-parse",
+    "fe-installer",
 ]
 
 [workspace.package]

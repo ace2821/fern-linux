@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–17 i etap 11 (ISO) zrobione; zadanie 11 (pełny pomiar bootu) otwarte; następny: klikalny test instalacji Calamaresa (zadanie 19)**.
+Stan na dziś: **zadania 1–17, etap 11 i strona WWW (21) zrobione; zadanie 11 (pomiar bootu) i 19 (klik test Calamares) otwarte; etap 12 (FE Installer) w trakcie (zad. 20)**.
 
 ---
 
@@ -280,3 +280,28 @@ Przejść kreator na pusty `build/vm/install.img`: partycje (erase),
 użytkownik, instalacja, reboot do zainstalowanego systemu.
 Do zrobienia ręcznie w oknie QEMU (`scripts/qemu/run-iso.sh`)
 albo przez sendkey w probe — najpierw ręcznie.
+
+---
+
+## 20. [ ] Etap 12: FE Installer + triboot 🚧 (w trakcie) — 2026-12-13
+
+Właściciel wybrał: fullscreen bez pulpitu (Cage), własny kreator
+w Rust (GTK4), sieć jako pierwszy ekran po języku, pełny edytor
+partycji, wybór DE/WM (8 opcji), bootloader GRUB/triboot,
+auto-reboot, shell tty2 przy awarii. Podetapy 12a–12f wg
+`docs/fe-installer-architektura.md`. Zrobione na razie: szkielet
+`trinit/fe-installer` (język+sieć, kompiluje się), specyfikacje
+UI/architektury, strona WWW (zad. 21). Triboot: fork robi agent.
+
+**Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
+i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
+z sondy `--iso` (jak w etapie 11).
+
+---
+
+## 21. [x] Strona WWW projektu — 2026-12-13
+
+Prosta strona statyczna (HTML/CSS, bez JS): index/Downloads/Docs/
+Github. Publikacja: https://ace2821.github.io/fern-linux-site/
+(repo `ace2821/fern-linux-site`, GitHub Pages z gałęzi main;
+źródła w `website/`). Agent designer.

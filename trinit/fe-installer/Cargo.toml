@@ -1,0 +1,17 @@
+# FE Installer — własny instalator GUI Fern Linux (etap 12).
+# Uruchamiany fullscreen pod Cage (kiosk Wayland) z ISO live.
+# Kolejność ekranów: język → sieć → dysk → użytkownik → DE/WM → podsumowanie.
+
+[package]
+name = "fe-installer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fern Linux installer (FE Installer)"
+
+[[bin]]
+name = "fe-installer"
+path = "src/main.rs"
+
+[dependencies]
+gtk4 = { version = "=0.11.5", features = ["v4_18"] }

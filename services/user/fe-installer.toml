@@ -1,0 +1,21 @@
+# FE Installer: kiosk Cage na cały ekran (etap 12).
+#
+# NIE jest jeszcze podpinane do autostartu ISO live — build-iso.sh
+# pomija ten plik przy kopiowaniu usług użytkownika (do czasu
+# zielonego spike'a 12a: cage+FE zamiast labwc w sesji live).
+# Po wpięciu: labwc/waybar znikają z sesji live, zostaje tylko cage.
+
+[Unit]
+Description = "FE Installer (Cage kiosk, fullscreen bez pulpitu)"
+
+[Service]
+Type = "simple"
+# Pętla nadzoru: awaria GUI nie gasi ekranu — cage wraca z instalatorem.
+# Shell ratunkowy jest osobno na tty2 (getty-tty2 w profilu ISO).
+ExecStart = "/bin/bash -c 'while true; do /usr/bin/cage -s -- /usr/bin/fe-installer; sleep 1; done'"
+Environment = ["LIBSEAT_BACKEND=seatd", "WLR_RENDERER_ALLOW_SOFTWARE=1"]
+Restart = "always"
+RestartSec = 1
+
+[Install]
+WantedBy = ["session.target"]
