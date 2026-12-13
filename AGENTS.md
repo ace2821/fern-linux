@@ -300,7 +300,10 @@ Te rzeczy realnie bolą przy zastępowaniu systemd. Nie odkrywaj ich od nowa:
     sekwencja exec własna; initramfs przebudowuje `shellprocess`
     przez `mkinitcpio`. `branding.desc`: `componentName` musi
     zgadzać się z nazwą katalogu brandingu, a klucz `slideshow`
-    jest wymagany (brak = FATAL).
+    jest wymagany (brak = FATAL). Hasła użytkownika: Fern pozwala
+    DOWOLNE hasło — brak bloku libpwquality w users.conf oraz
+    `allowWeakPasswords(+Default): true`; sam pwquality (score<40)
+    blokował krótkie hasła mimo `minLength: -1`.
 26. **mkarchiso: `file_permissions` są sprawdzane PRZED pacstrapem**
     — mogą wskazywać tylko pliki z overlaya `iso/airootfs/`.
     Binarek trinita (od etapu 11 z pakietu `[fern]`) tam NIE ma,

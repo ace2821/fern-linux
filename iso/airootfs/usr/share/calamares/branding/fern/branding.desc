@@ -33,7 +33,7 @@ strings:
 images:
     productIcon:         "logo.png"
     productLogo:         "logo.png"
-    productWelcome:      "welcome.png"
+    productWelcome:      "welcome-big.png"
 
 style:
    SidebarBackground:        "#292F34"
