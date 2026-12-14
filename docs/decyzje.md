@@ -778,3 +778,43 @@ Docs, Github. Źródła w `website/` tego repo.
 **Ryzyko:** GNOME/KDE bez logind mogą nie działać — żaden DE
 nie trafia do UI bez zielonego bootu w QEMU (12d, jeden na raz).
 Pełny edytor partycji = najdelikatniejsza część (12e).
+
+---
+
+## 2026-12-14 — Migawka Triboot: decyzje fazy 2 (przed implementacją)
+
+**Decyzje właściciela (3 rundy pytań po rekonesansie oracle/explorer/librarian):**
+
+- **System plików:** btrfs domyślnie dla wszystkich nowych instalacji (FE Installer zakłada
+  układ subwoluminów); ext4 tylko jako świadomy wybór bez migawek, z ostrzeżeniem.
+  Układ: `@`→`/`, `@home`→`/home`, `@var_cache`, `@var_log`, `@tmp` osobno,
+  `@snapshots` top-level (nie zagnieżdżony w `@`), ESP osobno.
+- **Zakres migawki:** tylko system (`@`); `/home` nigdy nie jest cofane.
+- **Kiedy:** automatycznie TYLKO przed dużą aktualizacją przez hook PreTransaction
+  (pakiety kernel/glibc/trinit albo pełne `-Syu`) + ręcznie komendą.
+- **Retencja:** kombinacja max 10 sztuk / 14 dni / 20% dysku; nigdy nie usuwa migawki
+  aktualnie bootowanej ani jedynej pre-update.
+- **Powrót:** boot readonly z migawki (wpis bootloadera), trwałe cofnięcie dopiero
+  przez świadomą promocję (`fpkg rollback`); stary `@` zostaje jako migawka failed.
+- **`/var` rozdzielone:** `/var/cache` i `/var/log` poza migawką (przetrwają rollback),
+  `/var/lib/pacman` cofa się z `@` (spójność bazy pacmana z plikami).
+- **Błąd migawki:** fail-closed — aktualizacja zatrzymana z czytelnym komunikatem
+  (AbortOnFail), wyłączalne w fern.toml.
+- **`fern.toml`:** pełny projekt pliku od razu (sekcje snapshots + przyszły fpkg/kernele),
+  parser w `trinit-core`; migawka trzyma kopię fern.toml (naturalnie w `@`) + metadane
+  poza migawką (`@snapshots/.meta/<id>.toml`).
+- **Kernel/DKMS:** wpis migawki zawsze z kernelem z migawki; po promocji automatyczny
+  rebuild modułów DKMS.
+- **Nazwa/interfejs:** komendy przez przyszły `fpkg` (`fpkg snapshot`,
+  `fpkg snapshots`, `fpkg rollback`) — fpkg dziś NIE istnieje, powstaje minimalny
+  w ramach tego etapu. Nazwa migawki w menu: data + powód.
+- **Bootloader migawki:** GRUB i Triboot od razu (Triboot = kopie kernela+initramfs
+  na ESP per migawka; format entries zweryfikować z forka ace2821/triboot).
+- **Kolejność:** fundament najpierw (fern.toml + model + ręczny obraz btrfs +
+  silnik migawek + hook + wpisy bootloadera), backend FE Installera z btrfs na końcu
+  (decyzja o układzie dysku przed kodowaniem backendu 12b).
+
+**Rozjazdy wykryte w rekonesansie (stan faktyczny ≠ założenia briefu):** brak `fpkg`,
+brak `fern.toml`, brak wyboru kernela/CachyOS i skanera AUR, FE Installer to tylko UI
+(backend 12b nie istnieje), `Triboot` w repo = bootloader (fork systemd-boot),
+a nie mechanizm migawek. Raporty: `docs/triboot-rekon-{repo,librarian,oracle}.md`.
