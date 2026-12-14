@@ -171,8 +171,8 @@ bezpośrednio:
 ```
 qemu-system-x86_64 -enable-kvm -m 2048 \
   -drive file=build/vm/fern-linux.qcow2,if=virtio \
-  -kernel build/root/boot/vmlinuz-linux \
-  -initrd build/root/boot/initramfs-linux.img \
+  -kernel build/root/boot/vmlinuz-linux-zen \
+  -initrd build/root/boot/initramfs-linux-zen.img \
   -append "root=/dev/vda rw console=ttyS0 init=/usr/bin/trinit" \
   -nographic
 ```

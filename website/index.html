@@ -44,6 +44,19 @@
 <main>
   <div class="wrap">
 
+    <section aria-labelledby="ekran">
+      <h2 id="ekran">Fern Linux na ekranie</h2>
+      <p>Zrzuty ekranu z prawdziwego systemu — wynik polecenia
+      <code>fastfetch</code> z danymi komputera oraz lista usług
+      z <code>trictl status</code>.</p>
+      <div class="screens">
+        <img src="assets/screen-fastfetch.png" loading="lazy"
+             alt="Zrzut ekranu z wynikiem polecenia fastfetch: logo paproci w ASCII oraz dane systemu, w tym nazwa systemu, jądro i pamięć">
+        <img src="assets/screen-trictl.png" loading="lazy"
+             alt="Zrzut ekranu z wynikiem polecenia trictl status: lista usług Trinita wraz z ich stanem, numerem PID i czasem działania">
+      </div>
+    </section>
+
     <section aria-labelledby="filary">
       <h2 id="filary">Trzy filary projektu</h2>
       <p>Fern Linux nie jest „Archem dla początkujących”. To dystrybucja
@@ -116,15 +129,13 @@
 
     <section aria-labelledby="status">
       <h2 id="status">Status projektu</h2>
-      <p>Jesteśmy na etapie <strong>11/12</strong>: działa już ISO live,
-      a instalator <strong>FE Installer</strong> jest w budowie. Poniżej
-      stan prac — bez lukrowania.</p>
+      <p>Rzeczowy stan na teraz — co działa, bez lukrowania:</p>
       <ul class="status-list">
-        <li><span class="dot" aria-hidden="true"></span><span><strong>Trinit</strong> — PID&nbsp;1, menedżer usług i <code>trictl</code> działają; usługi testujemy w QEMU.</span></li>
-        <li><span class="dot" aria-hidden="true"></span><span><strong>Repozytorium pakietów [fern]</strong> — pakiet <code>trinit</code> publikujemy na GitHub Pages, instaluje się go pacmanem.</span></li>
-        <li><span class="dot" aria-hidden="true"></span><span><strong>ISO live</strong> — budowane ze źródeł, bootuje z pulpitem labwc; uruchamiamy je w QEMU.</span></li>
-        <li><span class="dot next" aria-hidden="true"></span><span><strong>FE Installer</strong> — instalator w budowie (etap 11/12); klikalny test instalacji to najbliższy krok.</span></li>
-        <li><span class="dot next" aria-hidden="true"></span><span><strong>Triboot</strong> — fork bootloadera powstaje równolegle; prace trwają.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>Trinit jako PID&nbsp;1</strong> — działa: PID&nbsp;1, menedżer usług <code>trinitd</code> i <code>trictl</code> sterują usługami; system testujemy w QEMU.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>Repozytorium pakietów [fern]</strong> — działa: pakiet <code>trinit</code> publikujemy na GitHub Pages i instaluje się go pacmanem.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>ISO live ze źródeł</strong> — działa: obraz budujemy ze źródeł, bootuje z pulpitem labwc i uruchamiamy go w QEMU.</span></li>
+        <li><span class="dot" aria-hidden="true"></span><span><strong>FE Installer</strong> — własny instalator Fern Linux, dostępny w ISO live.</span></li>
+        <li><span class="dot next" aria-hidden="true"></span><span><strong>Triboot</strong> — fork bootloadera rozwija się równolegle.</span></li>
       </ul>
       <div class="note warn">
         <strong>Uczciwie o stanie projektu</strong>

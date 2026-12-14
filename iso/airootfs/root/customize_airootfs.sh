@@ -85,8 +85,8 @@ if [ -d /usr/share/plymouth/themes/fern ]; then
 fi
 
 # --- initramfs z naszym mkinitcpio.conf (hooki udev+plymouth) ---
-# Pakiet linux przy instalacji zbudował initramfs z domyślnym confem
+# Pakiet linux-zen przy instalacji zbudował initramfs z domyślnym confem
 # (hooki systemd) — przebudowujemy na Fernowy.
-mkinitcpio -p linux
+mkinitcpio -p linux-zen
 
 echo "== Fern Linux: customize_airootfs gotowe =="

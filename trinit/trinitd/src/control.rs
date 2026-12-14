@@ -17,8 +17,12 @@
 //!
 //! Odpowiedź kończy się linią `OK` albo jedną linią `ERR <komunikat>`.
 //!
-//! Autoryzacja: klient musi mieć ten sam uid co menedżer albo uid 0
-//! (sprawdzamy `SO_PEERCRED`). Inni użytkownicy dostają `ERR`.
+//! Autoryzacja (sprawdzamy `SO_PEERCRED`): komendy mutujące
+//! (start/stop/restart/reload/poweroff/reboot) tylko dla uid 0 albo
+//! uid menedżera. Komendy tylko-do-odczytu (`ping`, `status`) może
+//! wykonać każdy lokalny użytkownik — zwykły `trictl status` jako
+//! nie-root po prostu działałby inaczej niż jako root tylko przez
+//! błąd uprawnień (poprawione 2026-12-13, etap 12).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::fd::AsFd;
@@ -34,6 +38,14 @@ use crate::manager::Event;
 const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Maks. długość jednej komendy.
 const MAX_LINE: usize = 8192;
+
+/// Komendy tylko do odczytu: dozwolone dla każdego lokalnego użytkownika.
+fn is_readonly(line: &str) -> bool {
+    matches!(
+        line.split_whitespace().next(),
+        Some("ping") | Some("status")
+    )
+}
 
 /// Dopuszczalny uid delegata (0 albo uid menedżera).
 fn peer_allowed(stream: &UnixStream, manager_euid: u32) -> bool {
@@ -73,8 +85,9 @@ fn handle_connection(mut stream: UnixStream, tx: mpsc::Sender<Event>, manager_eu
         return;
     }
 
-    if !peer_allowed(&stream, manager_euid) {
-        let _ = stream.write_all("ERR brak uprawnień do sterowania trinitd\n".as_bytes());
+    if !peer_allowed(&stream, manager_euid) && !is_readonly(&line) {
+        let _ = stream
+            .write_all("ERR brak uprawnień do sterowania trinitd (wymagany root)\n".as_bytes());
         return;
     }
 
@@ -114,6 +127,14 @@ pub fn spawn_server(
     }
     let _ = std::fs::remove_file(socket_path);
     let listener = UnixListener::bind(socket_path)?;
+    // Świadomie 0666 (v0.1): connect() do socketa Uniksa wymaga prawa
+    // zapisu do pliku socketa — bez tego zwykły użytkownik dostaje
+    // EACCES już przy połączeniu, zanim autoryzacja w ogóle zadziała.
+    // Ochrona jest per-klient powyżej (mutacje tylko root), nie trybem pliku.
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o666));
+    }
 
     thread::Builder::new()
         .name("trinitd-control".to_string())

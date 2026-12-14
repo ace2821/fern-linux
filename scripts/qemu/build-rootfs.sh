@@ -21,8 +21,8 @@ rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs strace sudo which)
 mkdir -p "$ROOT"
 if [ ! -d "$ROOT/usr/lib" ]; then
-    echo "== pacstrap: base + linux + pakiety usług -> $ROOT (sudo, może potrwać) =="
-    sudo pacstrap -c -G -M "$ROOT" base linux "${EXTRA_PKGS[@]}"
+    echo "== pacstrap: base + linux-zen + pakiety usług -> $ROOT (sudo, może potrwać) =="
+    sudo pacstrap -c -G -M "$ROOT" base linux-zen "${EXTRA_PKGS[@]}"
 elif [ ! -x "$ROOT/usr/bin/NetworkManager" ] || [ ! -x "$ROOT/usr/bin/greetd" ] || [ ! -x "$ROOT/usr/bin/labwc" ] || [ ! -x "$ROOT/usr/bin/Xwayland" ] || [ ! -x "$ROOT/usr/bin/fbgrab" ] || [ ! -x "$ROOT/usr/bin/sudo" ] || [ ! -x "$ROOT/usr/bin/which" ] || [ ! -x "$ROOT/usr/bin/pipewire" ] || [ ! -x "$ROOT/usr/bin/wireplumber" ] || [ ! -x "$ROOT/usr/bin/swaybg" ] || [ ! -d "$ROOT/usr/share/icons/Adwaita" ] || [ ! -x "$ROOT/usr/bin/fastfetch" ]; then
     echo "== Dosztukowuję brakujące pakiety usług (${EXTRA_PKGS[*]}) =="
     sudo pacman -S --root "$ROOT" --noconfirm --needed "${EXTRA_PKGS[@]}"
@@ -89,7 +89,7 @@ for f in scripts/qemu/services/*.toml; do
     sudo install -Dm644 "$f" "$ROOT/usr/lib/fern/services/$(basename "$f")"
 done
 # QEMU (jako zwykły użytkownik) musi móc wczytać jądro i initramfs.
-sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
+sudo chmod 644 "$ROOT/boot/initramfs-linux-zen.img" "$ROOT/boot/vmlinuz-linux-zen"
 
 # Rebranding systemu: Arch Linux -> Fern Linux (os-release, hostname, issue).
 if [ -f "$ROOT/usr/lib/os-release" ]; then
@@ -152,21 +152,21 @@ for module in $(printf '%s\n' "${!CANDIDATE_PATHS[@]}" | sort); do
 done
 DESIRED_MODULES="MODULES=($NEED_MODULES)"
 NEED_REBUILD=0
-sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" 2>/dev/null | grep -q "systemd-udevd" || NEED_REBUILD=1
+sudo lsinitcpio "$ROOT/boot/initramfs-linux-zen.img" 2>/dev/null | grep -q "systemd-udevd" || NEED_REBUILD=1
 grep -qxF "$HOOKS_LINE" "$ROOT/etc/mkinitcpio.conf" || NEED_REBUILD=1
 grep -qxF "$DESIRED_MODULES" "$ROOT/etc/mkinitcpio.conf" || NEED_REBUILD=1
 if [ "$NEED_REBUILD" = "1" ]; then
     echo "== Przebudowuję initramfs (hooki udev, MODULES:$NEED_MODULES) =="
     sudo sed -i "s|^HOOKS=.*|$HOOKS_LINE|" "$ROOT/etc/mkinitcpio.conf"
     sudo sed -i "s|^MODULES=.*|$DESIRED_MODULES|" "$ROOT/etc/mkinitcpio.conf"
-    sudo systemd-nspawn -D "$ROOT" mkinitcpio -p linux || true
-    sudo chmod 644 "$ROOT/boot/initramfs-linux.img" "$ROOT/boot/vmlinuz-linux"
-    if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" | grep -q "systemd-udevd"; then
+    sudo systemd-nspawn -D "$ROOT" mkinitcpio -p linux-zen || true
+    sudo chmod 644 "$ROOT/boot/initramfs-linux-zen.img" "$ROOT/boot/vmlinuz-linux-zen"
+    if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux-zen.img" | grep -q "systemd-udevd"; then
         echo "BŁĄD: initramfs bez udevd — budowanie nieudane" >&2
         exit 1
     fi
     for module in $NEED_MODULES; do
-        if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux.img" | grep -q "${module}\.ko"; then
+        if ! sudo lsinitcpio "$ROOT/boot/initramfs-linux-zen.img" | grep -q "${module}\.ko"; then
             echo "BLAD: initramfs bez modułu $module (a jądro go nie wbudowuje)" >&2
             exit 1
         fi

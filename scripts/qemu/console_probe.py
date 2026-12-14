@@ -32,8 +32,8 @@ import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IMG = os.path.join(REPO, "build/vm/fern-linux.img")
-KERNEL = os.path.join(REPO, "build/root/boot/vmlinuz-linux")
-INITRD = os.path.join(REPO, "build/root/boot/initramfs-linux.img")
+KERNEL = os.path.join(REPO, "build/root/boot/vmlinuz-linux-zen")
+INITRD = os.path.join(REPO, "build/root/boot/initramfs-linux-zen.img")
 SOCK = os.path.join(REPO, "build/vm/console.sock")
 MONITOR_SOCK = os.path.join(REPO, "build/vm/monitor.sock")
 LOG = os.path.join(REPO, "build/vm/console-probe.log")
@@ -235,7 +235,8 @@ def main(argv):
             raise TimeoutError("nie mogę połączyć się z konsolą QEMU")
 
         # Logowanie na konsoli szeregowej (agetty bez autologin).
-        read_until_marker(sock, buffer, b"login:")
+        # ISO: odliczanie syslinux (15 s) + boot live zjada domyślne 30 s.
+        read_until_marker(sock, buffer, b"login:", timeout=120.0 if iso_mode else 30.0)
         sock.sendall(b"root\r\n")
         read_until_marker(sock, buffer, b"Password:")
         sock.sendall(b"root\r\n")

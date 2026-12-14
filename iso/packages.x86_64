@@ -50,7 +50,7 @@ less
 lftp
 libfido2
 libusb-compat
-linux
+linux-zen
 linux-firmware
 linux-firmware-marvell
 livecd-sounds

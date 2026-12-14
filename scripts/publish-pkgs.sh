@@ -51,18 +51,20 @@ if ! git diff --cached --quiet; then
     echo "== main zaktualizowana =="
 fi
 
-# --- gałąź gh-pages: plik pakietu + baza repo (Pages) ---
-git checkout --orphan gh-pages --quiet
-git rm -rf . --quiet 2>/dev/null || true
+# --- gałąź gh-pages: dokładasz pakiet do ISTNIEJĄCEJ zawartości ---
+# (NIGDY orphan od zera: repo-add ma widzieć WSZYSTKIE pakiety,
+# inaczej baza zgubi trinit/triboot/fe-installer spoza bieżącego buildu.)
+git fetch --quiet origin gh-pages
+git checkout -B gh-pages origin/gh-pages --quiet
+git pull --quiet origin gh-pages
 cp "../pkgbuild/$(basename "$PKGFILE")" .
-repo-add --quiet -n fern.db.tar.gz "$(basename "$PKGFILE")" >/dev/null
-# Nazwy bez .tar.gz też czyta część mirrorów/pacmana przy fallbackach:
+repo-add --quiet -n fern.db.tar.gz ./*.pkg.tar.zst >/dev/null
 ln -sf fern.db.tar.gz fern.db
 ln -sf fern.files.tar.gz fern.files
 printf '<!doctype html><title>Fern Linux packages</title><h1>Fern Linux packages</h1><p>Repo pacman: [fern] Server = https://ace2821.github.io/fern-linux-pkgs</p>\n' > index.html
 git add -A
 git commit -m "repo: trinit $VER" --quiet
-git push --quiet -f origin gh-pages
+git push --quiet origin gh-pages
 echo "== gh-pages zaktualizowana =="
 
 # --- włącz GitHub Pages (pierwszy raz; potem błąd 409 ignorujemy) ---

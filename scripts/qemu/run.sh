@@ -14,8 +14,8 @@ cd "$(dirname "$0")/../.."
 TIMEOUT="${1:-180}"
 SERIAL_MODE="${2:-file}"
 IMG="build/vm/fern-linux.img"
-KERNEL="build/root/boot/vmlinuz-linux"
-INITRD="build/root/boot/initramfs-linux.img"
+KERNEL="build/root/boot/vmlinuz-linux-zen"
+INITRD="build/root/boot/initramfs-linux-zen.img"
 SERIAL="build/vm/serial.log"
 
 for f in "$IMG" "$KERNEL" "$INITRD"; do
