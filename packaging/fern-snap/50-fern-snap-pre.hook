@@ -1,0 +1,24 @@
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = linux*
+Target = glibc
+Target = trinit
+Target = fpkg
+Target = fern-snap
+
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Package
+Target = *
+
+[Action]
+Description = Migawka Fern Linux przed dużą aktualizacją (fern-snap hook-pre)...
+When = PreTransaction
+Exec = /usr/bin/fern-snap hook-pre
+AbortOnFail
+NeedsTargets

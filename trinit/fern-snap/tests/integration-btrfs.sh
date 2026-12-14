@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# Test integracyjny fern-snap na PRAWDZIWYM obrazie btrfs (plik + loop mount).
+#
+# Scenariusz:
+#   1. obraz 300M, mkfs.btrfs, top-level z @/@home/@snapshots/@var_cache/
+#      @var_log/@tmp; @ wypełniony (boot/vmlinuz-*, etc/fern.toml, plik-test v1)
+#   2. fern-snap create (manual) x2  -> ID1, ID2; list pokazuje obie + triboot/esp
+#   3. modyfikacja @ (plik-test v2) oraz @home (plik-home „po migawkach")
+#   4. prune z wymuszonym limitem (max_count=1) -> ID1 usunięta, ID2 zostaje
+#   5. uszkodzone metadane -> list raportuje [USZKODZONA], nie wywala się
+#   6. promote ID2 -> @ wraca do v1, @home nietknięty, @failed-* istnieje
+#   7. fpkg snapshot (manual) + fern-snap delete -> migawka z fpkg powstaje i znika
+#
+# Wymaga: sudo bez hasła (albo uruchomienie jako root), mkfs.btrfs, losetup.
+# Sprząta loopa i montowanie zawsze; katalog pracy usuwa po sukcesie
+# (KEEP_WORK=1 zostawia go do inspekcji). Uruchomianie ręczne:
+#   bash trinit/fern-snap/tests/integration-btrfs.sh
+# Zmienne: FERN_SNAP_TEST_DIR (domyślnie /tmp/opencode/fern-snap-it),
+#          SKIP_BUILD=1 (nie buduj crate'a przed testem).
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TRINIT_DIR="$(cd "$SCRIPT_DIR/../.." && pwd)"
+BIN_DIR="$TRINIT_DIR/target/debug"
+FSNAP="$BIN_DIR/fern-snap"
+FPKG="$BIN_DIR/fpkg"
+
+WORK="${FERN_SNAP_TEST_DIR:-/tmp/opencode/fern-snap-it}"
+MNT="$WORK/mnt"
+ESP="$WORK/esp"
+ROOTFS="$WORK/rootfs"
+IMG="$WORK/img"
+ROOT_UUID="11111111-2222-3333-4444-555555555555"
+SUCCESS=0
+LOOP=""
+
+case "$WORK" in
+    /tmp/opencode/fern-snap-it*) ;;
+    *) echo "FAIL: WORK musi być pod /tmp/opencode/fern-snap-it, jest: $WORK" >&2; exit 1 ;;
+esac
+
+if [ "$(id -u)" -eq 0 ]; then
+    SUDO=()
+else
+    SUDO=(sudo)
+fi
+
+cleanup() {
+    "${SUDO[@]}" umount "$MNT" 2>/dev/null || true
+    if [ -n "$LOOP" ]; then
+        "${SUDO[@]}" losetup -d "$LOOP" 2>/dev/null || true
+    fi
+    if [ "$SUCCESS" = "1" ] && [ "${KEEP_WORK:-0}" != "1" ]; then
+        # Pliki na ESP/rootfs tworzyły binarki pod sudo (root) — zwykły rm
+        # bywa za słaby, więc kasujemy przez sudo.
+        "${SUDO[@]}" rm -rf "$WORK"
+    fi
+}
+trap cleanup EXIT
+
+die() { echo "FAIL: $*" >&2; exit 1; }
+
+assert_eq_file() {
+    local path="$1" expected="$2" actual
+    actual="$("${SUDO[@]}" cat "$path")" || die "nie mogę przeczytać $path"
+    [ "$actual" = "$expected" ] || die "$path: oczekiwano '$expected', jest '$actual'"
+    echo "OK: $path == '$expected'"
+}
+
+assert_exists() { "${SUDO[@]}" test -e "$1" || die "powinno istnieć: $1"; echo "OK: istnieje $1"; }
+assert_not_exists() { ! "${SUDO[@]}" test -e "$1" || die "nie powinno istnieć: $1"; echo "OK: nie istnieje $1"; }
+
+write_root_file() {
+    # $1 = ścieżka, $2 = treść (jedna linia)
+    printf '%s\n' "$2" | "${SUDO[@]}" tee "$1" >/dev/null
+}
+
+extract_id() {
+    # Pierwsze id migawki z wyjścia polecenia (podanego przez stdin).
+    grep -oE '[0-9]{8}T[0-9]{6}-[a-z]+(-[a-z]+)?(-[0-9]+)?' | head -n 1
+}
+
+run_fsnap() {
+    "${SUDO[@]}" "$FSNAP" --top "$MNT" --esp "$ESP" \
+        --config "$MNT/@/etc/fern.toml" --target-root "$ROOTFS" \
+        --root-uuid "$ROOT_UUID" "$@"
+}
+
+echo "=== fern-snap: test integracyjny btrfs ==="
+echo "WORK=$WORK"
+
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    (cd "$TRINIT_DIR" && cargo build -p fern-snap)
+fi
+[ -x "$FSNAP" ] || die "brak binarki $FSNAP (zbuduj: cargo build -p fern-snap)"
+[ -x "$FPKG" ] || die "brak binarki $FPKG"
+
+# --- 1. obraz btrfs i układ subwoluminów -----------------------------------
+cleanup
+mkdir -p "$MNT" "$ESP" "$ROOTFS"
+truncate -s 300M "$IMG"
+mkfs.btrfs -q -f "$IMG"
+LOOP="$("${SUDO[@]}" losetup -f --show "$IMG")"
+echo "loop: $LOOP"
+"${SUDO[@]}" mount -t btrfs "$LOOP" "$MNT"
+for sub in @ @home @snapshots @var_cache @var_log @tmp; do
+    "${SUDO[@]}" btrfs subvolume create "$MNT/$sub" >/dev/null || die "nie mogę utworzyć subwoluminu $sub"
+done
+
+"${SUDO[@]}" mkdir -p "$MNT/@/boot" "$MNT/@/etc"
+write_root_file "$MNT/@/boot/vmlinuz-linux-zen" "FAKE-KERNEL-v1"
+write_root_file "$MNT/@/boot/initramfs-linux-zen.img" "FAKE-INITRD-v1"
+write_root_file "$MNT/@/plik-test.txt" "wersja v1"
+write_root_file "$MNT/@home/plik-home.txt" "home-oryginal"
+printf '%s\n' \
+    '[snapshots]' \
+    'enabled = true' \
+    'max_count = 10' \
+    'max_age_days = 14' \
+    'max_disk_percent = 20' \
+    'on_error = "fail-closed"' \
+    | "${SUDO[@]}" tee "$MNT/@/etc/fern.toml" >/dev/null
+echo "OK: przygotowano @ (kernel, fern.toml, plik-test v1) i @home"
+
+# --- 2. create x2 + list ----------------------------------------------------
+OUT="$(run_fsnap create --reason manual --description "pierwsza migawka testowa")"
+echo "$OUT"
+ID1="$(printf '%s' "$OUT" | extract_id)"
+[ -n "$ID1" ] || die "nie udało się sparsować id pierwszej migawki"
+echo "ID1=$ID1"
+assert_exists "$MNT/@snapshots/$ID1"
+assert_exists "$MNT/@snapshots/.meta/$ID1.toml"
+assert_exists "$ESP/EFI/fern/entries/$ID1.conf"
+assert_exists "$ESP/EFI/fern/kernels/$ID1/vmlinuz-linux-zen"
+assert_exists "$ESP/EFI/fern/kernels/$ID1/initramfs-linux-zen.img"
+assert_exists "$ROOTFS/boot/grub.d/40_fern-snapshots"
+grep -q "rootflags=subvol=@snapshots/$ID1" "$ESP/EFI/fern/entries/$ID1.conf" \
+    || die "wpis Triboota $ID1 bez rootflags do migawki"
+grep -q "rootflags=subvol=@snapshots/$ID1" "$ROOTFS/boot/grub.d/40_fern-snapshots" \
+    || die "fragment GRUB bez wpisu migawki $ID1"
+echo "OK: wpis Triboota i GRUB dla $ID1 zawierają rootflags"
+
+OUT="$(run_fsnap create --reason manual)"
+echo "$OUT"
+ID2="$(printf '%s' "$OUT" | extract_id)"
+[ -n "$ID2" ] || die "nie udało się sparsować id drugiej migawki"
+[ "$ID2" != "$ID1" ] || die "kolizja id: ID1 == ID2 == $ID1"
+echo "ID2=$ID2"
+
+OUT="$(run_fsnap list)"
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "$ID1" || die "list nie pokazuje $ID1"
+printf '%s' "$OUT" | grep -q "$ID2" || die "list nie pokazuje $ID2"
+echo "OK: list pokazuje obie migawki"
+
+# --- 3. modyfikacja @ i @home ----------------------------------------------
+write_root_file "$MNT/@/plik-test.txt" "wersja v2"
+write_root_file "$MNT/@home/plik-home.txt" "home po migawkach"
+assert_eq_file "$MNT/@/plik-test.txt" "wersja v2"
+
+# --- 4. prune z wymuszonym limitem ------------------------------------------
+printf '%s\n' \
+    '[snapshots]' \
+    'enabled = true' \
+    'max_count = 1' \
+    'max_age_days = 365' \
+    'max_disk_percent = 100' \
+    'on_error = "fail-closed"' \
+    > "$WORK/prune.toml"
+OUT="$("${SUDO[@]}" "$FSNAP" --top "$MNT" --esp "$ESP" --config "$WORK/prune.toml" \
+    --target-root "$ROOTFS" --root-uuid "$ROOT_UUID" prune)"
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "Usuwam migawkę $ID1" || die "prune nie zgłosił usunięcia $ID1"
+assert_not_exists "$MNT/@snapshots/$ID1"
+assert_not_exists "$MNT/@snapshots/.meta/$ID1.toml"
+assert_not_exists "$ESP/EFI/fern/entries/$ID1.conf"
+assert_exists "$MNT/@snapshots/$ID2"
+echo "OK: prune (max_count=1) usunął $ID1, zachował $ID2"
+
+# --- 5. uszkodzone metadane nie wywracają list -------------------------------
+write_root_file "$MNT/@snapshots/.meta/uszkodzona.toml" "to nie jest poprawny toml [["
+OUT="$(run_fsnap list)"
+echo "$OUT"
+printf '%s' "$OUT" | grep -q '\[USZKODZONA\] uszkodzona' || die "list nie raportuje uszkodzonej migawki"
+echo "OK: list raportuje uszkodzoną migawkę i działa dalej"
+"${SUDO[@]}" rm -f "$MNT/@snapshots/.meta/uszkodzona.toml"
+
+# --- 6. promote ID2 ----------------------------------------------------------
+OUT="$(run_fsnap promote "$ID2")"
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "\[  OK  \] promocja migawki $ID2" || die "promote nie zgłosił sukcesu"
+assert_eq_file "$MNT/@/plik-test.txt" "wersja v1"
+assert_eq_file "$MNT/@home/plik-home.txt" "home po migawkach"
+assert_not_exists "$MNT/@snapshots/$ID2"
+assert_not_exists "$ESP/EFI/fern/entries/$ID2.conf"
+FAILED_DIR="$("${SUDO[@]}" ls -d "$MNT"/@failed-* 2>/dev/null | head -n 1)"
+[ -n "$FAILED_DIR" ] || die "brak katalogu @failed-* po promocji"
+echo "OK: promote $FAILED_DIR istnieje, @ == v1, @home nietknięty"
+grep -q "rootflags=subvol=@ " "$ROOTFS/boot/grub.d/40_fern-snapshots" \
+    || die "fragment GRUB po promocji nie ma domyślnego wpisu @ (rootflags=subvol=@ )"
+if grep -q "$ID2" "$ROOTFS/boot/grub.d/40_fern-snapshots"; then
+    die "fragment GRUB po promocji wciąż zawiera promowaną migawkę $ID2"
+fi
+echo "OK: fragment GRUB po promocji wskazuje @ i nie zawiera $ID2"
+
+# --- 7. fpkg snapshot + delete ----------------------------------------------
+OUT="$("${SUDO[@]}" "$FPKG" --top "$MNT" --esp "$ESP" \
+    --config "$MNT/@/etc/fern.toml" --target-root "$ROOTFS" \
+    --root-uuid "$ROOT_UUID" snapshot "migawka z fpkg")"
+echo "$OUT"
+ID3="$(printf '%s' "$OUT" | extract_id)"
+[ -n "$ID3" ] || die "fpkg snapshot nie utworzył migawki (brak id w wyjściu)"
+echo "ID3=$ID3"
+assert_exists "$MNT/@snapshots/$ID3"
+
+OUT="$(run_fsnap delete "$ID3")"
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "usunięto migawkę $ID3" || die "delete nie zgłosił usunięcia $ID3"
+assert_not_exists "$MNT/@snapshots/$ID3"
+assert_eq_file "$MNT/@/plik-test.txt" "wersja v1"
+echo "OK: fpkg snapshot + delete działają, @ bez zmian (v1)"
+
+SUCCESS=1
+echo "=== TEST INTEGRACYJNY OK ==="

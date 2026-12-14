@@ -1,0 +1,18 @@
+[package]
+name = "fern-snap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "fern-snap — silnik migawki btrfs Fern Linux (executor/root) oraz przykrywka pacmana fpkg"
+
+[[bin]]
+name = "fern-snap"
+path = "src/bin/fern-snap.rs"
+
+[[bin]]
+name = "fpkg"
+path = "src/bin/fpkg.rs"
+
+[dependencies]
+# Wersje pinuje workspace (trinit/Cargo.toml) — jak w pozostałych crate'ach.
+trinit-core.workspace = true

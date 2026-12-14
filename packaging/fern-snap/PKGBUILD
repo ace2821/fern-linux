@@ -1,0 +1,43 @@
+# Pakiet silnika migawki Fern Linux (fern-snap + fpkg).
+#
+# Budowanie: jak pakiet trinit / fe-installer — tarball źródeł workspace
+# `trinit-<wersja>.tar.gz` (katalog trinit/ z tego repo, bez target/)
+# obok tego PKGBUILD-a oraz plików lokalnych (hook alpm, domyślny
+# fern.toml, scriptlet) i wywołanie makepkg. Suma SKIP: pakujemy własne
+# źródła z bieżącego checkoutu FernLinux.
+
+pkgname=fern-snap
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fern Linux snapshot engine: btrfs snapshots of @ (fern-snap) + pacman wrapper (fpkg), alpm pre-transaction hook"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('btrfs-progs' 'pacman')
+makedepends=('cargo' 'rust')
+# /etc/fern.toml NIE jest dostarczany wprost przez pakiet (instaluje go
+# scriptlet .install z /usr/share/fern/fern.toml.default tylko, gdy brak
+# pliku), więc backup jest celowo pusty.
+backup=()
+install=fern-snap.install
+source=("trinit-$pkgver.tar.gz"
+        "50-fern-snap-pre.hook"
+        "fern.toml.default"
+        "fern-snap.install")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p fern-snap
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/fern-snap "$pkgdir/usr/bin/fern-snap"
+    install -Dm755 target/release/fpkg     "$pkgdir/usr/bin/fpkg"
+
+    install -Dm644 "$srcdir/50-fern-snap-pre.hook" \
+        "$pkgdir/usr/share/libalpm/hooks/50-fern-snap-pre.hook"
+    install -Dm644 "$srcdir/fern.toml.default" \
+        "$pkgdir/usr/share/fern/fern.toml.default"
+}

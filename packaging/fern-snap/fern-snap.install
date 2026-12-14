@@ -1,0 +1,18 @@
+# Scriptlet pakietu fern-snap: instaluje domyślny /etc/fern.toml
+# tylko, gdy takiego pliku jeszcze nie ma (nie nadpisujemy konfiguracji
+# użytkownika). Pakiet celowo NIE dostarcza /etc/fern.toml wprost,
+# dlatego backup=() w PKGBUILD jest pusty.
+
+post_install() {
+	if [[ ! -e /etc/fern.toml ]]; then
+		cp /usr/share/fern/fern.toml.default /etc/fern.toml
+		echo "fern-snap: zainstalowano domyślny /etc/fern.toml (edytuj wedle potrzeb)"
+	fi
+}
+
+post_upgrade() {
+	if [[ ! -e /etc/fern.toml ]]; then
+		cp /usr/share/fern/fern.toml.default /etc/fern.toml
+		echo "fern-snap: brakowało /etc/fern.toml — zainstalowano domyślny"
+	fi
+}

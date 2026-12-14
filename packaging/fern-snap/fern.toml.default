@@ -1,0 +1,11 @@
+# /etc/fern.toml — Fern Linux
+# Domyślna konfiguracja migawki (instalowana ze skryptu .install pakietu
+# fern-snap wyłącznie, gdy plik /etc/fern.toml nie istnieje).
+# Format opisuje docs/fern-toml.md w repo Fern Linux.
+
+[snapshots]
+enabled = true
+max_count = 10
+max_age_days = 14
+max_disk_percent = 20
+on_error = "fail-closed"
