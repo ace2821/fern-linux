@@ -90,8 +90,10 @@ pub struct SnapshotConfig {
     /// Maks. procent dysku, jaki mogą zajmować wszystkie migawki razem
     /// (1–100, domyślnie 20). Procent liczymy jako
     /// `100 * suma(size_gib migawki) / btrfs_partition_total_gib`, gdzie
-    /// `size_gib` to suma exclusive wg parsera z `size`, a mianownik to
-    /// całkowity rozmiar partycji btrfs z `btrfs filesystem usage -b`
+    /// `size_gib` to rozmiar exclusive wg parsera z `size` (v7.x:
+    /// `Usage exclusive` z `btrfs subvolume show`, wymaga quoty),
+    /// a mianownik to całkowity rozmiar partycji btrfs sparsowany
+    /// `size::parse_btrfs_usage_total_gib` z `btrfs filesystem usage -b`
     /// (pole `Device size`, sekcja `Overall`) — patrz `docs/fern-toml.md`.
     pub max_disk_percent: u32,
     /// Zachowanie przy błędzie tworzenia migawki (domyślnie `fail-closed`).

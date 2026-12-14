@@ -106,19 +106,36 @@ dla każdej migawki oraz kolejność usuwania.
 Rozmiar migawki (`size_gib` w `info.toml`) ma **dokładnie jedną definicję**,
 żeby limit procentowy nie rozjeżdżał się między modelem a executorem:
 
-- **`size_gib` = `Userdata exclusive` + `Metadata bytes exclusive`**
-  z wyjścia `btrfs subvolume show -u <ścieżka>` (tylko exclusive —
-  extentów współdzielonych z innymi subwoluminami nie liczymy drugi raz),
-  przeliczone na GiB wyłącznie parserem
+- **`size_gib` = rozmiar exclusive subwoluminu** z wyjścia
+  `btrfs subvolume show -b <ścieżka>` (tylko exclusive — extentów
+  współdzielonych z innymi subwoluminami nie liczymy drugi raz),
+  przeliczony na GiB wyłącznie parserem
   `trinit_core::snapshot::parse_btrfs_subvolume_show_size_gib`
-  (moduł `snapshot::size`; przyjmuje `B`/`KiB`/`MiB`/`GiB`/`TiB`/`PiB`/`EiB`,
-  błędy po polsku z nazwą pola). Executor uruchamia `btrfs` z `LC_ALL=C`
-  (format en niezależnie od locale) i tylko woła ten parser —
+  (moduł `snapshot::size`; przyjmuje `B`/`KiB`/`MiB`/`GiB`/`TiB`/`PiB`/`EiB`
+  oraz surowe bajty z `-b`, błędy po polsku z nazwą pola).
+  Executor uruchamia `btrfs` z `LC_ALL=C` i tylko woła ten parser —
   **nie ma własnego wzoru na rozmiar**.
+  Format zweryfikowano na prawdziwym wyjściu **btrfs-progs v7.3**
+  (obraz testowy: plik 5 MiB w `@`, migawka readonly):
+  - v7.x pokazuje **jedno pole `Usage exclusive`** — jest już sumą
+    exclusive userdata + metadata. Z quotą włączoną; bez quoty pole
+    nie występuje (`Quota group: n/a`) i parser zwraca błąd.
+    **Warunek konieczny: instalator/executor musi włączyć quotę**
+    (`btrfs quota enable <montowanie>`), inaczej rozmiaru exclusive
+    nie da się policzyć tą definicją.
+  - starsze wersje pokazywały parę `Userdata exclusive` +
+    `Metadata bytes exclusive` — parser przyjmuje też tę postać
+    i je sumuje (legacy).
+  - **pułapka:** w v7.3 flaga `-u` przy `subvolume show` znaczy
+    `--uuid UUID` (bierze argument!) — **nie** używać `show -u`.
+    Preferowane jest `show -b` (dokładne bajty, bez zaokrągleń
+    postaci `5.02MiB`). Na v7.3 wyjście `pl_PL.UTF-8` było identyczne
+    z `C` (etykiety i kropka dziesiętna), ale nadal wołamy z `LC_ALL=C`.
 - **Mianownik procentu — jedno źródło:** `btrfs_partition_total_gib` to
   wyłącznie pole `Device size` z sekcji `Overall` wyjścia
-  `btrfs filesystem usage -b <montowanie partycji btrfs>` (z `-b` wartość
-  w bajtach, dzielimy przez 2^30; `Overall` jest już sumą po wszystkich
+  `btrfs filesystem usage -b <montowanie partycji btrfs>`, sparsowane
+  parserem `parse_btrfs_usage_total_gib` (z `-b` dokładne bajty,
+  np. `268435456` dla 256 MiB; `Overall` jest już sumą po wszystkich
   urządzeniach btrfs — linii per-device nie dodajemy drugi raz).
   Alternatywy (`lsblk -n -o SIZE`) świadomie **nie używamy** — przy
   wielu urządzeniach btrfs dałaby zły mianownik.
@@ -172,7 +189,7 @@ Pola:
 | `reason` | `pre-update`, `manual`, `install` albo `pre-install`. |
 | `bootloader` | `grub` albo `triboot`. |
 | `kernel` | Wersja kernela, np. `uname -r` w momencie tworzenia. |
-| `size_gib` | Rozmiar migawki w GiB wg **jednej definicji**: suma `Userdata exclusive` + `Metadata bytes exclusive` z `btrfs subvolume show -u`, policzona wyłącznie parserem `parse_btrfs_subvolume_show_size_gib` (`snapshot::size`). Executor woła parser, biblioteka dysku nie mierzy — patrz „Jedna definicja rozmiaru migawki”. |
+| `size_gib` | Rozmiar migawki w GiB wg **jednej definicji**: rozmiar exclusive z `btrfs subvolume show -b` (v7.x: pole `Usage exclusive`, już suma userdata+metadata; legacy: suma `Userdata exclusive` + `Metadata bytes exclusive`), policzony wyłącznie parserem `parse_btrfs_subvolume_show_size_gib` (`snapshot::size`). Wymaga włączonej quoty. Executor woła parser, biblioteka dysku nie mierzy — patrz „Jedna definicja rozmiaru migawki”. |
 | `subvolume_path` | Zawsze `@snapshots/<id>` — walidacja odrzuca inne ścieżki (w tym `@home`). |
 | `package_changes` | Lista zmian pakietów: `name`, opcjonalnie `old_version` (brak = instalacja pakietu) i opcjonalnie `new_version` (brak = usunięcie pakietu). Przynajmniej jedna wersja musi istnieć; nazwy nie mogą się powtarzać. |
 

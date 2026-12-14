@@ -12,8 +12,9 @@
 //! `max_disk_percent` (procent dysku zajmowany przez migawki razem).
 //!
 //! Definicja rozmiaru jest jedna i mieszka w `size`: `size_gib` każdej
-//! migawki to suma pól exclusive userdata + metadata z
-//! `btrfs subvolume show -u`, policzona wyłącznie parserem
+//! migawki to rozmiar exclusive z `btrfs subvolume show` (v7.x: pole
+//! `Usage exclusive`, już suma userdata + metadata; legacy: suma dwóch
+//! pól exclusive), policzony wyłącznie parserem
 //! `parse_btrfs_subvolume_show_size_gib` — executor nie wymyśla własnego
 //! wzoru. Mianownikiem procentu jest wyłącznie
 //! `btrfs_partition_total_gib` ze źródła opisanego przy tym polu.
@@ -53,11 +54,13 @@ pub struct RetentionContext {
     /// Całkowity rozmiar partycji btrfs w GiB — mianownik procentu retencji.
     ///
     /// **Jedno wybrane źródło (executor nie ma wyboru):** pole `Device size`
-    /// z sekcji `Overall` wyjścia `btrfs filesystem usage -b <montowanie>`
-    /// (z `-b` to bajty; dzielimy przez 2^30). Wartość `Overall` jest już
-    /// sumą po wszystkich urządzeniach btrfs — linii `Device size` z sekcji
-    /// per-device **nie** dodajemy drugi raz. Świadomie nie używamy
-    /// alternatywy `lsblk -n -o SIZE` (byłaby zła przy wielu urządzeniach).
+    /// z sekcji `Overall` wyjścia `btrfs filesystem usage -b <montowanie>`,
+    /// sparsowane parserem `size::parse_btrfs_usage_total_gib`
+    /// (z `-b` to dokładne bajty; format zweryfikowano na prawdziwym
+    /// wyjściu btrfs-progs v7.3). Wartość `Overall` jest już sumą po
+    /// wszystkich urządzeniach btrfs — linii per-device **nie** dodajemy
+    /// drugi raz. Świadomie nie używamy alternatywy `lsblk -n -o SIZE`
+    /// (byłaby zła przy wielu urządzeniach).
     ///
     /// Procent liczymy jako
     /// `100 * suma(size_gib migawki) / btrfs_partition_total_gib`,
@@ -749,7 +752,8 @@ mod tests {
     #[test]
     fn koniec_do_konca_show_rozmiar_retencja_procentowa() {
         // Cały łańcuch jednej definicji rozmiaru: tekst
-        // `btrfs subvolume show -u` → parser → `size_gib` → decyzja.
+        // `btrfs subvolume show` (tu postać legacy: para pól exclusive)
+        // → parser → `size_gib` → decyzja.
         use super::super::size::parse_btrfs_subvolume_show_size_gib;
 
         fn migawka_z_show(id: &str, data: &str, show: &str) -> SnapshotMeta {
