@@ -1,7 +1,8 @@
 //! Polityka retencji migawki — czysta funkcja decyzji „usuń / zostaw".
 //!
 //! Dane wejściowe: lista migawki (metadane), id migawki aktualnie
-//! bootowanej, dzisiejsza data oraz rozmiar systemu plików. Dane wyjściowe:
+//! bootowanej, dzisiejsza data oraz całkowity rozmiar partycji btrfs
+//! (`btrfs_partition_total_gib` w kontekście). Dane wyjściowe:
 //! decyzja dla każdej migawki (z powodem po polsku) oraz kolejność usuwania.
 //! Executor (poza `trinit-core`) tylko wykonuje te decyzje — sama nie usuwa
 //! niczego i nie dotyka dysku.
@@ -9,6 +10,13 @@
 //! Trzy limity z `[snapshots]` (patrz `docs/fern-toml.md`):
 //! `max_count` (liczba), `max_age_days` (wiek w dniach) oraz
 //! `max_disk_percent` (procent dysku zajmowany przez migawki razem).
+//!
+//! Definicja rozmiaru jest jedna i mieszka w `size`: `size_gib` każdej
+//! migawki to suma pól exclusive userdata + metadata z
+//! `btrfs subvolume show -u`, policzona wyłącznie parserem
+//! `parse_btrfs_subvolume_show_size_gib` — executor nie wymyśla własnego
+//! wzoru. Mianownikiem procentu jest wyłącznie
+//! `btrfs_partition_total_gib` ze źródła opisanego przy tym polu.
 //!
 //! Twarde zabezpieczenia, które wygrywają z każdym limitem:
 //! - migawka, z której system aktualnie bootuje, **nigdy** nie jest usuwana;
@@ -42,9 +50,19 @@ pub struct RetentionContext {
     pub booted_id: Option<String>,
     /// Dzisiejsza data `RRRR-MM-DD` — punkt odniesienia wieku migawki.
     pub today: String,
-    /// Rozmiar systemu plików (partycji btrfs) w gibibajtach.
-    /// Procent dysku liczymy jako `100 * suma size_gib / disk_total_gib`.
-    pub disk_total_gib: f64,
+    /// Całkowity rozmiar partycji btrfs w GiB — mianownik procentu retencji.
+    ///
+    /// **Jedno wybrane źródło (executor nie ma wyboru):** pole `Device size`
+    /// z sekcji `Overall` wyjścia `btrfs filesystem usage -b <montowanie>`
+    /// (z `-b` to bajty; dzielimy przez 2^30). Wartość `Overall` jest już
+    /// sumą po wszystkich urządzeniach btrfs — linii `Device size` z sekcji
+    /// per-device **nie** dodajemy drugi raz. Świadomie nie używamy
+    /// alternatywy `lsblk -n -o SIZE` (byłaby zła przy wielu urządzeniach).
+    ///
+    /// Procent liczymy jako
+    /// `100 * suma(size_gib migawki) / btrfs_partition_total_gib`,
+    /// gdzie każde `size_gib` pochodzi wyłącznie z parsera w `size`.
+    pub btrfs_partition_total_gib: f64,
 }
 
 /// Co zrobić z jedną migawką.
@@ -126,7 +144,8 @@ struct Candidate {
     id: String,
     /// Dzień utworzenia jako numer porządkowy; `None` = uszkodzona data.
     ordinal: Option<i64>,
-    /// Rozmiar użyteczny do procentu (uszkodzony rozmiar → 0).
+    /// Rozmiar użyteczny do procentu: `size_gib` migawki (suma exclusive
+    /// wg parsera z `size`); uszkodzony rozmiar → 0.
     size_gib: f64,
     damaged: bool,
     /// Powód ochrony twardej, jeśli migawka jest chroniona.
@@ -136,7 +155,7 @@ struct Candidate {
 /// Liczy plan retencji dla podanej listy migawki.
 ///
 /// Błędy (komunikaty po polsku): zła data `today`, duplikat `id` na liście,
-/// niedodatni albo nieskończony `disk_total_gib`.
+/// niedodatni albo nieskończony `btrfs_partition_total_gib`.
 pub fn plan_retention(
     config: &SnapshotConfig,
     snapshots: &[SnapshotMeta],
@@ -153,11 +172,12 @@ pub fn plan_retention(
             )));
         }
     };
-    if !context.disk_total_gib.is_finite() || context.disk_total_gib <= 0.0 {
+    if !context.btrfs_partition_total_gib.is_finite() || context.btrfs_partition_total_gib <= 0.0 {
         return Err(invalid(format!(
-            "kontekst retencji: całkowity rozmiar dysku musi być dodatnią liczbą \
+            "kontekst retencji: całkowity rozmiar partycji btrfs \
+             (`btrfs_partition_total_gib`) musi być dodatnią liczbą \
              skończoną (GiB), jest: {}",
-            context.disk_total_gib
+            context.btrfs_partition_total_gib
         )));
     }
 
@@ -301,7 +321,7 @@ pub fn plan_retention(
             .filter(|(index, _)| removed_reason[*index].is_none())
             .map(|(_, candidate)| candidate.size_gib)
             .sum();
-        let percent = remaining_size * 100.0 / context.disk_total_gib;
+        let percent = remaining_size * 100.0 / context.btrfs_partition_total_gib;
         if percent <= f64::from(config.max_disk_percent) {
             break;
         }
@@ -428,7 +448,7 @@ mod tests {
         RetentionContext {
             booted_id: bootowana.map(|id| id.to_string()),
             today: "2026-12-15".to_string(),
-            disk_total_gib: dysk_gib,
+            btrfs_partition_total_gib: dysk_gib,
         }
     }
 
@@ -727,11 +747,63 @@ mod tests {
     }
 
     #[test]
+    fn koniec_do_konca_show_rozmiar_retencja_procentowa() {
+        // Cały łańcuch jednej definicji rozmiaru: tekst
+        // `btrfs subvolume show -u` → parser → `size_gib` → decyzja.
+        use super::super::size::parse_btrfs_subvolume_show_size_gib;
+
+        fn migawka_z_show(id: &str, data: &str, show: &str) -> SnapshotMeta {
+            let mut meta = migawka(id, data, 0.0, SnapshotReason::Manual);
+            meta.size_gib = match parse_btrfs_subvolume_show_size_gib(show) {
+                Ok(gib) => gib,
+                Err(error) => panic!("fixture show powinien się parsować: {error}"),
+            };
+            meta
+        }
+
+        // Najstarsza: 14 GiB userdata + 1024 MiB metadata = 15 GiB.
+        let najstarsza = migawka_z_show(
+            "20261212-100000",
+            "2026-12-12T10:00:00+01:00",
+            "Userdata exclusive:   14.00 GiB\nMetadata bytes exclusive: 1024.00 MiB\n",
+        );
+        // Środkowa i najnowsza po 10 GiB (5 GiB + 5120 MiB).
+        let srodkowa = migawka_z_show(
+            "20261213-100000",
+            "2026-12-13T10:00:00+01:00",
+            "Userdata exclusive:   5.00 GiB\nMetadata bytes exclusive: 5120.00 MiB\n",
+        );
+        let najnowsza = migawka_z_show(
+            "20261214-100000",
+            "2026-12-14T10:00:00+01:00",
+            "Userdata exclusive:   5.00 GiB\nMetadata bytes exclusive: 5120.00 MiB\n",
+        );
+        assert_eq!(najstarsza.size_gib, 15.0);
+        assert_eq!(srodkowa.size_gib, 10.0);
+        assert_eq!(najnowsza.size_gib, 10.0);
+
+        // Partycja btrfs 100 GiB, domyślny limit 20% = 20 GiB.
+        // Razem migawki mają 35 GiB, więc odejść musi najstarsza (15 GiB);
+        // po niej zostaje dokładnie 20 GiB, czyli granica limitu.
+        let lista = vec![najnowsza, najstarsza, srodkowa];
+        let wynik = plan(&SnapshotConfig::default(), &lista, &kontekst(None, 100.0));
+        assert_eq!(wynik.remove_order, vec!["20261212-100000".to_string()]);
+        assert_eq!(
+            decyzja(&wynik, "20261212-100000").reason,
+            RetentionReason::ExceedsMaxDiskPercent
+        );
+        assert_eq!(
+            decyzja(&wynik, "20261214-100000").action,
+            RetentionAction::Keep
+        );
+    }
+
+    #[test]
     fn zla_data_kontekstu_to_blad() {
         let zly = RetentionContext {
             booted_id: None,
             today: "15-12-2026".to_string(),
-            disk_total_gib: 100.0,
+            btrfs_partition_total_gib: 100.0,
         };
         assert!(plan_retention(&SnapshotConfig::default(), &[], &zly).is_err());
     }

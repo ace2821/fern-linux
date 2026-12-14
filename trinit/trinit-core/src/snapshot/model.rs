@@ -86,9 +86,12 @@ pub fn subvolume_path_for(id: &str) -> String {
 
 /// Metadane migawki (plik `info.toml` poza migawką, w `@snapshots/.meta/`).
 ///
-/// Rozmiar (`size_gib`) przychodzi z danych wejściowych executora
-/// (np. z parsowania `btrfs subvolume show`) — ten moduł sam niczego
-/// nie mierzy na dysku.
+/// Rozmiar (`size_gib`) ma jedną definicję: suma pól exclusive
+/// (`Userdata exclusive` + `Metadata bytes exclusive`) z wyjścia
+/// `btrfs subvolume show -u`, policzona parserem
+/// `size::parse_btrfs_subvolume_show_size_gib`. Executor tylko woła
+/// ten parser i przepisuje wynik — nie ma własnego wzoru na rozmiar.
+/// Ten moduł sam niczego nie mierzy na dysku, tylko parsuje tekst.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SnapshotMeta {
     /// Id migawki — znacznik czasu, np. `20261214-183000`.
@@ -103,7 +106,8 @@ pub struct SnapshotMeta {
     pub bootloader: Bootloader,
     /// Wersja kernela, np. wartość `uname -r` (`6.12.4-1-zen`).
     pub kernel: String,
-    /// Rozmiar zajmowany przez migawkę w gibibajtach (dane wejściowe).
+    /// Rozmiar migawki w GiB: suma exclusive userdata + metadata
+    /// z `btrfs subvolume show -u` (jedyna definicja — patrz `size`).
     pub size_gib: f64,
     /// Ścieżka subwoluminu: zawsze `@snapshots/<id>`.
     pub subvolume_path: String,

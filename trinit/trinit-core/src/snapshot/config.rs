@@ -89,7 +89,10 @@ pub struct SnapshotConfig {
     pub max_age_days: u32,
     /// Maks. procent dysku, jaki mogą zajmować wszystkie migawki razem
     /// (1–100, domyślnie 20). Procent liczymy jako
-    /// `100 * suma(size_gib migawki) / rozmiar systemu plików w gibibajtach`.
+    /// `100 * suma(size_gib migawki) / btrfs_partition_total_gib`, gdzie
+    /// `size_gib` to suma exclusive wg parsera z `size`, a mianownik to
+    /// całkowity rozmiar partycji btrfs z `btrfs filesystem usage -b`
+    /// (pole `Device size`, sekcja `Overall`) — patrz `docs/fern-toml.md`.
     pub max_disk_percent: u32,
     /// Zachowanie przy błędzie tworzenia migawki (domyślnie `fail-closed`).
     pub on_error: OnError,

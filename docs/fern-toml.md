@@ -51,7 +51,7 @@ enabled = false
 | `enabled` | bool | `true` | — | Czy migawki są włączone. `false` wstrzymuje tworzenie migawki przed aktualizacją **i** politykę retencji (żadna migawka nie jest usuwana). |
 | `max_count` | liczba całkowita | `10` | 1–100 | Maks. liczba migawki. Nadmiar usuwamy od najstarszej (patrz „Retencja”). |
 | `max_age_days` | liczba całkowita | `14` | 1–365 | Maks. wiek migawki w dniach. Wiek **ściśle większy** niż limit = kandydat do usunięcia (wiek równy limitowi zostaje). |
-| `max_disk_percent` | liczba całkowita | `20` | 1–100 | Maks. procent dysku zajmowany przez wszystkie migawki razem: `100 * suma rozmiarów migawki / rozmiar partycji btrfs`. Nadmiar usuwamy od najstarszej, aż procent wróci do limitu. |
+| `max_disk_percent` | liczba całkowita | `20` | 1–100 | Maks. procent dysku zajmowany przez wszystkie migawki razem: `100 * suma size_gib migawki / btrfs_partition_total_gib` (jedna definicja rozmiaru i jedno źródło mianownika — patrz „Jedna definicja rozmiaru migawki”). Nadmiar usuwamy od najstarszej, aż procent wróci do limitu. |
 | `on_error` | tekst | `"fail-closed"` | `fail-closed`, `fail-open` | Co zrobić, gdy migawka przed aktualizacją się nie utworzy. `fail-closed` = przerywamy transakcję z czytelnym komunikatem (nie aktualizujemy bez zabezpieczenia). `fail-open` = głośno logujemy i kontynuujemy bez migawki. |
 
 Brak sekcji `[snapshots]` albo brak pola w sekcji oznacza wartość domyślną
@@ -97,8 +97,32 @@ Decyzja przyjęta świadomie (i utrwalona w testach modułu):
 ## Retencja (polityka usuwania)
 
 Czysta funkcja w `trinit-core::snapshot::retention`: wejście to lista migawki
-+ id migawki bootowanej + dzisiejsza data + rozmiar dysku; wyjście to decyzje
-„usuń/zostaw” z powodem dla każdej migawki oraz kolejność usuwania.
++ id migawki bootowanej + dzisiejsza data + całkowity rozmiar partycji btrfs
+(`btrfs_partition_total_gib`); wyjście to decyzje „usuń/zostaw” z powodem
+dla każdej migawki oraz kolejność usuwania.
+
+### Jedna definicja rozmiaru migawki (executor nie liczy sam)
+
+Rozmiar migawki (`size_gib` w `info.toml`) ma **dokładnie jedną definicję**,
+żeby limit procentowy nie rozjeżdżał się między modelem a executorem:
+
+- **`size_gib` = `Userdata exclusive` + `Metadata bytes exclusive`**
+  z wyjścia `btrfs subvolume show -u <ścieżka>` (tylko exclusive —
+  extentów współdzielonych z innymi subwoluminami nie liczymy drugi raz),
+  przeliczone na GiB wyłącznie parserem
+  `trinit_core::snapshot::parse_btrfs_subvolume_show_size_gib`
+  (moduł `snapshot::size`; przyjmuje `B`/`KiB`/`MiB`/`GiB`/`TiB`/`PiB`/`EiB`,
+  błędy po polsku z nazwą pola). Executor uruchamia `btrfs` z `LC_ALL=C`
+  (format en niezależnie od locale) i tylko woła ten parser —
+  **nie ma własnego wzoru na rozmiar**.
+- **Mianownik procentu — jedno źródło:** `btrfs_partition_total_gib` to
+  wyłącznie pole `Device size` z sekcji `Overall` wyjścia
+  `btrfs filesystem usage -b <montowanie partycji btrfs>` (z `-b` wartość
+  w bajtach, dzielimy przez 2^30; `Overall` jest już sumą po wszystkich
+  urządzeniach btrfs — linii per-device nie dodajemy drugi raz).
+  Alternatywy (`lsblk -n -o SIZE`) świadomie **nie używamy** — przy
+  wielu urządzeniach btrfs dałaby zły mianownik.
+- Wzór: `procent = 100 * suma(size_gib wszystkich migawki) / btrfs_partition_total_gib`.
 
 - Trzy limity działają **razem** (liczba, wiek, procent dysku): migawka spełnia
   politykę tylko wtedy, gdy mieści się we wszystkich trzech.
@@ -148,7 +172,7 @@ Pola:
 | `reason` | `pre-update`, `manual`, `install` albo `pre-install`. |
 | `bootloader` | `grub` albo `triboot`. |
 | `kernel` | Wersja kernela, np. `uname -r` w momencie tworzenia. |
-| `size_gib` | Rozmiar migawki w GiB — dana wejściowa executora (np. z `btrfs subvolume show`), biblioteka go nie mierzy. |
+| `size_gib` | Rozmiar migawki w GiB wg **jednej definicji**: suma `Userdata exclusive` + `Metadata bytes exclusive` z `btrfs subvolume show -u`, policzona wyłącznie parserem `parse_btrfs_subvolume_show_size_gib` (`snapshot::size`). Executor woła parser, biblioteka dysku nie mierzy — patrz „Jedna definicja rozmiaru migawki”. |
 | `subvolume_path` | Zawsze `@snapshots/<id>` — walidacja odrzuca inne ścieżki (w tym `@home`). |
 | `package_changes` | Lista zmian pakietów: `name`, opcjonalnie `old_version` (brak = instalacja pakietu) i opcjonalnie `new_version` (brak = usunięcie pakietu). Przynajmniej jedna wersja musi istnieć; nazwy nie mogą się powtarzać. |
 

@@ -17,6 +17,8 @@
 //!   z ostrzeżeniami zwracanymi do wywołującego,
 //! - `model` — dane jednej migawki i walidacja,
 //! - `metadata` — serializacja `info.toml` w obie strony,
+//! - `size` — jedyna definicja rozmiaru migawki (`size_gib`): parser wyjścia
+//!   `btrfs subvolume show -u`, suma pól exclusive userdata + metadata,
 //! - `retention` — czysta funkcja: lista migawki + kontekst → usuń/zostaw,
 //! - `entries` — generatory wpisów GRUB i Triboot jako czysty tekst.
 
@@ -25,6 +27,7 @@ pub mod entries;
 pub mod metadata;
 pub mod model;
 pub mod retention;
+pub mod size;
 
 pub use config::{FernConfig, OnError, SnapshotConfig};
 pub use entries::{grub_menuentry, triboot_entry};
@@ -33,6 +36,7 @@ pub use retention::{
     plan_retention, RetentionAction, RetentionContext, RetentionDecision, RetentionPlan,
     RetentionReason,
 };
+pub use size::parse_btrfs_subvolume_show_size_gib;
 
 use std::fmt;
 
