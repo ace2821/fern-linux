@@ -4,7 +4,7 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–17, etap 11 i strona WWW (21) zrobione; zadanie 11 (pomiar bootu) i 19 (klik test Calamares) otwarte; etap 12 (FE Installer) w trakcie (zad. 20)**.
+Stan na dziś: **zadania 1–17, etap 11 i strona WWW (21) zrobione; zadanie 11 (pomiar bootu) i 19 (klik test Calamares) otwarte; etap 12 (FE Installer) w trakcie (zad. 20); Triboot-migawki w trakcie (zad. 22)**.
 
 ---
 
@@ -309,3 +309,29 @@ Prosta strona statyczna (HTML/CSS, bez JS): index/Downloads/Docs/
 Github. Publikacja: https://ace2821.github.io/fern-linux-site/
 (repo `ace2821/fern-linux-site`, GitHub Pages z gałęzi main;
 źródła w `website/`). Agent designer.
+
+---
+
+## 22. [ ] Triboot: migawki btrfs przed aktualizacją + rollback 🚧 (w trakcie)
+
+Automatyczna migawka `@` (system; `/home` osobno, nietknięty) przed dużą
+aktualizacją (kernel/glibc/trinit/pełny `-Syu`) i ręczna na żądanie;
+retencja 10 migawek / 14 dni / 20% dysku; boot migawki readonly
+i świadoma promocja przez `fpkg rollback`; `@failed-*` bootowalny jako
+migawka „cofnij cofnięcie”.
+
+- [x] model + `fern.toml` + parser rozmiaru migawki (`trinit-core/src/snapshot/`)
+- [x] obraz testowy btrfs + boot migawki ro w QEMU (faza 1)
+- [x] silnik `fern-snap` + `fpkg` (przykrywka pacmana) + hook alpm PreTransaction
+- [x] recenzja bezpieczeństwa (oracle) i poprawki K-1..K-3, W-1..W-8, S/N;
+  dokument: `docs/triboot-rekon-oracle-recenzja.md`
+- [x] pakiet `fern-snap` 0.1.0-1 w `[fern]` (2026-12-15)
+- [ ] pełny e2e `-Syu` w QEMU (obraz testowy nie ma mirrorów) + boot z dysku
+  po promocji dla GRUB i Triboot (faza 4 bootloadera)
+- [ ] FE Installer: backend instalacji z btrfs (quota włączona na partycji
+  systemowej) i integracja migawek z instalatorem
+
+**Jak sprawdzić:** `cargo test -p fern-snap` (22 testy) oraz
+`bash trinit/fern-snap/tests/integration-btrfs.sh` (exit 0);
+w QEMU: `fpkg snapshot "opis"` → `fpkg snapshots` → `fpkg rollback <id>`
+→ reboot (test e2e na obrazie btrfs w `/tmp/opencode/e2e/`).
