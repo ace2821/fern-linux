@@ -38,7 +38,9 @@ fn print_help() {
          \x20 fpkg <argumenty pacmana>                          jak pacman, plus migawka przed dużą aktualizacją\n\
          \n\
          Podkomendy Fern rozpoznawane są tylko jako PIERWSZY argument po flagach globalnych;\n\
-         wszystko inne jest przekazywane do pacmana 1:1 (włącznie z --help).",
+         wszystko inne jest przekazywane do pacmana 1:1 (włącznie z --help).\n\
+         Flagi testowe --top/--esp/--target-root są w trybie fpkg odrzucane.\n\
+         Metadane migawki nie zapisują jeszcze listy zmian pakietów (faza fpkg w toku).",
         version = env!("CARGO_PKG_VERSION")
     );
 }
@@ -64,11 +66,25 @@ fn fern_snap_create(opts: &GlobalOpts, reason: &str, description: Option<&str>) 
 }
 
 fn main() {
+    fern_snap::setup_environment();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (opts, rest) = match extract_global_opts(&args, false) {
         Ok(parsed) => parsed,
         Err(message) => usage_error(&message),
     };
+
+    // S-6: w trybie fpkg nie wolno przestawiać ścieżek executora na dowolne
+    // (sudo fpkg poszerzałoby uprawnienia poza katalog instalacyjny).
+    if opts.top.is_some()
+        || opts.target_root.is_some()
+        || opts.esp.as_path() != std::path::Path::new("/boot/efi")
+    {
+        eprintln!(
+            "fpkg: flagi testowe --top/--esp/--target-root są niedozwolone w trybie fpkg \
+             (przykrywka pacmana działa na prawdziwym systemie); użyj fern-snap bezpośrednio w testach"
+        );
+        std::process::exit(2);
+    }
 
     // Bez argumentów: zachowujemy się jak pacman bez argumentów (pomoc, kod 1).
     if rest.is_empty() {

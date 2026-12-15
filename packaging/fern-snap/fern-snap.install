@@ -2,17 +2,22 @@
 # tylko, gdy takiego pliku jeszcze nie ma (nie nadpisujemy konfiguracji
 # użytkownika). Pakiet celowo NIE dostarcza /etc/fern.toml wprost,
 # dlatego backup=() w PKGBUILD jest pusty.
+#
+# Uwaga na wiszący symlink: `-e` go nie widzi (fałsz), więc sprawdzamy
+# też `-L` i nie kopiujemy przez symlink; plik instalujemy przez
+# `install -m644` z jawnym trybem.
 
-post_install() {
-	if [[ ! -e /etc/fern.toml ]]; then
-		cp /usr/share/fern/fern.toml.default /etc/fern.toml
+instaluj_domyslny() {
+	if [[ ! -e /etc/fern.toml && ! -L /etc/fern.toml ]]; then
+		install -m644 /usr/share/fern/fern.toml.default /etc/fern.toml
 		echo "fern-snap: zainstalowano domyślny /etc/fern.toml (edytuj wedle potrzeb)"
 	fi
 }
 
+post_install() {
+	instaluj_domyslny
+}
+
 post_upgrade() {
-	if [[ ! -e /etc/fern.toml ]]; then
-		cp /usr/share/fern/fern.toml.default /etc/fern.toml
-		echo "fern-snap: brakowało /etc/fern.toml — zainstalowano domyślny"
-	fi
+	instaluj_domyslny
 }

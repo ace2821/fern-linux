@@ -4,16 +4,21 @@
 # Scenariusz:
 #   1. obraz 300M, mkfs.btrfs, top-level z @/@home/@snapshots/@var_cache/
 #      @var_log/@tmp; @ wypełniony (boot/vmlinuz-*, etc/fern.toml, plik-test v1)
-#   2. fern-snap create (manual) x2  -> ID1, ID2; list pokazuje obie + triboot/esp
+#   2. fern-snap create (manual) x2  -> ID1, ID2; list pokazuje obie
 #   3. modyfikacja @ (plik-test v2) oraz @home (plik-home „po migawkach")
 #   4. prune z wymuszonym limitem (max_count=1) -> ID1 usunięta, ID2 zostaje
 #   5. uszkodzone metadane -> list raportuje [USZKODZONA], nie wywala się
 #   6. promote ID2 -> @ wraca do v1, @home nietknięty, @failed-* istnieje
-#   7. fpkg snapshot (manual) + fern-snap delete -> migawka z fpkg powstaje i znika
+#      i jest zarejestrowany jako migawka, domyślny wpis Triboota dla @
+#   7. delete + odrzucenie flag testowych w fpkg (S-6)
+#   8. blokada współbieżności (K-2): zajęta blokada -> czytelny błąd;
+#      dwa równoległe create -> spójny stan (liczba sukcesów = liczba migawek)
+#   9. dziennik promocji (K-1): wstawiony dziennik + brak @ -> operacja
+#      mutująca raportuje stan i komendę naprawczą
 #
-# Wymaga: sudo bez hasła (albo uruchomienie jako root), mkfs.btrfs, losetup.
-# Sprząta loopa i montowanie zawsze; katalog pracy usuwa po sukcesie
-# (KEEP_WORK=1 zostawia go do inspekcji). Uruchomianie ręczne:
+# Wymaga: sudo bez hasła (albo uruchomienie jako root), mkfs.btrfs, losetup,
+# flock. Sprząta loopa i montowanie zawsze; katalog pracy usuwa po sukcesie
+# (KEEP_WORK=1 zostawia go do inspekcji). Uruchamianie ręcznie:
 #   bash trinit/fern-snap/tests/integration-btrfs.sh
 # Zmienne: FERN_SNAP_TEST_DIR (domyślnie /tmp/opencode/fern-snap-it),
 #          SKIP_BUILD=1 (nie buduj crate'a przed testem).
@@ -196,7 +201,12 @@ assert_not_exists "$MNT/@snapshots/$ID2"
 assert_not_exists "$ESP/EFI/fern/entries/$ID2.conf"
 FAILED_DIR="$("${SUDO[@]}" ls -d "$MNT"/@failed-* 2>/dev/null | head -n 1)"
 [ -n "$FAILED_DIR" ] || die "brak katalogu @failed-* po promocji"
-echo "OK: promote $FAILED_DIR istnieje, @ == v1, @home nietknięty"
+FAILED_TS="$(basename "$FAILED_DIR" | sed 's/^@failed-//')"
+assert_exists "$MNT/@snapshots/$FAILED_TS-failed"
+assert_exists "$MNT/@snapshots/.meta/$FAILED_TS-failed.toml"
+assert_exists "$ESP/EFI/fern/entries/$FAILED_TS-failed.conf"
+assert_not_exists "$MNT/.fern-snap-promote.toml"
+echo "OK: promote $FAILED_DIR zarejestrowany jako migawka $FAILED_TS-failed (cofnij cofnięcie)"
 grep -q "rootflags=subvol=@ " "$ROOTFS/boot/grub.d/40_fern-snapshots" \
     || die "fragment GRUB po promocji nie ma domyślnego wpisu @ (rootflags=subvol=@ )"
 if grep -q "$ID2" "$ROOTFS/boot/grub.d/40_fern-snapshots"; then
@@ -204,22 +214,90 @@ if grep -q "$ID2" "$ROOTFS/boot/grub.d/40_fern-snapshots"; then
 fi
 echo "OK: fragment GRUB po promocji wskazuje @ i nie zawiera $ID2"
 
-# --- 7. fpkg snapshot + delete ----------------------------------------------
-OUT="$("${SUDO[@]}" "$FPKG" --top "$MNT" --esp "$ESP" \
-    --config "$MNT/@/etc/fern.toml" --target-root "$ROOTFS" \
-    --root-uuid "$ROOT_UUID" snapshot "migawka z fpkg")"
+# K-3: domyślny wpis Triboota dla @ + kopie kernela bieżącego @ na ESP.
+assert_exists "$ESP/EFI/fern/entries/fern.conf"
+grep -q "rootflags=subvol=@ " "$ESP/EFI/fern/entries/fern.conf" \
+    || die "domyślny wpis Triboota nie wskazuje subvol=@"
+assert_exists "$ESP/EFI/fern/boot/vmlinuz-linux-zen"
+echo "OK: domyślny wpis Triboota dla @ i kopie kernela @ na ESP"
+
+# --- 7. delete + odrzucenie flag testowych w fpkg (S-6) ---------------------
+OUT="$(run_fsnap create --reason manual)"
 echo "$OUT"
 ID3="$(printf '%s' "$OUT" | extract_id)"
-[ -n "$ID3" ] || die "fpkg snapshot nie utworzył migawki (brak id w wyjściu)"
-echo "ID3=$ID3"
+[ -n "$ID3" ] || die "trzecia migawka nie powstała"
 assert_exists "$MNT/@snapshots/$ID3"
-
 OUT="$(run_fsnap delete "$ID3")"
 echo "$OUT"
 printf '%s' "$OUT" | grep -q "usunięto migawkę $ID3" || die "delete nie zgłosił usunięcia $ID3"
 assert_not_exists "$MNT/@snapshots/$ID3"
 assert_eq_file "$MNT/@/plik-test.txt" "wersja v1"
-echo "OK: fpkg snapshot + delete działają, @ bez zmian (v1)"
+echo "OK: create + delete działają, @ bez zmian (v1)"
+
+if "${SUDO[@]}" "$FPKG" --top "$MNT" snapshot 2>"$WORK/fpkg.err"; then
+    die "fpkg powinien odrzucić flagę testową --top"
+fi
+grep -q "niedozwolone" "$WORK/fpkg.err" || die "fpkg nie wyjaśnił odrzucenia flagi (stderr: $(cat "$WORK/fpkg.err"))"
+echo "OK: fpkg odrzuca flagi testowe (--top) czytelnym błędem"
+
+# --- 8. blokada współbieżności (K-2) ---------------------------------------
+LOCK="$MNT/.fern-snap.lock"
+flock "$LOCK" sleep 5 &
+HOLDER=$!
+sleep 0.5
+if OUT="$(run_fsnap create --reason manual 2>&1)"; then
+    kill "$HOLDER" 2>/dev/null || true
+    die "create powinien się nie udać przy zajętej blokadzie"
+fi
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "inna operacja migawki już trwa" \
+    || die "brak czytelnego komunikatu o blokadzie"
+wait "$HOLDER" 2>/dev/null || true
+echo "OK: create przy zajętej blokadzie kończy się czytelnym błędem"
+
+BEFORE_COUNT="$("${SUDO[@]}" find "$MNT/@snapshots" -maxdepth 1 -mindepth 1 -type d ! -name .meta | wc -l)"
+# set +e w podshellu: przegrany create ma kod != 0, a i tak chcemy go zapisać.
+(set +e; run_fsnap create --reason manual >"$WORK/par1.out" 2>&1; echo $? >"$WORK/par1.rc") &
+P1=$!
+(set +e; run_fsnap create --reason manual >"$WORK/par2.out" 2>&1; echo $? >"$WORK/par2.rc") &
+P2=$!
+wait "$P1" "$P2" || true
+RC1="$(cat "$WORK/par1.rc")"
+RC2="$(cat "$WORK/par2.rc")"
+OK_COUNT=0
+[ "$RC1" = "0" ] && OK_COUNT=$((OK_COUNT + 1))
+[ "$RC2" = "0" ] && OK_COUNT=$((OK_COUNT + 1))
+echo "OK: dwa równoległe create: kody $RC1 i $RC2"
+[ "$OK_COUNT" -ge 1 ] || die "żaden z równoległych create nie wygrał"
+for rc_file in "$WORK/par1.rc" "$WORK/par2.rc"; do
+    if [ "$(cat "$rc_file")" != "0" ]; then
+        grep -q "inna operacja migawki już trwa" "${rc_file%.rc}.out" \
+            || die "przegrany create bez czytelnego komunikatu o blokadzie: $(cat "${rc_file%.rc}.out")"
+    fi
+done
+AFTER_COUNT="$("${SUDO[@]}" find "$MNT/@snapshots" -maxdepth 1 -mindepth 1 -type d ! -name .meta | wc -l)"
+[ "$((AFTER_COUNT - BEFORE_COUNT))" = "$OK_COUNT" ] \
+    || die "liczba nowych migawek ($((AFTER_COUNT - BEFORE_COUNT))) != liczba sukcesów ($OK_COUNT)"
+echo "OK: liczba migawek zgadza się z liczbą udanych create (żadnych wpisów-widm)"
+
+# --- 9. dziennik promocji (K-1) --------------------------------------------
+write_root_file "$MNT/.fern-snap-promote.toml" \
+    'id = "20260101T000000-manual"'
+printf '%s\n' 'failed_name = "@failed-20260101T000000-sim"' 'stage = "renamed"' \
+    | "${SUDO[@]}" tee -a "$MNT/.fern-snap-promote.toml" >/dev/null
+"${SUDO[@]}" mv "$MNT/@" "$MNT/@failed-20260101T000000-sim"
+if OUT="$("${SUDO[@]}" "$FSNAP" --top "$MNT" --esp "$ESP" --config "$WORK/prune.toml" \
+    --target-root "$ROOTFS" --root-uuid "$ROOT_UUID" prune 2>&1)"; then
+    die "operacja mutująca powinna odmówić przy niedokończonej promocji"
+fi
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "niedokończona promocja" || die "brak raportu o niedokończonej promocji"
+printf '%s' "$OUT" | grep -q "mv $MNT/@failed-20260101T000000-sim $MNT/@" \
+    || die "brak dokładnej komendy naprawczej (mv @failed → @)"
+echo "OK: operacja mutująca raportuje stan i komendę naprawczą"
+"${SUDO[@]}" mv "$MNT/@failed-20260101T000000-sim" "$MNT/@"
+"${SUDO[@]}" rm -f "$MNT/.fern-snap-promote.toml"
+echo "OK: stan przywrócony, dziennik usunięty"
 
 SUCCESS=1
 echo "=== TEST INTEGRACYJNY OK ==="

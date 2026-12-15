@@ -120,6 +120,7 @@ fn finish(result: ExecResult<()>) -> i32 {
 }
 
 fn main() {
+    fern_snap::setup_environment();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (opts, rest) = match extract_global_opts(&args, true) {
         Ok(parsed) => parsed,

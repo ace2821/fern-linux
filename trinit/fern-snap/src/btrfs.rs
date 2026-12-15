@@ -1,9 +1,10 @@
-//! Wywołania narzędzi systemowych (`btrfs`, `mount`, `sync`, `uname`).
+//! Wywołania narzędzi systemowych (`btrfs`, `mount`, `sync`, `mv`, `df`).
 //!
-//! Wszystko przez `Command` z argv — **nigdy** przez shell. Pomiary rozmiaru
-//! idą z `LC_ALL=C` (etykiety pól po angielsku niezależnie od locale) i są
-//! liczone **wyłącznie** parserami z `trinit-core::snapshot` — executor nie
-//! ma własnego wzoru na rozmiar.
+//! Wszystko przez `Command` z argv — **nigdy** przez shell, a programy po
+//! ścieżkach absolutnych (W-5: root nie może zostać przechwycony przez
+//! podmieniony `PATH`). Pomiary rozmiaru idą z `LC_ALL=C` (etykiety pól po
+//! angielsku niezależnie od locale) i są liczone **wyłącznie** parserami
+//! z `trinit-core::snapshot` — executor nie ma własnego wzoru na rozmiar.
 //!
 //! Format rozmiaru (btrfs-progs v7.3, zweryfikowane na hoście):
 //! `btrfs subvolume show -u` znaczy tam `--uuid` i **nie** nadaje się;
@@ -17,8 +18,25 @@ use trinit_core::snapshot::{parse_btrfs_subvolume_show_size_gib, parse_btrfs_usa
 
 use super::{ExecError, ExecResult, GlobalOpts};
 
+/// Absolutne ścieżki narzędzi (Arch Linux, pakiet bazowy/util-linux/btrfs-progs).
+pub const BTRFS: &str = "/usr/bin/btrfs";
+const MOUNT: &str = "/usr/bin/mount";
+const SYNC: &str = "/usr/bin/sync";
+const MV: &str = "/usr/bin/mv";
+const DF: &str = "/usr/bin/df";
+const UNAME: &str = "/usr/bin/uname";
+
 /// Domyślny punkt montowania top-level, gdy użytkownik nie podał `--top`.
 pub const DEFAULT_TOP_MOUNT: &str = "/run/fern-snap/top";
+
+/// Minimalny wolny zapas na partycji btrfs przed utworzeniem migawki
+/// (preflight W-4). Migawka CoW zajmuje mało, ale transakcja pacmana po niej
+/// pisze nowe wersje plików; 64 MiB to ostrożne minimum na metadane migawki
+/// i wpisy, a nie próba oszacowania całej aktualizacji.
+pub const MIN_BTRFS_FREE_MIB: u64 = 64;
+
+/// Margines wolnego miejsca na ESP ponad kopie kernela i initramfs (preflight).
+pub const ESP_MARGIN_MIB: u64 = 1;
 
 /// Wynik uruchomionego procesu pomocniczego.
 #[derive(Debug, Clone)]
@@ -90,10 +108,59 @@ pub fn run_checked(
     }
 }
 
+/// `btrfs` z podanymi argumentami (LC_ALL=C), błąd z nazwą etapu.
+pub fn btrfs_checked(stage: &str, args: &[&str]) -> ExecResult<CmdOutput> {
+    run_checked(stage, BTRFS, args, true)
+}
+
 /// `sync` całego systemu po kroku dyskowym (rc sprawdzany).
 pub fn sync_disk() -> ExecResult<()> {
-    run_checked("synchronizacja dysku", "sync", &[], false)?;
+    run_checked("synchronizacja dysku", SYNC, &[], false)?;
     Ok(())
+}
+
+/// `df -Pk <path>`: (wolne KiB, dostępne KiB). Dwa pola, bo ESP/FAT bywa
+/// raportowane różnie; preflight bierze mniejsze z „available".
+fn df_space(path: &Path) -> ExecResult<(u64, u64)> {
+    let path_text = path.display().to_string();
+    let output = run_checked(
+        "sprawdzanie wolnego miejsca",
+        DF,
+        &["-Pk", &path_text],
+        true,
+    )?;
+    let mut lines = output.stdout.lines();
+    let _header = lines.next();
+    let row = lines.next().ok_or_else(|| {
+        ExecError::new(
+            "sprawdzanie wolnego miejsca",
+            format!("`df -Pk {path_text}` nie zwrócił wiersza danych"),
+        )
+    })?;
+    let fields: Vec<&str> = row.split_whitespace().collect();
+    // Filesystem 1024-blocks Used Available Capacity Mounted on
+    let parse = |index: usize, label: &str| -> ExecResult<u64> {
+        fields
+            .get(index)
+            .and_then(|value| value.parse::<u64>().ok())
+            .ok_or_else(|| {
+                ExecError::new(
+                    "sprawdzanie wolnego miejsca",
+                    format!(
+                        "`df -Pk {path_text}`: nie umiem odczytać pola {label} z wiersza `{row}`"
+                    ),
+                )
+            })
+    };
+    let free_kib = parse(3, "Available")?;
+    let blocks_kib = parse(1, "1024-blocks")?;
+    Ok((blocks_kib, free_kib))
+}
+
+/// Wolne miejsce na ścieżce w MiB (preflight ESP/partycji).
+pub fn free_mib(path: &Path) -> ExecResult<u64> {
+    let (_, available_kib) = df_space(path)?;
+    Ok(available_kib / 1024)
 }
 
 /// Czy `path` jest zamontowanym top-level btrfs (subvolid=5 / subvol=/)?
@@ -188,7 +255,7 @@ pub fn ensure_top_mounted(opts: &GlobalOpts) -> ExecResult<PathBuf> {
     );
     run_checked(
         "montowanie top-level btrfs",
-        "mount",
+        MOUNT,
         &[
             "-o",
             "subvolid=5",
@@ -211,19 +278,22 @@ pub fn ensure_top_mounted(opts: &GlobalOpts) -> ExecResult<PathBuf> {
 }
 
 /// Włącza quotę btrfs na zamontowanym top-level (idempotentne: drugie
-/// włączenie też kończy się sukcesem). Bez quoty `subvolume show` nie ma
-/// pól exclusive i rozmiaru migawki nie da się policzyć jedną definicją.
-/// Pierwsze włączenie może robić rescan — informujemy o tym w logu.
+/// włączenie też kończy się sukcesem), a potem **czeka na zakończenie
+/// rescana** (`btrfs quota rescan -w`). Bez quoty `subvolume show` nie ma
+/// pól exclusive, a tuż po włączeniu qgroupi są jeszcze niepoliczone
+/// (w teście E2E rozmiar świeżej migawki wyszedł 0.000 GiB) — dopiero po
+/// rescanie rozmiar jest prawdziwy. Pierwszy rescan dużego systemu może
+/// potrwać; informujemy o tym w logu.
 pub fn ensure_quota_enabled(top: &Path) -> ExecResult<()> {
+    let top_text = top.display().to_string();
     println!(
-        "[    ] włączam quotę btrfs na {} (idempotentnie; pierwsze włączenie może chwilę potrwać — rescan)",
-        top.display()
+        "[    ] włączam quotę btrfs na {top_text} (idempotentnie; pierwsze włączenie może chwilę potrwać — rescan)"
     );
-    run_checked(
-        "quota btrfs",
-        "btrfs",
-        &["quota", "enable", &top.display().to_string()],
-        true,
+    btrfs_checked("quota btrfs", &["quota", "enable", &top_text])?;
+    println!("[    ] czekam na zakończenie rescana quoty (btrfs quota rescan -w) …");
+    btrfs_checked(
+        "quota btrfs (rescan)",
+        &["quota", "rescan", "-w", &top_text],
     )?;
     Ok(())
 }
@@ -233,11 +303,9 @@ pub fn ensure_quota_enabled(top: &Path) -> ExecResult<()> {
 /// `--uuid` — celowo używamy `-b`.
 pub fn snapshot_size_gib(path: &Path) -> ExecResult<f64> {
     let stage = "pomiar rozmiaru migawki";
-    let output = run_checked(
+    let output = btrfs_checked(
         stage,
-        "btrfs",
         &["subvolume", "show", "-b", &path.display().to_string()],
-        true,
     )?;
     parse_btrfs_subvolume_show_size_gib(&output.stdout)
         .map_err(|error| ExecError::new(stage, format!("{error}")))
@@ -248,62 +316,106 @@ pub fn snapshot_size_gib(path: &Path) -> ExecResult<f64> {
 /// z sekcji `Overall`). Nigdy `lsblk` — byłby zły przy wielu urządzeniach.
 pub fn partition_total_gib(top: &Path) -> ExecResult<f64> {
     let stage = "pomiar rozmiaru partycji btrfs";
-    let output = run_checked(
+    let output = btrfs_checked(
         stage,
-        "btrfs",
         &["filesystem", "usage", "-b", &top.display().to_string()],
-        true,
     )?;
     parse_btrfs_usage_total_gib(&output.stdout)
         .map_err(|error| ExecError::new(stage, format!("{error}")))
 }
 
-/// Czy subwolumin jest read-only? Najpierw `btrfs property get <path> ro`
-/// (`ro=true/false`), w razie kłopotu parsujemy `subvolume show`.
-pub fn subvolume_is_readonly(path: &Path) -> ExecResult<bool> {
-    let stage = "sprawdzanie subwoluminu";
-    let path_text = path.display().to_string();
-    if let Ok(output) = run_cmd("btrfs", &["property", "get", &path_text, "ro"], true) {
-        if output.success {
-            for line in output.stdout.lines() {
-                let line = line.trim();
-                if line == "ro=true" {
-                    return Ok(true);
-                }
-                if line == "ro=false" {
-                    return Ok(false);
-                }
-            }
-        }
-    }
-    let output = run_checked(stage, "btrfs", &["subvolume", "show", &path_text], true)?;
-    for line in output.stdout.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("Read-only:") {
-            match rest.trim() {
-                "true" => return Ok(true),
-                "false" => return Ok(false),
-                _ => {}
-            }
-        }
-        if let Some(rest) = trimmed.strip_prefix("Flags:") {
-            return Ok(rest.split_whitespace().any(|flag| flag == "readonly"));
-        }
-    }
-    Err(ExecError::new(
-        stage,
-        format!(
-            "nie udało się ustalić, czy subwolumin {} jest read-only \
-             (`btrfs property get ro` i `subvolume show` bez odpowiedzi)",
-            path.display()
-        ),
-    ))
+/// Tożsamość subwoluminu odczytana z `btrfs subvolume show`.
+#[derive(Debug, Clone)]
+pub struct SubvolumeIdentity {
+    /// Wartość pola `Name:` (np. `@` albo id migawki).
+    pub name: String,
+    /// Wartość pola `Top level ID:` (5 dla subwoluminów top-level).
+    pub top_level_id: Option<u64>,
+    /// Czy subwolumin jest read-only (z `Flags: readonly`).
+    pub readonly: bool,
 }
 
-/// Wersja jądra widzianego przez `uname -r` (do pola `kernel` w metadanych).
-/// Gdyby `uname` padł, zwraca nazwę pliku kernela.
+/// Sprawdza, że `path` to **prawdziwy subwolumin btrfs** (nie symlink,
+/// nie zwykły katalog) i zwraca jego tożsamość.
+///
+/// Najpierw `symlink_metadata` (W-6: `btrfs subvolume delete` podążyłby za
+/// symlinkiem), potem `btrfs subvolume show`. Błąd po polsku z etapem.
+pub fn subvolume_identity(path: &Path) -> ExecResult<SubvolumeIdentity> {
+    let stage = "weryfikacja subwoluminu";
+    let link_meta = std::fs::symlink_metadata(path)
+        .map_err(|error| ExecError::new(stage, format!("{}: {error}", path.display())))?;
+    if link_meta.file_type().is_symlink() {
+        return Err(ExecError::new(
+            stage,
+            format!(
+                "{} jest symlinkiem, a nie subwoluminem btrfs — odmawiam",
+                path.display()
+            ),
+        ));
+    }
+    if !link_meta.is_dir() {
+        return Err(ExecError::new(
+            stage,
+            format!("{} nie jest katalogiem subwoluminu", path.display()),
+        ));
+    }
+    let output = btrfs_checked(stage, &["subvolume", "show", &path.display().to_string()])?;
+    let mut name = None;
+    let mut top_level_id = None;
+    let mut readonly = false;
+    for line in output.stdout.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Name:") {
+            name = Some(rest.trim().to_string());
+        } else if let Some(rest) = trimmed.strip_prefix("Top level ID:") {
+            top_level_id = rest.trim().parse().ok();
+        } else if let Some(rest) = trimmed.strip_prefix("Flags:") {
+            readonly = rest.split_whitespace().any(|flag| flag == "readonly");
+        }
+    }
+    let name = name.ok_or_else(|| {
+        ExecError::new(
+            stage,
+            format!(
+                "`btrfs subvolume show {}` nie zwrócił pola Name:",
+                path.display()
+            ),
+        )
+    })?;
+    Ok(SubvolumeIdentity {
+        name,
+        top_level_id,
+        readonly,
+    })
+}
+
+/// Czy subwolumin jest read-only? Z tożsamości subwoluminu
+/// (`btrfs subvolume show` → `Flags: readonly`), z fallbackiem na
+/// `btrfs property get <path> ro`.
+pub fn subvolume_is_readonly(path: &Path) -> ExecResult<bool> {
+    let identity = subvolume_identity(path)?;
+    if identity.readonly {
+        return Ok(true);
+    }
+    let output = run_cmd(
+        BTRFS,
+        &["property", "get", &path.display().to_string(), "ro"],
+        true,
+    )?;
+    if output.success {
+        for line in output.stdout.lines() {
+            if line.trim() == "ro=true" {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Wersja jądra widzianego przez `uname -r` (do pola `kernel` w metadanych
+/// i parowania kernel/initramfs). Gdyby `uname` padł, zwraca nazwę pliku.
 pub fn kernel_version(fallback_file: &str) -> String {
-    if let Ok(output) = run_cmd("uname", &["-r"], false) {
+    if let Ok(output) = run_cmd(UNAME, &["-r"], false) {
         if output.success {
             let version = output.stdout.trim();
             if !version.is_empty() && !version.chars().any(|c| c.is_whitespace()) {
@@ -312,4 +424,18 @@ pub fn kernel_version(fallback_file: &str) -> String {
         }
     }
     fallback_file.to_string()
+}
+
+/// Przenosi katalog subwoluminu (rename w VFS) poleceniem `mv`.
+/// `btrfs subvolume rename` nie istnieje w btrfs-progs v7.3 (zweryfikowane
+/// na hoście: „unknown token 'rename'") — przeniesienie subwoluminu w obrębie
+/// tego samego zamontowanego btrfs to zwykłe `rename(2)`, jak zaleca ArchWiki.
+pub fn rename_subvolume_path(stage: &str, from: &Path, to: &Path) -> ExecResult<()> {
+    run_checked(
+        stage,
+        MV,
+        &[&from.display().to_string(), &to.display().to_string()],
+        false,
+    )?;
+    Ok(())
 }

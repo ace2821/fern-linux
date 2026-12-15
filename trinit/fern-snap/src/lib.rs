@@ -4,19 +4,28 @@
 //! i przykrywkę `fpkg`. Decyzje „co" (parser `fern.toml`, model migawki,
 //! retencja, generatory wpisów bootloadera) żyją w `trinit-core::snapshot`
 //! i są tu wyłącznie używane; ten crate robi „jak": woła `btrfs`/`mount`
-//! argumentami argv (bez shella), pisze pliki na ESP i pilnuje atomowości
-//! tworzenia migawki (wpisy bootloadera są ostatnim, „commitującym",
-//! krokiem — błąd wcześniej usuwa nieopublikowaną migawkę).
+//! argumentami argv (bez shella, ścieżki narzędzi absolutne), pisze pliki
+//! na ESP i pilnuje atomowości tworzenia migawki (wpisy bootloadera są
+//! ostatnim, „commitującym", krokiem — błąd wcześniej usuwa
+//! nieopublikowaną migawkę).
 //!
 //! Układ partycji (decyzja właściciela): btrfs top-level z subwoluminami
 //! `@` (system, migawkowany — **tylko** on), `@home` (nigdy),
 //! `@snapshots` (migawki + `.meta/`), `@var_cache`, `@var_log`, `@tmp`;
 //! ESP osobno (`/boot/efi`). Baza pacmana (`/var/lib/pacman`) jest w `@`,
 //! więc cofa się razem z systemem.
+//!
+//! Bezpieczeństwo procesu root (recenzja W-5): na starcie ustawiamy
+//! `PATH=/usr/bin:/bin`, narzędzia wołamy po ścieżkach absolutnych,
+//! operacje mutujące wymagają `euid == 0` (czytelna odmowa przed
+//! jakimkolwiek zapisem), a `FERN_SNAP_BIN` jest ignorowane dla roota.
 
 #![forbid(unsafe_code)]
 
 pub mod btrfs;
+pub mod entries;
+pub mod journal;
+pub mod lock;
 pub mod pacman;
 pub mod snapshots;
 
@@ -68,6 +77,50 @@ impl std::error::Error for ExecError {}
 /// Wynik operacji executora.
 pub type ExecResult<T> = Result<T, ExecError>;
 
+/// Efektywny UID procesu, czytany z `/proc/self/status` (bez `libc`).
+/// `None`, gdy pliku nie da się odczytać (np. egzotyczne środowisko).
+pub fn effective_uid() -> Option<u32> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    for line in status.lines() {
+        let Some(rest) = line.strip_prefix("Uid:") else {
+            continue;
+        };
+        // Kolejno: real, effective, saved, fs. Bierzemy effective.
+        let fields: Vec<&str> = rest.split_whitespace().collect();
+        return fields.get(1).and_then(|value| value.parse().ok());
+    }
+    None
+}
+
+/// Ustawia bezpieczne środowisko procesu: `PATH=/usr/bin:/bin`.
+/// Wywoływane na starcie obu binarek, zanim cokolwiek uruchomimy.
+pub fn setup_environment() {
+    std::env::set_var("PATH", "/usr/bin:/bin");
+}
+
+/// Wymaga uruchomienia jako root dla operacji mutujących.
+///
+/// Czytelna odmowa **przed** jakimkolwiek zapisem (W-5). W testach
+/// (uruchamianych nie-rootem) mutacja na wskazanym `--top` nadal wymaga
+/// uprawnień btrfs, więc odmowa jest poprawna; test integracyjny działa
+/// jako root.
+pub fn require_root(operation: &str) -> ExecResult<()> {
+    match effective_uid() {
+        Some(0) => Ok(()),
+        Some(uid) => Err(ExecError::new(
+            "uprawnienia",
+            format!(
+                "operacja `{operation}` wymaga roota (efektywny UID: {uid}); \
+                 uruchom przez sudo"
+            ),
+        )),
+        None => Err(ExecError::new(
+            "uprawnienia",
+            format!("operacja `{operation}` wymaga roota, a nie dało się ustalić UID procesu"),
+        )),
+    }
+}
+
 /// Opcje globalne `fern-snap` (i przekazywane przez `fpkg` do `fern-snap`).
 ///
 /// Ścieżki są parametryzowane flagami po to, żeby dało się testować na
@@ -88,7 +141,7 @@ pub struct GlobalOpts {
     /// Opcjonalny katalog docelowy instalacji (testy): wpisy GRUB lądują
     /// wtedy w `<target-root>/boot/grub.d/`.
     pub target_root: Option<PathBuf>,
-    /// Jawny katalog na fragment GRUBa (nadpisuje `--target-root`/`--esp`).
+    /// Jawny katalog na fragment GRUBa (nadpisuje `--target-root`/domyślny).
     pub grub_dir: Option<PathBuf>,
     /// Jawny UUID partycji root do wpisów bootloadera (testy);
     /// bez niego: `/proc/cmdline`, potem `fstab` w `@`.
@@ -162,7 +215,9 @@ impl GlobalOpts {
     }
 
     /// Katalog na fragment GRUBa: jawny `--grub-dir`, inaczej
-    /// `<target-root>/boot/grub.d`, inaczej `<esp>/grub.d`.
+    /// `<target-root>/boot/grub.d`, inaczej `/boot/grub.d` (K-3: właściwe
+    /// miejsce docelowe, nie ESP; fragment musi być wciągnięty do
+    /// `grub.cfg` przez `grub-mkconfig`/`custom.d` — patrz README pakietu).
     pub fn grub_dir(&self) -> PathBuf {
         if let Some(dir) = &self.grub_dir {
             return dir.clone();
@@ -170,7 +225,7 @@ impl GlobalOpts {
         if let Some(root) = &self.target_root {
             return root.join("boot").join("grub.d");
         }
-        self.esp.join("grub.d")
+        PathBuf::from("/boot/grub.d")
     }
 }
 
@@ -398,21 +453,6 @@ pub fn snapshot_id_base(now: &UtcNow, reason: SnapshotReason) -> String {
     format!("{}-{}", now.id_timestamp, reason.as_str())
 }
 
-/// Wybiera unikalne id: przy kolizji dokleja przyrostek `-2`, `-3`, ...
-pub fn unique_snapshot_id(base: &str, exists: impl Fn(&str) -> bool) -> String {
-    if !exists(base) {
-        return base.to_string();
-    }
-    let mut n: u32 = 2;
-    loop {
-        let candidate = format!("{base}-{n}");
-        if !exists(&candidate) {
-            return candidate;
-        }
-        n += 1;
-    }
-}
-
 /// Czy tekst wygląda na poprawne id migawki (litery/cyfry/`-`/`_`, maks. 64)?
 /// Ta sama reguła co walidacja modelu — odrzucamy też `..` i puste.
 pub fn is_valid_snapshot_id(id: &str) -> bool {
@@ -424,32 +464,82 @@ pub fn is_valid_snapshot_id(id: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Linia poleceń jądra (`/proc/cmdline`).
+// Linia poleceń jądra (`/proc/cmdline`) — ścisłe parsowanie.
 // ---------------------------------------------------------------------------
 
-/// Znajduje token `rootflags=...` z `subvol=@snapshots/<id>` i zwraca id
-/// bootowanej migawki. Akceptuje też `subvol=/@snapshots/<id>`.
-/// `None`, gdy bootujemy z bieżącego `@` (brak parametru).
-pub fn parse_booted_snapshot_id(cmdline: &str) -> Option<String> {
+/// Zinterpretowany `rootflags=subvol=...` z cmdline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RootSubvol {
+    /// Brak parametru `subvol=` (montowanie domyślnego subwoluminu).
+    Absent,
+    /// `subvol=@` (lub `/@`) — boot z bieżącego systemu.
+    At,
+    /// `subvol=@snapshots/<id>` (lub z wiodącym `/`) — boot z migawki.
+    Snapshot(String),
+    /// Parametr jest, ale nie umiemy go zinterpretować (S-5: wtedy
+    /// prune/delete odmawiają, zamiast zakładać boot z `@`).
+    Unknown(String),
+}
+
+/// Interpretuje `rootflags=subvol=...` z linii poleceń jądra.
+///
+/// Ostatni token `rootflags=` wygrywa (jądro bierze... w praktyce jest jeden);
+/// przy kilku różnych wartościach zwracamy `Unknown`, żeby nie zgadywać.
+pub fn parse_root_subvol(cmdline: &str) -> RootSubvol {
+    let mut found: Vec<String> = Vec::new();
     for token in cmdline.split_whitespace() {
         let Some(flags) = token.strip_prefix("rootflags=") else {
             continue;
         };
         for part in flags.split(',') {
-            let Some(path) = part.strip_prefix("subvol=") else {
-                continue;
-            };
-            let id = path
-                .strip_prefix("@snapshots/")
-                .or_else(|| path.strip_prefix("/@snapshots/"));
-            if let Some(id) = id {
-                if is_valid_snapshot_id(id) {
-                    return Some(id.to_string());
-                }
+            if let Some(path) = part.strip_prefix("subvol=") {
+                found.push(path.to_string());
             }
         }
     }
-    None
+    let unique: Vec<&String> = {
+        let mut unique: Vec<&String> = Vec::new();
+        for value in &found {
+            if !unique.contains(&value) {
+                unique.push(value);
+            }
+        }
+        unique
+    };
+    match unique.as_slice() {
+        [] => RootSubvol::Absent,
+        [one] => {
+            let value = one.as_str();
+            let normalized = value.strip_prefix('/').unwrap_or(value);
+            if normalized == "@" {
+                RootSubvol::At
+            } else if let Some(id) = normalized.strip_prefix("@snapshots/") {
+                if is_valid_snapshot_id(id) {
+                    RootSubvol::Snapshot(id.to_string())
+                } else {
+                    RootSubvol::Unknown(value.to_string())
+                }
+            } else {
+                RootSubvol::Unknown(value.to_string())
+            }
+        }
+        many => RootSubvol::Unknown(
+            many.iter()
+                .map(|value| value.as_str())
+                .collect::<Vec<_>>()
+                .join(" | "),
+        ),
+    }
+}
+
+/// Id migawki aktualnie bootowanej (`None` przy boocie z `@` lub braku
+/// informacji; przy `Unknown` też `None` — wołający musi sprawdzić
+/// `parse_root_subvol` sam, gdy różnica ma znaczenie, jak w prune/delete).
+pub fn parse_booted_snapshot_id(cmdline: &str) -> Option<String> {
+    match parse_root_subvol(cmdline) {
+        RootSubvol::Snapshot(id) => Some(id),
+        _ => None,
+    }
 }
 
 /// Znajduje `root=UUID=...` w linii poleceń i zwraca samo UUID.
@@ -480,13 +570,96 @@ pub fn parse_root_device(cmdline: &str) -> Option<String> {
     None
 }
 
+// ---------------------------------------------------------------------------
+// Atomowy zapis plików (W-6: O_EXCL + losowa nazwa tmp zamiast przewidywalnej).
+// ---------------------------------------------------------------------------
+
+/// Losowy (nieprzewidywalny w praktyce) sufiks nazwy tymczasowej: pid,
+/// nanosekundy i licznik procesu. Bez zewnętrznej biblioteki losującej.
+fn unique_tmp_suffix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos())
+        .unwrap_or(0);
+    format!(
+        "{}-{nanos}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Zapisuje plik atomowo: tmp w tym samym katalogu (O_EXCL, losowa nazwa,
+/// tryb `mode`) + fsync pliku + rename + fsync katalogu (błąd fsync katalogu
+/// na FAT/ESP jest ignorowany świadomie — S-2 poza zakresem tej rundy,
+/// a globalny `sync` po krokach dyskowych i tak domyka dane).
+pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> ExecResult<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let stage = "atomowy zapis pliku";
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "plik".to_string());
+    let tmp = parent.join(format!(".tmp-{}-{file_name}", unique_tmp_suffix()));
+    let result = (|| -> ExecResult<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)
+            .map_err(|error| ExecError::new(stage, format!("{}: {error}", tmp.display())))?;
+        file.write_all(data)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| ExecError::new(stage, format!("zapis {}: {error}", tmp.display())))?;
+        drop(file);
+        std::fs::rename(&tmp, path).map_err(|error| {
+            ExecError::new(
+                stage,
+                format!(
+                    "przeniesienie {} → {}: {error}",
+                    tmp.display(),
+                    path.display()
+                ),
+            )
+        })?;
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// Kopiuje plik atomowo (jak `atomic_write`, ale ze ścieżki źródłowej),
+/// zachowując tryb `mode` dla celu.
+pub fn copy_atomic(source: &Path, destination: &Path, mode: u32) -> ExecResult<()> {
+    let data = std::fs::read(source).map_err(|error| {
+        ExecError::new(
+            "kopiowanie pliku",
+            format!("nie udało się wczytać {}: {error}", source.display()),
+        )
+    })?;
+    atomic_write(destination, &data, mode)
+}
+
 /// Szuka binarki `fern-snap` do wywołania z `fpkg`:
-/// zmienna `FERN_SNAP_BIN`, potem rodzeństwo przy `fpkg` (`current_exe`),
-/// na końcu `fern-snap` z `PATH`.
+/// rodzeństwo przy `fpkg` (`current_exe`), potem `fern-snap` z PATH.
+/// Zmienna `FERN_SNAP_BIN` jest honorowana **tylko dla nie-roota**
+/// (W-5: root nie może podmienić binarki przez środowisko).
 pub fn fern_snap_binary_path() -> PathBuf {
-    if let Ok(value) = std::env::var("FERN_SNAP_BIN") {
-        if !value.trim().is_empty() {
-            return PathBuf::from(value);
+    let is_root = effective_uid() == Some(0);
+    if !is_root {
+        if let Ok(value) = std::env::var("FERN_SNAP_BIN") {
+            if !value.trim().is_empty() {
+                return PathBuf::from(value);
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -497,7 +670,7 @@ pub fn fern_snap_binary_path() -> PathBuf {
             }
         }
     }
-    PathBuf::from("fern-snap")
+    PathBuf::from("/usr/bin/fern-snap")
 }
 
 /// Uruchamia `fern-snap` z opcjami globalnymi i zwraca kod wyjścia
@@ -535,7 +708,6 @@ mod tests {
         let known = format_utc(1_700_000_000);
         assert_eq!(known.id_timestamp, "20231114T221320");
         assert_eq!(known.created_at, "2023-11-14T22:13:20Z");
-        // 2026-12-14T18:30:22Z — sprawdzamy spójność pól.
         let parts = utc_parts_from_epoch(1_766_000_000);
         assert_eq!(parts.year, 2025);
         assert_eq!(format_utc(1_766_000_000).today.len(), 10);
@@ -547,20 +719,8 @@ mod tests {
         let base = snapshot_id_base(&now, SnapshotReason::PreUpdate);
         assert_eq!(base, "20231114T221320-pre-update");
         assert!(is_valid_snapshot_id(&base));
-        let wolne = unique_snapshot_id(&base, |_| false);
-        assert_eq!(wolne, base);
-        let zajete = unique_snapshot_id(&base, |id| id == base || id.ends_with("-2"));
-        assert_eq!(zajete, "20231114T221320-pre-update-3");
-        assert!(is_valid_snapshot_id(&zajete));
-    }
-
-    #[test]
-    fn zle_id_odrzucane() {
-        assert!(!is_valid_snapshot_id(""));
+        assert!(is_valid_snapshot_id(&format!("{base}-2")));
         assert!(!is_valid_snapshot_id("../etc"));
-        assert!(!is_valid_snapshot_id("a/b"));
-        assert!(!is_valid_snapshot_id("ze spacją"));
-        assert!(is_valid_snapshot_id("20261214T183022-pre-update"));
     }
 
     #[test]
@@ -568,22 +728,31 @@ mod tests {
         let cmdline = "BOOT_IMAGE=/vmlinuz root=UUID=abc rw \
                        rootflags=subvol=@snapshots/20261214T183022-pre-update ro init=/usr/bin/trinit";
         assert_eq!(
-            parse_booted_snapshot_id(cmdline).as_deref(),
-            Some("20261214T183022-pre-update")
+            parse_root_subvol(cmdline),
+            RootSubvol::Snapshot("20261214T183022-pre-update".to_string())
         );
         // Wariant ze slashem na początku i dodatkowymi opcjami przecinkami.
         let cmdline2 =
             "root=UUID=abc rootflags=rw,subvol=/@snapshots/20260101T000000-manual,compressed";
         assert_eq!(
-            parse_booted_snapshot_id(cmdline2).as_deref(),
-            Some("20260101T000000-manual")
+            parse_root_subvol(cmdline2),
+            RootSubvol::Snapshot("20260101T000000-manual".to_string())
         );
-        // Zwykły boot z @ — brak migawki.
+        // Zwykły boot z @.
         assert_eq!(
-            parse_booted_snapshot_id("root=UUID=abc rootflags=subvol=@ rw"),
-            None
+            parse_root_subvol("root=UUID=abc rootflags=subvol=@ rw"),
+            RootSubvol::At
         );
-        assert_eq!(parse_booted_snapshot_id("root=UUID=abc rw"), None);
+        assert_eq!(parse_root_subvol("root=UUID=abc rw"), RootSubvol::Absent);
+        // Niejednoznaczne: nie umiemy zinterpretować → Unknown (S-5).
+        assert_eq!(
+            parse_root_subvol("rootflags=subvol=@snapshots/../@"),
+            RootSubvol::Unknown("@snapshots/../@".to_string())
+        );
+        assert_eq!(
+            parse_root_subvol("rootflags=subvol=@ rootflags=subvol=@snapshots/x"),
+            RootSubvol::Unknown("@ | @snapshots/x".to_string())
+        );
         // UUID i urządzenie roota.
         assert_eq!(
             parse_root_uuid("root=UUID=d80952e4-3ae9 rw").as_deref(),

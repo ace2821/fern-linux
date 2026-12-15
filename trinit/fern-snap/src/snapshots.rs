@@ -1,40 +1,52 @@
 //! Operacje na migawkach: create / list / delete / prune / promote / hook-pre.
 //!
 //! Atomowość `create` (kolejność kroków = kolejne etapy błędów):
-//! 1. `btrfs subvolume snapshot -r @ → @snapshots/<id>` + sync,
-//! 2. quota enable (idempotentnie) + pomiar rozmiaru wyłącznie parserem modelu,
-//! 3. zapis metadanych `.meta/<id>.toml` (tmp + fsync + rename),
-//! 4. kopie kernela i initramfs na ESP (`EFI/fern/kernels/<id>/`, tmp + rename),
-//! 5. **jako ostatni krok** wpisy bootloadera (Triboot `.conf` + fragment GRUBa).
+//! 1. preflight: blokada (K-2), dziennik promocji (K-1), układ subwoluminów
+//!    (S-7), wolne miejsce na btrfs i ESP (W-4), para kernel/initramfs (W-3),
+//! 2. `sync` PRZED snapshotem (S-1, świadomie bez fsfreeze),
+//! 3. rezerwacja id (`O_EXCL`, retry sufiksu) i
+//!    `btrfs subvolume snapshot -r @ → @snapshots/<id>`,
+//! 4. quota enable + oczekiwanie rescanu + pomiar wyłącznie parserem modelu,
+//! 5. metadane do stagingu, publikacja atomowa tuż przed wpisem (W-1),
+//! 6. kopie kernela i initramfs na ESP tylko dla Triboota (W-4),
+//! 7. **jako ostatni krok** wpisy bootloadera (Triboot `.conf`, domyślny
+//!    wpis `@`, fragment GRUBa),
+//! 8. auto-prune po sukcesie (logowane, nie wywraca udanego create).
 //!
-//! Błąd w dowolnym kroku po utworzeniu migawki usuwa ją razem z metadanymi,
-//! kopiami na ESP i wpisem — nie zostaje połowicznego stanu. Każdy krok jest
-//! wypisywany po polsku na stdout; błędy niosą nazwę etapu.
+//! Błąd w dowolnym kroku po utworzeniu migawki usuwa wyłącznie to, co ta
+//! operacja utworzyła (K-2), a błędy sprzątania są zawsze dopisywane do
+//! raportu (S-3). Każdy krok jest wypisywany po polsku na stdout.
 //!
 //! Opis migawki (`--description`) zapisujemy w `@snapshots/.meta/<id>.desc`,
 //! bo ścisły format metadanych z modelu nie ma pola opisu (nieznane pola
 //! w `.meta/<id>.toml` byłyby odrzucane przez parser modelu).
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use trinit_core::snapshot::{
-    grub_menuentry, plan_retention, subvolume_path_for, triboot_entry, FernConfig, OnError,
-    RetentionAction, RetentionContext, SnapshotMeta, SnapshotReason,
+    plan_retention, subvolume_path_for, Bootloader, FernConfig, OnError, RetentionContext,
+    SnapshotMeta, SnapshotReason,
 };
 
 use super::btrfs::{
-    ensure_quota_enabled, ensure_top_mounted, kernel_version, partition_total_gib, run_checked,
-    run_cmd, snapshot_size_gib, subvolume_is_readonly, sync_disk,
+    btrfs_checked, ensure_quota_enabled, ensure_top_mounted, free_mib, kernel_version,
+    partition_total_gib, rename_subvolume_path, run_cmd, snapshot_size_gib, subvolume_identity,
+    sync_disk, BTRFS, ESP_MARGIN_MIB, MIN_BTRFS_FREE_MIB,
 };
-use super::pacman::{is_critical_package, targets_are_large};
+use super::entries::{
+    copy_snapshot_esp_files, find_kernel_files, regenerate_default_entry, regenerate_grub_fragment,
+    remove_snapshot_esp_files, resolve_root_uuid, write_triboot_entry,
+};
+use super::journal::{PromoteStage, PromotionJournal, PromotionState};
+use super::lock;
+use super::pacman::targets_are_large;
 use super::{
-    is_valid_snapshot_id, parse_booted_snapshot_id, parse_root_uuid, snapshot_id_base,
-    unique_snapshot_id, utc_now, ExecError, ExecResult, GlobalOpts,
+    atomic_write, is_valid_snapshot_id, parse_root_subvol, utc_now, ExecError, ExecResult,
+    GlobalOpts, RootSubvol,
 };
 
 /// Wynik tworzenia migawki: utworzona (id) albo pominięta, bo migawki
-/// są wyłączone w `fern.toml` i powód to `pre-update` (hook/fpkg).
+/// są wyłączone w `fern.toml` a powód to `pre-update` (hook/fpkg).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreateOutcome {
     Created(String),
@@ -44,10 +56,12 @@ pub enum CreateOutcome {
 /// Zebrane migawki z `@snapshots/.meta/` (poprawne + uszkodzone).
 #[derive(Debug, Default)]
 pub struct CollectedSnapshots {
-    /// Migawki z poprawnymi metadanymi, posortowane po dacie i id.
+    /// Migawki z poprawnymi metadanymi i istniejącym subwoluminem
+    /// (oraz kopiami ESP, gdy bootloader = triboot), posortowane po dacie
+    /// i id.
     pub valid: Vec<SnapshotMeta>,
-    /// (id ze nazwy pliku/katalogu, komunikat błędu) — do raportu, nigdy
-    /// nie wywraca listowania.
+    /// (id z nazwy pliku/katalogu, komunikat błędu) — do raportu, nigdy
+    /// nie wywraca listowania. Obejmuje też migawki niepełne (W-1).
     pub damaged: Vec<(String, String)>,
 }
 
@@ -86,110 +100,45 @@ pub fn load_config_for_decision(path: &Path) -> FernConfig {
     }
 }
 
-/// Id migawki aktualnie bootowanej — z `/proc/cmdline`
-/// (`rootflags=subvol=@snapshots/<id>`), `None` przy boocie z `@`.
+/// Id migawki aktualnie bootowanej (łagodne, do oznaczania na liście).
 pub fn booted_snapshot_id(opts: &GlobalOpts) -> Option<String> {
     let cmdline = std::fs::read_to_string(&opts.cmdline_path).ok()?;
-    parse_booted_snapshot_id(&cmdline)
-}
-
-/// Zapisuje plik atomowo: tmp w tym samym katalogu + fsync + rename
-/// + fsync katalogu (best effort — katalogi ESP/FAT bywają kapryśne).
-fn atomic_write(path: &Path, data: &[u8]) -> ExecResult<()> {
-    let stage = "atomowy zapis pliku";
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let tmp_name = format!(".tmp-{}-{}", std::process::id(), path_display_name(path));
-    let tmp = parent.join(tmp_name);
-    let result = (|| -> ExecResult<()> {
-        let mut file = std::fs::File::create(&tmp)
-            .map_err(|error| ExecError::new(stage, format!("{}: {error}", tmp.display())))?;
-        file.write_all(data)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| ExecError::new(stage, format!("zapis {}: {error}", tmp.display())))?;
-        drop(file);
-        std::fs::rename(&tmp, path).map_err(|error| {
-            ExecError::new(
-                stage,
-                format!(
-                    "przeniesienie {} → {}: {error}",
-                    tmp.display(),
-                    path.display()
-                ),
-            )
-        })?;
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    match parse_root_subvol(&cmdline) {
+        RootSubvol::Snapshot(id) => Some(id),
+        _ => None,
     }
-    result
 }
 
-/// Nazwa pliku do tmp (bez katalogów, bezpieczna w nazwie pliku).
-fn path_display_name(path: &Path) -> String {
-    path.file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "plik".to_string())
-}
-
-/// Kopiuje plik atomowo (jak `atomic_write`, ale ze ścieżki źródłowej).
-fn copy_atomic(source: &Path, destination: &Path) -> ExecResult<()> {
-    let data = std::fs::read(source).map_err(|error| {
+/// Id migawki aktualnie bootowanej do decyzji o usuwaniu (S-5): przy
+/// niejednoznacznym `rootflags`/nieczytelnym cmdline zwraca błąd zamiast
+/// zakładać boot z `@`.
+pub fn strict_booted_snapshot_id(opts: &GlobalOpts) -> ExecResult<Option<String>> {
+    let cmdline = std::fs::read_to_string(&opts.cmdline_path).map_err(|error| {
         ExecError::new(
-            "kopiowanie pliku",
-            format!("nie udało się wczytać {}: {error}", source.display()),
-        )
-    })?;
-    atomic_write(destination, &data)
-}
-
-/// Znajduje pliki kernela i initramfs w katalogu `boot` subwoluminu `@`.
-/// Zwraca (nazwa pliku kernela, nazwa pliku initramfs).
-/// Gdy jest kilka kerneli, bierzemy pierwszy w kolejności alfabetycznej
-/// (świadome uproszczenie — wybór kernela to osobny projekt instalatora).
-pub fn find_kernel_files(boot_dir: &Path) -> Result<(String, String), String> {
-    let entries = std::fs::read_dir(boot_dir)
-        .map_err(|error| format!("katalog {}: {error}", boot_dir.display()))?;
-    let mut kernels: Vec<String> = Vec::new();
-    let mut initrds: Vec<String> = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with("vmlinuz-") {
-            kernels.push(name.clone());
-        }
-        if name.starts_with("initramfs") && name.ends_with(".img") {
-            initrds.push(name.clone());
-        }
-    }
-    kernels.sort();
-    initrds.sort();
-    let kernel = kernels.into_iter().next().ok_or_else(|| {
-        format!(
-            "w {} nie ma pliku vmlinuz-* — migawka bez kernela nie byłaby bootowalna",
-            boot_dir.display()
-        )
-    })?;
-    let suffix = kernel.trim_start_matches("vmlinuz-");
-    let preferred = format!("initramfs-{suffix}.img");
-    let initrd = if initrds.iter().any(|name| name == &preferred) {
-        preferred
-    } else {
-        initrds.into_iter().next().ok_or_else(|| {
+            "zabezpieczenie migawki bootowanej",
             format!(
-                "w {} nie ma pliku initramfs*.img pasującego do {kernel} \
-                 (oczekiwano {preferred})",
-                boot_dir.display()
-            )
-        })?
-    };
-    Ok((kernel, initrd))
+                "nie udało się przeczytać {}: {error} — odmawiam (nie wiem, czy system \
+                 nie bootuje z migawki)",
+                opts.cmdline_path.display()
+            ),
+        )
+    })?;
+    match parse_root_subvol(&cmdline) {
+        RootSubvol::Absent | RootSubvol::At => Ok(None),
+        RootSubvol::Snapshot(id) => Ok(Some(id)),
+        RootSubvol::Unknown(value) => Err(ExecError::new(
+            "zabezpieczenie migawki bootowanej",
+            format!(
+                "niejednoznaczny `rootflags=subvol={value}` w {} — nie umiem ustalić, \
+                 czy system bootuje z migawki; odmawiam usunięcia/promocji",
+                opts.cmdline_path.display()
+            ),
+        )),
+    }
 }
 
 /// Ścieżka metadanych migawki w top-level.
-fn meta_path(top: &Path, id: &str) -> PathBuf {
+pub fn meta_path(top: &Path, id: &str) -> PathBuf {
     top.join("@snapshots")
         .join(".meta")
         .join(format!("{id}.toml"))
@@ -200,6 +149,20 @@ fn desc_path(top: &Path, id: &str) -> PathBuf {
     top.join("@snapshots")
         .join(".meta")
         .join(format!("{id}.desc"))
+}
+
+/// Ścieżka pliku rezerwacji id (K-2: atomowa rezerwacja przed snapshotem).
+fn reserve_path(top: &Path, id: &str) -> PathBuf {
+    top.join("@snapshots")
+        .join(".meta")
+        .join(format!("{id}.reserve"))
+}
+
+/// Ścieżka stagingu metadanych (W-1: publikacja atomowa przed wpisem).
+fn staging_path(top: &Path, id: &str) -> PathBuf {
+    top.join("@snapshots")
+        .join(".meta")
+        .join(format!("{id}.toml.staging"))
 }
 
 /// Czyta opis migawki z `.meta/<id>.desc` (gdy istnieje).
@@ -213,10 +176,38 @@ fn read_description(top: &Path, id: &str) -> Option<String> {
     }
 }
 
-/// Zbiera migawki z `@snapshots/.meta/*.toml` + osierocone subwoluminy
-/// (katalog w `@snapshots/` bez metadanych zgłaszamy jako uszkodzone).
-/// Uszkodzone metadane trafiają do raportu, nie wywracają listowania.
-pub fn collect_snapshots(top: &Path) -> ExecResult<CollectedSnapshots> {
+/// Zapisuje opis migawki jako plik prywatny (0600, N-1).
+fn write_description(top: &Path, id: &str, description: &str) -> ExecResult<()> {
+    atomic_write(
+        &desc_path(top, id),
+        format!("{description}\n").as_bytes(),
+        0o600,
+    )
+    .map_err(|error| error.with_stage("zapis opisu migawki"))
+}
+
+/// Czyści i waliduje opis (N-2): odrzuca znaki kontrolne (ESC, nowe linie,
+/// taby) zamiast je później wypisywać w `list`.
+fn clean_description(text: &str) -> Result<String, ExecError> {
+    if let Some(bad) = text.chars().find(|c| c.is_control()) {
+        return Err(ExecError::new(
+            "argumenty",
+            format!(
+                "--description zawiera znak kontrolny (U+{:04X}) — odrzucam, \
+                 żeby nie przedostał się do list i logów",
+                bad as u32
+            ),
+        ));
+    }
+    Ok(text.trim().to_string())
+}
+
+/// Zbiera migawki z `@snapshots/.meta/*.toml` + osierocone subwoluminy.
+///
+/// W-1: migawka jest „poprawna" tylko gdy istnieje jej subwolumin, a dla
+/// bootloadera Triboot także kopie kernela/initramfs na ESP. Wszystko inne
+/// trafia do raportu jako uszkodzone/osierocone, nie wywraca listowania.
+pub fn collect_snapshots(opts: &GlobalOpts, top: &Path) -> ExecResult<CollectedSnapshots> {
     let stage = "listowanie migawki";
     let snapshots_dir = top.join("@snapshots");
     if !snapshots_dir.is_dir() {
@@ -250,6 +241,7 @@ pub fn collect_snapshots(top: &Path) -> ExecResult<CollectedSnapshots> {
                 .unwrap_or_default();
             match SnapshotMeta::load(&path) {
                 Ok(meta) => {
+                    known_ids.push(stem.clone());
                     if meta.id != stem {
                         collected.damaged.push((
                             stem.clone(),
@@ -258,10 +250,44 @@ pub fn collect_snapshots(top: &Path) -> ExecResult<CollectedSnapshots> {
                                 meta.id
                             ),
                         ));
-                    } else {
-                        known_ids.push(meta.id.clone());
-                        collected.valid.push(meta);
+                        continue;
                     }
+                    let subvol = snapshots_dir.join(&meta.id);
+                    if !subvol.is_dir() {
+                        collected.damaged.push((
+                            meta.id.clone(),
+                            "metadane są, ale subwolumin @snapshots/<id> nie istnieje".to_string(),
+                        ));
+                        continue;
+                    }
+                    if meta.bootloader == Bootloader::Triboot {
+                        let kernel_dir = opts.esp.join("EFI/fern/kernels").join(&meta.id);
+                        let has_kernel = std::fs::read_dir(&kernel_dir)
+                            .map(|entries| {
+                                entries.flatten().any(|entry| {
+                                    entry.file_name().to_string_lossy().starts_with("vmlinuz-")
+                                })
+                            })
+                            .unwrap_or(false);
+                        let has_initrd = std::fs::read_dir(&kernel_dir)
+                            .map(|entries| {
+                                entries.flatten().any(|entry| {
+                                    entry.file_name().to_string_lossy().starts_with("initramfs")
+                                })
+                            })
+                            .unwrap_or(false);
+                        if !has_kernel || !has_initrd {
+                            collected.damaged.push((
+                                meta.id.clone(),
+                                format!(
+                                    "brak kopii kernela/initramfs na ESP ({}) dla bootloadera triboot",
+                                    kernel_dir.display()
+                                ),
+                            ));
+                            continue;
+                        }
+                    }
+                    collected.valid.push(meta);
                 }
                 Err(error) => {
                     known_ids.push(stem.clone());
@@ -307,9 +333,170 @@ pub fn collect_snapshots(top: &Path) -> ExecResult<CollectedSnapshots> {
     Ok(collected)
 }
 
+/// Preflight układu subwoluminów (S-7): `@home`, `@var_cache`, `@var_log`,
+/// `@tmp` muszą być osobnymi subwoluminami top-level (zwykły katalog
+/// w `@` byłby cofany rollbackiem!), a `fstab` w `@` powinien je montować
+/// przez `subvol=`. Błąd etapu przy złym układzie.
+fn preflight_layout(top: &Path) -> ExecResult<()> {
+    let stage = "preflight układu subwoluminów";
+    for name in ["@home", "@var_cache", "@var_log", "@tmp"] {
+        let path = top.join(name);
+        let identity = subvolume_identity(&path).map_err(|error| {
+            ExecError::new(
+                stage,
+                format!(
+                    "{} nie jest osobnym subwoluminem btrfs ({}). Układ musi mieć \
+                     subwoluminy osobnymi, inaczej rollback @ cofałby /home itd.",
+                    path.display(),
+                    error.message
+                ),
+            )
+        })?;
+        if identity.top_level_id != Some(5) {
+            return Err(ExecError::new(
+                stage,
+                format!(
+                    "{} nie jest subwoluminem top-level (Top level ID: {:?}, oczekiwano 5)",
+                    path.display(),
+                    identity.top_level_id
+                ),
+            ));
+        }
+    }
+
+    let fstab = top.join("@/etc/fstab");
+    if !fstab.exists() {
+        eprintln!(
+            "[ UWAGA] preflight układu: brak {} — nie mogę sprawdzić wpisów montowania",
+            fstab.display()
+        );
+        return Ok(());
+    }
+    let text = std::fs::read_to_string(&fstab).map_err(|error| {
+        ExecError::new(
+            stage,
+            format!("nie udało się wczytać {}: {error}", fstab.display()),
+        )
+    })?;
+    for name in ["@home", "@var_cache", "@var_log", "@tmp"] {
+        let marker = format!("subvol={name}");
+        if !text.contains(&marker) {
+            return Err(ExecError::new(
+                stage,
+                format!(
+                    "{} nie ma wpisu z `{marker}` — subwolumin nie byłby montowany \
+                     pod właściwą ścieżką",
+                    fstab.display()
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Preflight wolnego miejsca (W-4) PRZED snapshotem: minimum na partycji
+/// btrfs (metadane migawki + transakcja) i miejsce na kopię kernela
+/// i initramfs na ESP (tylko dla Triboota).
+fn preflight_space(
+    opts: &GlobalOpts,
+    top: &Path,
+    boot_dir: &Path,
+    kernel_file: &str,
+    initrd_file: &str,
+) -> ExecResult<()> {
+    let stage = "preflight wolnego miejsca";
+    let free_top = free_mib(top)?;
+    if free_top < MIN_BTRFS_FREE_MIB {
+        return Err(ExecError::new(
+            stage,
+            format!(
+                "na partycji btrfs zostało {free_top} MiB wolnego, a minimum to \
+                 {MIN_BTRFS_FREE_MIB} MiB (migawka + transakcja pacmana)"
+            ),
+        ));
+    }
+    if opts.bootloader == Bootloader::Grub {
+        return Ok(());
+    }
+    let file_mib = |file: &str| -> ExecResult<u64> {
+        std::fs::metadata(boot_dir.join(file))
+            .map(|meta| meta.len().div_ceil(1024 * 1024))
+            .map_err(|error| {
+                ExecError::new(
+                    stage,
+                    format!(
+                        "nie udało się zmierzyć {}/{}: {error}",
+                        boot_dir.display(),
+                        file
+                    ),
+                )
+            })
+    };
+    let needed = file_mib(kernel_file)? + file_mib(initrd_file)? + ESP_MARGIN_MIB;
+    let free_esp = free_mib(&opts.esp)?;
+    if free_esp < needed {
+        return Err(ExecError::new(
+            stage,
+            format!(
+                "na ESP ({}) zostało {free_esp} MiB, a na kopię kernela i initramfs \
+                 potrzeba {needed} MiB (łącznie z marginesem {ESP_MARGIN_MIB} MiB). \
+                 Usuń stare migawki (fern-snap prune/delete)",
+                opts.esp.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Rezerwuje unikalne id migawki (K-2): plik `.reserve` z `O_EXCL`.
+/// Przy kolizji nazwy katalogu albo rezerwacji przechodzi do `-2`, `-3`, ...
+/// Zwraca (id, ścieżkę rezerwacji).
+fn reserve_snapshot_id(
+    top: &Path,
+    timestamp: &str,
+    reason: SnapshotReason,
+) -> ExecResult<(String, PathBuf)> {
+    let stage = "rezerwacja id migawki";
+    let base = format!("{timestamp}-{}", reason.as_str());
+    let meta_dir = top.join("@snapshots").join(".meta");
+    std::fs::create_dir_all(&meta_dir)
+        .map_err(|error| ExecError::new(stage, format!("{}: {error}", meta_dir.display())))?;
+    let mut suffix: u32 = 1;
+    loop {
+        let candidate = if suffix == 1 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        if top.join("@snapshots").join(&candidate).exists() {
+            suffix += 1;
+            continue;
+        }
+        let reserve = reserve_path(top, &candidate);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&reserve)
+        {
+            Ok(_) => return Ok((candidate, reserve)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                suffix += 1;
+                continue;
+            }
+            Err(error) => {
+                return Err(ExecError::new(
+                    stage,
+                    format!("nie udało się zarezerwować {}: {error}", reserve.display()),
+                ));
+            }
+        }
+    }
+}
+
 /// Stan częściowego tworzenia (do sprzątania po błędzie).
 #[derive(Default)]
 struct CreateState {
+    reserve: Option<PathBuf>,
     snapshot_created: bool,
     meta_toml: Option<PathBuf>,
     meta_desc: Option<PathBuf>,
@@ -326,24 +513,14 @@ pub fn create_snapshot(
     reason: SnapshotReason,
     description: Option<&str>,
 ) -> ExecResult<CreateOutcome> {
+    super::require_root("create")?;
+    let description = match description {
+        Some(text) => Some(clean_description(text)?),
+        None => None,
+    };
+    let _lock = lock::acquire(opts)?;
     let top = ensure_top_mounted(opts)?;
-    let at_path = top.join("@");
-    if !at_path.is_dir() {
-        return Err(ExecError::new(
-            "przygotowanie",
-            format!("subwolumin @ nie istnieje w top-level {}", top.display()),
-        ));
-    }
-    let snapshots_dir = top.join("@snapshots");
-    if !snapshots_dir.is_dir() {
-        return Err(ExecError::new(
-            "przygotowanie",
-            format!(
-                "subwolumin @snapshots nie istnieje w top-level {} (utwórz go przy zakładaniu układu partycji)",
-                top.display()
-            ),
-        ));
-    }
+    journal_guard(&top, None)?;
 
     let config = load_config_file(&opts.config)?;
     if !config.snapshots.enabled {
@@ -361,24 +538,46 @@ pub fn create_snapshot(
         );
     }
 
-    // Wczesna kontrola kernela PRZED zrobieniem migawki (tania porażka).
-    let (kernel_file, initrd_file) = find_kernel_files(&at_path.join("boot"))
+    let at_path = top.join("@");
+    if !at_path.is_dir() {
+        return Err(ExecError::new(
+            "przygotowanie",
+            format!("subwolumin @ nie istnieje w top-level {}", top.display()),
+        ));
+    }
+    if !top.join("@snapshots").is_dir() {
+        return Err(ExecError::new(
+            "przygotowanie",
+            format!(
+                "subwolumin @snapshots nie istnieje w top-level {} (utwórz go przy zakładaniu układu partycji)",
+                top.display()
+            ),
+        ));
+    }
+    preflight_layout(&top)?;
+
+    // Wczesna kontrola kernela (W-3) PRZED zrobieniem migawki.
+    let hint = kernel_version("linux");
+    let boot_dir = at_path.join("boot");
+    let (kernel_file, initrd_file) = find_kernel_files(&boot_dir, Some(&hint))
         .map_err(|message| ExecError::new("wykrywanie kernela w @/boot", message))?;
     let kernel_version = kernel_version(&kernel_file);
 
-    let now = utc_now()?;
-    let base_id = snapshot_id_base(&now, reason);
-    let id = unique_snapshot_id(&base_id, |candidate| {
-        snapshots_dir.join(candidate).exists() || meta_path(&top, candidate).exists()
-    });
+    preflight_space(opts, &top, &boot_dir, &kernel_file, &initrd_file)?;
 
-    let mut state = CreateState::default();
+    let now = utc_now()?;
+    let (id, reserve) = reserve_snapshot_id(&top, &now.id_timestamp, reason)?;
+    let mut state = CreateState {
+        reserve: Some(reserve),
+        ..CreateState::default()
+    };
+
     let steps = create_steps(
         opts,
         &top,
         &id,
         reason,
-        description,
+        description.as_deref(),
         &kernel_file,
         &initrd_file,
         &kernel_version,
@@ -387,32 +586,22 @@ pub fn create_snapshot(
     );
     match steps {
         Ok(_) => {
-            if let Some(text) = description {
-                let text = clean_description(text);
-                if !text.is_empty() {
-                    println!("    opis: {text}");
-                }
-            }
             println!(
                 "[  OK  ] migawka {id} utworzona ({}, subwolumin @snapshots/{id})",
                 reason.as_str()
             );
+            // Auto-prune po udanym create (W-4) — błąd tylko ostrzega,
+            // migawka już jest opublikowana.
+            if let Err(error) = prune_locked(opts, &top, &config, true) {
+                eprintln!("[ UWAGA] auto-prune po create nie powiódł się: {error}");
+            }
             Ok(CreateOutcome::Created(id))
         }
         Err(error) => Err(cleanup_after_failed_create(opts, &top, &id, &state, error)),
     }
 }
 
-/// Czyści jednowierszowy opis (bez nowych linii — plik `.desc` to jedna linia).
-fn clean_description(text: &str) -> String {
-    text.chars()
-        .map(|c| if c == '\n' || c == '\r' { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_string()
-}
-
-/// Kroki tworzenia migawki (po utworzeniu migawki każdy błąd sprząta wywołujący).
+/// Kroki tworzenia migawki (po rezerwacji id; każdy błąd sprząta wywołujący).
 #[allow(clippy::too_many_arguments)]
 fn create_steps(
     opts: &GlobalOpts,
@@ -428,13 +617,17 @@ fn create_steps(
 ) -> ExecResult<SnapshotMeta> {
     let source = top.join("@");
     let destination = top.join("@snapshots").join(id);
+
+    // S-1: sync PRZED snapshotem (spójność danych na dysku; bez fsfreeze).
+    println!("[    ] synchronizuję dane przed migawką (sync; bez fsfreeze) …");
+    sync_disk()?;
+
     println!(
         "[    ] tworzę migawkę {id} (powód: {}) subwoluminu @ …",
         reason.as_str()
     );
-    let snapshot_result = run_checked(
+    match btrfs_checked(
         "tworzenie migawki btrfs",
-        "btrfs",
         &[
             "subvolume",
             "snapshot",
@@ -442,15 +635,18 @@ fn create_steps(
             &source.display().to_string(),
             &destination.display().to_string(),
         ],
-        true,
-    );
-    match snapshot_result {
+    ) {
         Ok(_) => {
+            // Tylko NASZ udany snapshot wolno później sprzątać (K-2).
             state.snapshot_created = true;
         }
         Err(error) => {
             if destination.exists() {
-                state.snapshot_created = true;
+                eprintln!(
+                    "[ UWAGA] katalog {} istnieje mimo błędu snapshotu, ale NIE został \
+                     utworzony przez tę operację — zostawiam go",
+                    destination.display()
+                );
             }
             return Err(error);
         }
@@ -475,81 +671,71 @@ fn create_steps(
         .to_toml_string()
         .map_err(|error| ExecError::new("metadane migawki", error.to_string()))?;
 
-    let meta_dir = top.join("@snapshots").join(".meta");
-    std::fs::create_dir_all(&meta_dir).map_err(|error| {
-        ExecError::new(
-            "zapis metadanych",
-            format!("{}: {error}", meta_dir.display()),
-        )
-    })?;
-    let meta_file = meta_path(top, id);
-    atomic_write(&meta_file, meta_text.as_bytes())
+    // W-1: metadane najpierw do stagingu (0600), publikacja atomowa
+    // dopiero tuż przed wpisem bootloadera.
+    let staging = staging_path(top, id);
+    atomic_write(&staging, meta_text.as_bytes(), 0o600)
         .map_err(|error| error.with_stage("zapis metadanych"))?;
-    state.meta_toml = Some(meta_file);
-    println!(
-        "    zapisano metadane: {}",
-        state
-            .meta_toml
-            .as_ref()
-            .map(|p| p.display().to_string())
-            .unwrap_or_default()
-    );
+    println!("    metadane zapisane do stagingu: {}", staging.display());
 
     if let Some(text) = description {
-        let text = clean_description(text);
         if !text.is_empty() {
-            let desc_file = desc_path(top, id);
-            atomic_write(&desc_file, format!("{text}\n").as_bytes())
-                .map_err(|error| error.with_stage("zapis opisu migawki"))?;
-            state.meta_desc = Some(desc_file);
+            write_description(top, id, text)?;
+            state.meta_desc = Some(desc_path(top, id));
         }
     }
-    sync_disk()?;
 
-    // Kopie kernela i initramfs na ESP (dla Triboota) — PRZED wpisami.
-    let stage = "kopie kernela i initramfs na ESP";
-    if !opts.esp.is_dir() {
-        return Err(ExecError::new(
-            stage,
-            format!(
-                "katalog ESP {} nie istnieje lub nie jest katalogiem (zamontuj ESP pod --esp)",
-                opts.esp.display()
-            ),
-        ));
+    copy_snapshot_esp_files(
+        opts,
+        id,
+        &destination.join("boot"),
+        kernel_file,
+        initrd_file,
+    )?;
+    if opts.bootloader == Bootloader::Triboot {
+        state.esp_kernel_dir = Some(opts.esp.join("EFI/fern/kernels").join(id));
     }
-    let esp_kernel_dir = opts.esp.join("EFI/fern/kernels").join(id);
-    std::fs::create_dir_all(&esp_kernel_dir)
-        .map_err(|error| ExecError::new(stage, format!("{}: {error}", esp_kernel_dir.display())))?;
-    state.esp_kernel_dir = Some(esp_kernel_dir.clone());
-    let snapshot_boot = destination.join("boot");
-    copy_atomic(
-        &snapshot_boot.join(kernel_file),
-        &esp_kernel_dir.join(kernel_file),
-    )
-    .map_err(|error| error.with_stage(stage))?;
-    copy_atomic(
-        &snapshot_boot.join(initrd_file),
-        &esp_kernel_dir.join(initrd_file),
-    )
-    .map_err(|error| error.with_stage(stage))?;
-    println!("    skopiowano kernel i initramfs na ESP: EFI/fern/kernels/{id}/");
     sync_disk()?;
 
-    // OSTATNI krok (commit): wpisy bootloadera.
+    // Publikacja metadanych (atomowo) i commit: wpisy bootloadera.
+    let meta_file = meta_path(top, id);
+    std::fs::rename(&staging, &meta_file).map_err(|error| {
+        ExecError::new(
+            "publikacja metadanych",
+            format!("{} → {}: {error}", staging.display(), meta_file.display()),
+        )
+    })?;
+    state.meta_toml = Some(meta_file);
+
     let root_uuid = resolve_root_uuid(opts, top)?;
-    let entry_file = write_triboot_entry(opts, &meta, kernel_file, initrd_file, &root_uuid)?;
-    state.triboot_entry = Some(entry_file);
-    let collected = collect_snapshots(top)?;
-    regenerate_grub_fragment(opts, top, &collected.valid)?;
+    state.triboot_entry = Some(write_triboot_entry(
+        opts,
+        &meta,
+        kernel_file,
+        initrd_file,
+        &root_uuid,
+    )?);
+    let collected = collect_snapshots(opts, top)?;
+    let fragment = regenerate_grub_fragment(opts, top, &collected.valid)?;
     state.grub_written = true;
-    println!("    zapisano wpisy bootloadera (Triboot .conf + fragment GRUBa)");
-
+    println!("    wygenerowano fragment GRUBa: {}", fragment.display());
+    if opts.bootloader == Bootloader::Triboot {
+        let default_entry = regenerate_default_entry(opts, top, &root_uuid, false)?;
+        println!(
+            "    domyślny wpis Triboota dla @: {}",
+            default_entry.display()
+        );
+    }
     sync_disk()?;
+
+    if let Some(reserve) = state.reserve.take() {
+        let _ = std::fs::remove_file(reserve);
+    }
     Ok(meta)
 }
 
-/// Sprzątanie po nieudanym `create`: usuwa wszystko, co powstało, i dokleja
-/// do błędu informację o etapie. Błędy sprzątania raportujemy głośno.
+/// Sprzątanie po nieudanym `create`: usuwa wyłącznie to, co powstało
+/// w tej operacji, i dokleja błędy sprzątania do raportu (S-3).
 fn cleanup_after_failed_create(
     opts: &GlobalOpts,
     top: &Path,
@@ -561,8 +747,8 @@ fn cleanup_after_failed_create(
     let mut problems: Vec<String> = Vec::new();
 
     if let Some(entry) = &state.triboot_entry {
-        if let Err(error) = std::fs::remove_file(entry) {
-            if entry.exists() {
+        if entry.exists() {
+            if let Err(error) = std::fs::remove_file(entry) {
                 problems.push(format!("wpis {}: {error}", entry.display()));
             }
         }
@@ -575,30 +761,41 @@ fn cleanup_after_failed_create(
         }
     }
     for path in [&state.meta_toml, &state.meta_desc].into_iter().flatten() {
-        let _ = std::fs::remove_file(path);
+        if path.exists() {
+            if let Err(error) = std::fs::remove_file(path) {
+                problems.push(format!("plik {}: {error}", path.display()));
+            }
+        }
+    }
+    let staging = staging_path(top, id);
+    if staging.exists() {
+        if let Err(error) = std::fs::remove_file(&staging) {
+            problems.push(format!("staging {}: {error}", staging.display()));
+        }
     }
     if state.snapshot_created {
         let destination = top.join("@snapshots").join(id);
         if destination.exists() {
-            match run_cmd(
-                "btrfs",
+            match btrfs_checked(
+                "sprzątanie migawki",
                 &["subvolume", "delete", &destination.display().to_string()],
-                true,
             ) {
-                Ok(output) if output.success => {}
-                Ok(output) => problems.push(format!(
-                    "usunięcie subwoluminu {} (kod {:?}): {}",
+                Ok(_) => {}
+                Err(error) => problems.push(format!(
+                    "usunięcie subwoluminu {}: {}",
                     destination.display(),
-                    output.code,
-                    output.stderr.trim()
+                    error.message
                 )),
-                Err(error) => problems.push(format!("usunięcie subwoluminu: {error}")),
             }
         }
     }
-    // Fragment GRUBa regenerujemy bez nieudanej migawki (gdy zdążył powstać).
+    if let Some(reserve) = &state.reserve {
+        if let Err(error) = std::fs::remove_file(reserve) {
+            problems.push(format!("rezerwacja {}: {error}", reserve.display()));
+        }
+    }
     if state.grub_written {
-        match collect_snapshots(top) {
+        match collect_snapshots(opts, top) {
             Ok(collected) => {
                 if let Err(error) = regenerate_grub_fragment(opts, top, &collected.valid) {
                     problems.push(format!("regeneracja fragmentu GRUB: {error}"));
@@ -624,134 +821,45 @@ fn cleanup_after_failed_create(
     }
 }
 
-/// Rozwiązuje UUID partycji systemowej do wpisów bootloadera:
-/// jawne `--root-uuid`, potem `root=UUID=` z cmdline, potem `fstab` w `@`.
-pub fn resolve_root_uuid(opts: &GlobalOpts, top: &Path) -> ExecResult<String> {
-    let stage = "wpisy bootloadera";
-    if let Some(uuid) = &opts.root_uuid {
-        let uuid = uuid.trim();
-        if uuid.is_empty() || uuid.chars().any(|c| c.is_whitespace()) {
-            return Err(ExecError::new(
-                stage,
-                format!("--root-uuid jest puste albo ma spacją: `{uuid}`"),
-            ));
-        }
-        return Ok(uuid.to_string());
+// ---------------------------------------------------------------------------
+// Dziennik promocji (K-1).
+// ---------------------------------------------------------------------------
+
+/// Wykrywa niedokończoną promocję i albo ją raportuje (błąd z komendami
+/// naprawczymi), albo pozwala dokończyć, gdy `allow_id` pasuje.
+///
+/// Zwraca `Ok(Some(journal))` tylko, gdy `allow_id` wskazuje tę samą
+/// migawkę (wywołujący promocji może wznowić); w każdym innym przypadku
+/// niedokończona promocja to błąd.
+fn journal_guard(top: &Path, allow_id: Option<&str>) -> ExecResult<Option<PromotionJournal>> {
+    let Some(journal) = PromotionJournal::read(top)? else {
+        return Ok(None);
+    };
+    let state = PromotionState::inspect(top, &journal);
+    if allow_id == Some(journal.id.as_str()) {
+        return Ok(Some(journal));
     }
-    if let Ok(cmdline) = std::fs::read_to_string(&opts.cmdline_path) {
-        if let Some(uuid) = parse_root_uuid(&cmdline) {
-            return Ok(uuid);
-        }
-    }
-    let fstab = top.join("@/etc/fstab");
-    if let Ok(text) = std::fs::read_to_string(&fstab) {
-        for line in text.lines() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let fields: Vec<&str> = line.split_whitespace().collect();
-            if fields.len() >= 4 && fields[1] == "/" {
-                if let Some(uuid) = fields[0].strip_prefix("UUID=") {
-                    return Ok(uuid.to_string());
-                }
-            }
-        }
-    }
+    let commands = state.repair_commands(&journal, top).join("\n");
     Err(ExecError::new(
-        stage,
+        "niedokończona promocja",
         format!(
-            "nie udało się ustalić UUID partycji systemowej (brak --root-uuid, \
-             brak root=UUID= w {} i brak UUID dla / w {})",
-            opts.cmdline_path.display(),
-            fstab.display()
+            "wykryto niedokończoną promocję migawki {} (etap: {}, stan: {}).\n\
+             Najpierw ją zakończ albo cofnij:\n{commands}",
+            journal.id,
+            journal.stage.as_str(),
+            state.describe()
         ),
     ))
 }
 
-/// Zapisuje wpis Triboota dla jednej migawki na ESP
-/// (`EFI/fern/entries/<id>.conf`, ścieżki ESP-absolutne, patrz raport).
-fn write_triboot_entry(
-    opts: &GlobalOpts,
-    meta: &SnapshotMeta,
-    kernel_file: &str,
-    initrd_file: &str,
-    root_uuid: &str,
-) -> ExecResult<PathBuf> {
-    let stage = "wpisy bootloadera (Triboot)";
-    let esp_kernel_path = format!("/EFI/fern/kernels/{}/{}", meta.id, kernel_file);
-    let esp_initrd_path = format!("/EFI/fern/kernels/{}/{}", meta.id, initrd_file);
-    let content = triboot_entry(meta, root_uuid, &esp_kernel_path, &esp_initrd_path)
-        .map_err(|error| ExecError::new(stage, error.to_string()))?;
-    let entry_dir = opts.esp.join("EFI/fern/entries");
-    std::fs::create_dir_all(&entry_dir)
-        .map_err(|error| ExecError::new(stage, format!("{}: {error}", entry_dir.display())))?;
-    let entry_file = entry_dir.join(format!("{}.conf", meta.id));
-    atomic_write(&entry_file, content.as_bytes()).map_err(|error| error.with_stage(stage))?;
-    Ok(entry_file)
-}
-
-/// Regeneruje statyczny fragment GRUBa ze wszystkimi migawkami + wpisem
-/// domyślnym `@`. Migawki, których subwolumin nie ma kernela w `/boot`,
-/// pomijamy z ostrzeżeniem (nie wywracamy całej regeneracji).
-pub fn regenerate_grub_fragment(
-    opts: &GlobalOpts,
-    top: &Path,
-    snapshots: &[SnapshotMeta],
-) -> ExecResult<PathBuf> {
-    let stage = "wpisy bootloadera (GRUB)";
-    let root_uuid = resolve_root_uuid(opts, top)?;
-    let grub_dir = opts.grub_dir();
-    std::fs::create_dir_all(&grub_dir)
-        .map_err(|error| ExecError::new(stage, format!("{}: {error}", grub_dir.display())))?;
-
-    let mut text = String::new();
-    text.push_str("# Fern Linux — migawki (generowane przez fern-snap, nie edytuj ręcznie)\n");
-    text.push_str("# Wpis domyślny wskazuje bieżący system (@).\n");
-
-    match find_kernel_files(&top.join("@/boot")) {
-        Ok((kernel_file, initrd_file)) => {
-            text.push_str("menuentry 'Fern Linux' {\n");
-            text.push_str(&format!(
-                "    linux /@/boot/{kernel_file} root=UUID={root_uuid} rootflags=subvol=@ rw init=/usr/bin/trinit\n"
-            ));
-            text.push_str(&format!("    initrd /@/boot/{initrd_file}\n"));
-            text.push_str("}\n\n");
-        }
-        Err(message) => {
-            eprintln!("[ UWAGA] pomijam domyślny wpis GRUB dla @: {message}");
-        }
-    }
-
-    text.push_str("# Migawki (wybór bootuje subwolumin read-only):\n");
-    for meta in snapshots {
-        let boot_dir = top.join(format!("@snapshots/{}/boot", meta.id));
-        match find_kernel_files(&boot_dir) {
-            Ok((kernel_file, initrd_file)) => {
-                let kernel_path = format!("/{}/boot/{}", meta.subvolume_path, kernel_file);
-                let initrd_path = format!("/{}/boot/{}", meta.subvolume_path, initrd_file);
-                match grub_menuentry(meta, &root_uuid, &kernel_path, Some(&initrd_path)) {
-                    Ok(entry) => text.push_str(&entry),
-                    Err(error) => {
-                        eprintln!("[ UWAGA] pomijam wpis GRUB migawki {}: {error}", meta.id);
-                    }
-                }
-            }
-            Err(message) => {
-                eprintln!("[ UWAGA] pomijam wpis GRUB migawki {}: {message}", meta.id);
-            }
-        }
-    }
-
-    let fragment = grub_dir.join("40_fern-snapshots");
-    atomic_write(&fragment, text.as_bytes()).map_err(|error| error.with_stage(stage))?;
-    Ok(fragment)
-}
+// ---------------------------------------------------------------------------
+// List / delete / prune.
+// ---------------------------------------------------------------------------
 
 /// `fern-snap list`.
 pub fn cmd_list(opts: &GlobalOpts) -> ExecResult<()> {
     let top = ensure_top_mounted(opts)?;
-    let collected = collect_snapshots(&top)?;
+    let collected = collect_snapshots(opts, &top)?;
     let booted = booted_snapshot_id(opts);
     println!("Migawki Fern Linux (@snapshots w {}):", top.display());
     if collected.valid.is_empty() && collected.damaged.is_empty() {
@@ -787,94 +895,6 @@ pub fn cmd_list(opts: &GlobalOpts) -> ExecResult<()> {
     Ok(())
 }
 
-/// Przenosi katalog subwoluminu (rename w VFS) poleceniem `mv`.
-/// `btrfs subvolume rename` nie istnieje w btrfs-progs v7.3 (zweryfikowane
-/// na hoście: „unknown token 'rename'") — przeniesienie subwoluminu w obrębie
-/// tego samego zamontowanego btrfs to zwykłe `rename(2)`, jak zaleca ArchWiki.
-fn rename_subvolume_path(stage: &str, from: &Path, to: &Path) -> ExecResult<()> {
-    run_checked(
-        stage,
-        "mv",
-        &[&from.display().to_string(), &to.display().to_string()],
-        false,
-    )?;
-    Ok(())
-}
-
-/// Usuwa subwolumin migawki przez `btrfs`. Metadane/wpisy ESP kasuje
-/// `remove_meta_and_esp`. Odmawia usunięcia migawki aktualnie bootowanej.
-fn delete_subvolume(opts: &GlobalOpts, top: &Path, id: &str) -> ExecResult<()> {
-    if booted_snapshot_id(opts).as_deref() == Some(id) {
-        return Err(ExecError::new(
-            "zabezpieczenie",
-            format!(
-                "migawka {id} jest aktualnie bootowana (rootflags w {}) — odmowa usunięcia",
-                opts.cmdline_path.display()
-            ),
-        ));
-    }
-    let path = top.join("@snapshots").join(id);
-    if path.exists() {
-        println!("    usuwam subwolumin {path} …", path = path.display());
-        run_checked(
-            "usuwanie subwoluminu migawki",
-            "btrfs",
-            &["subvolume", "delete", &path.display().to_string()],
-            true,
-        )?;
-    } else {
-        eprintln!("[ UWAGA] subwolumin @snapshots/{id} nie istnieje (osierocone metadane?)");
-    }
-    Ok(())
-}
-
-/// Usuwa pliki metadanych i wpisy/kopie na ESP dla jednej migawki.
-/// Każde usunięcie wypisywane po polsku (nic po cichu, także kasowania).
-fn remove_meta_and_esp(opts: &GlobalOpts, top: &Path, id: &str) -> ExecResult<()> {
-    for path in [meta_path(top, id), desc_path(top, id)] {
-        if path.exists() {
-            println!("    usuwam plik {}", path.display());
-            std::fs::remove_file(&path).map_err(|error| {
-                ExecError::new(
-                    "usuwanie metadanych",
-                    format!("{}: {error}", path.display()),
-                )
-            })?;
-        }
-    }
-    let entry = opts.esp.join("EFI/fern/entries").join(format!("{id}.conf"));
-    if entry.exists() {
-        println!("    usuwam wpis Triboota {}", entry.display());
-        std::fs::remove_file(&entry).map_err(|error| {
-            ExecError::new(
-                "usuwanie wpisów bootloadera",
-                format!("{}: {error}", entry.display()),
-            )
-        })?;
-    }
-    let kernel_dir = opts.esp.join("EFI/fern/kernels").join(id);
-    if kernel_dir.exists() {
-        println!("    usuwam kopie kernela na ESP {}", kernel_dir.display());
-        std::fs::remove_dir_all(&kernel_dir).map_err(|error| {
-            ExecError::new(
-                "usuwanie kopii kernela na ESP",
-                format!("{}: {error}", kernel_dir.display()),
-            )
-        })?;
-    }
-    Ok(())
-}
-
-/// Usuwa migawkę w całości (subwolumin + metadane + wpisy ESP).
-/// Fragment GRUBa regeneruje wywołujący.
-fn delete_snapshot_everywhere(opts: &GlobalOpts, top: &Path, id: &str) -> ExecResult<()> {
-    delete_subvolume(opts, top, id)?;
-    remove_meta_and_esp(opts, top, id)?;
-    sync_disk()?;
-    println!("[  OK  ] usunięto migawkę {id}");
-    Ok(())
-}
-
 /// Sprawdza id podane przez użytkownika (ochrona przed `../` w ścieżkach).
 fn validate_user_id(id: &str) -> ExecResult<()> {
     if is_valid_snapshot_id(id) {
@@ -889,10 +909,80 @@ fn validate_user_id(id: &str) -> ExecResult<()> {
     }
 }
 
+/// Weryfikuje tożsamość subwoluminu migawki przed kasowaniem/promocją
+/// (W-6): brak symlinka (sprawdza `subvolume_identity`) i zgodność nazwy
+/// z id.
+fn verify_snapshot_subvolume(path: &Path, id: &str) -> ExecResult<()> {
+    let identity = subvolume_identity(path)?;
+    if identity.name != id {
+        return Err(ExecError::new(
+            "weryfikacja subwoluminu",
+            format!(
+                "{} ma nazwę subwoluminu `{}`, a metadane mówią o migawce `{id}` — odmawiam",
+                path.display(),
+                identity.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Usuwa subwolumin migawki (z weryfikacją tożsamości) i jej metadane oraz
+/// wpisy na ESP. Każde usunięcie jest logowane.
+fn delete_snapshot_everywhere(opts: &GlobalOpts, top: &Path, id: &str) -> ExecResult<()> {
+    let path = top.join("@snapshots").join(id);
+    if path.exists() {
+        verify_snapshot_subvolume(&path, id)?;
+        println!("    usuwam subwolumin {} …", path.display());
+        btrfs_checked(
+            "usuwanie subwoluminu migawki",
+            &["subvolume", "delete", &path.display().to_string()],
+        )?;
+    } else {
+        eprintln!("[ UWAGA] subwolumin @snapshots/{id} nie istnieje (osierocone metadane?)");
+    }
+    let meta = meta_path(top, id);
+    if meta.exists() {
+        println!("    usuwam plik {}", meta.display());
+        std::fs::remove_file(&meta).map_err(|error| {
+            ExecError::new(
+                "usuwanie metadanych",
+                format!("{}: {error}", meta.display()),
+            )
+        })?;
+    }
+    let desc = desc_path(top, id);
+    if desc.exists() {
+        println!("    usuwam plik {}", desc.display());
+        std::fs::remove_file(&desc).map_err(|error| {
+            ExecError::new(
+                "usuwanie metadanych",
+                format!("{}: {error}", desc.display()),
+            )
+        })?;
+    }
+    remove_snapshot_esp_files(opts, id)?;
+    sync_disk()?;
+    println!("[  OK  ] usunięto migawkę {id}");
+    Ok(())
+}
+
 /// `fern-snap delete <id>`.
 pub fn cmd_delete(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     validate_user_id(id)?;
+    super::require_root("delete")?;
+    let _lock = lock::acquire(opts)?;
     let top = ensure_top_mounted(opts)?;
+    journal_guard(&top, None)?;
+    if strict_booted_snapshot_id(opts)?.as_deref() == Some(id) {
+        return Err(ExecError::new(
+            "zabezpieczenie",
+            format!(
+                "migawka {id} jest aktualnie bootowana (rootflags w {}) — odmowa usunięcia",
+                opts.cmdline_path.display()
+            ),
+        ));
+    }
     if !top.join("@snapshots").join(id).exists()
         && !meta_path(&top, id).exists()
         && !opts
@@ -908,7 +998,7 @@ pub fn cmd_delete(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     }
     println!("Usuwam migawkę {id} …");
     delete_snapshot_everywhere(opts, &top, id)?;
-    let collected = collect_snapshots(&top)?;
+    let collected = collect_snapshots(opts, &top)?;
     let fragment = regenerate_grub_fragment(opts, &top, &collected.valid)?;
     println!("    wygenerowano fragment GRUBa: {}", fragment.display());
     sync_disk()?;
@@ -916,13 +1006,11 @@ pub fn cmd_delete(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
 }
 
 /// `fern-snap prune` — retencja wg modelu.
-///
-/// Uszkodzone migawki **nie** są kasowane automatycznie (tylko raportowane
-/// z instrukcją ręcznego `delete`) — uszkodzony plik metadanych może należeć
-/// do jedynej migawki ratunkowej, a „nic po cichu" wygrywa z automatyką.
-/// Migawka bootowana jest dodatkowo chroniona modelem retencji.
 pub fn cmd_prune(opts: &GlobalOpts) -> ExecResult<()> {
+    super::require_root("prune")?;
+    let _lock = lock::acquire(opts)?;
     let top = ensure_top_mounted(opts)?;
+    journal_guard(&top, None)?;
     let config = load_config_file(&opts.config)?;
     if !config.snapshots.enabled {
         println!(
@@ -931,283 +1019,416 @@ pub fn cmd_prune(opts: &GlobalOpts) -> ExecResult<()> {
         );
         return Ok(());
     }
-    let collected = collect_snapshots(&top)?;
-    let total_gib = partition_total_gib(&top)?;
+    prune_locked(opts, &top, &config, true)
+}
+
+/// Retencja bez zakładania blokady (wołający ją trzyma: prune/crate).
+///
+/// `measure_live`: przelicza rozmiary migawki na żywo (`show -b` per migawka
+/// przez parser modelu, W-2) zamiast ufać zapisanemu `size_gib`.
+///
+/// Twarde zabezpieczenia W-2 (poza modelem): nigdy nie usuwa migawki
+/// bootowanej, najnowszej ani ostatniej pozostałej. Uszkodzone migawki
+/// **nie** są kasowane automatycznie (raport + instrukcja `delete`) —
+/// uszkodzony plik metadanych może należeć do jedynej migawki ratunkowej.
+///
+/// S-4: błąd usunięcia nie przerywa planu; fragment GRUB jest regenerowany
+/// zawsze na wyjściu, a na końcu zwracany jest błąd zbiorczy.
+fn prune_locked(
+    opts: &GlobalOpts,
+    top: &Path,
+    config: &FernConfig,
+    measure_live: bool,
+) -> ExecResult<()> {
+    let collected = collect_snapshots(opts, top)?;
+    let booted = strict_booted_snapshot_id(opts)?;
+    let mut list = collected.valid.clone();
+
+    if measure_live {
+        ensure_quota_enabled(top)?;
+        for meta in &mut list {
+            let path = top.join("@snapshots").join(&meta.id);
+            match snapshot_size_gib(&path) {
+                Ok(size) => {
+                    if (size - meta.size_gib).abs() > 1e-9 {
+                        println!(
+                            "    rozmiar migawki {} na żywo: {:.3} GiB (zapisany: {:.3} GiB)",
+                            meta.id, size, meta.size_gib
+                        );
+                    }
+                    meta.size_gib = size;
+                }
+                Err(error) => eprintln!(
+                    "[ UWAGA] nie udało się zmierzyć migawki {} na żywo: {}",
+                    meta.id, error.message
+                ),
+            }
+        }
+    }
+
+    let total_gib = partition_total_gib(top)?;
     let now = utc_now()?;
     let context = RetentionContext {
-        booted_id: booted_snapshot_id(opts),
+        booted_id: booted.clone(),
         today: now.today.clone(),
         btrfs_partition_total_gib: total_gib,
     };
-    let plan = plan_retention(&config.snapshots, &collected.valid, &context)
+    let plan = plan_retention(&config.snapshots, &list, &context)
         .map_err(|error| ExecError::new("planowanie retencji", error.to_string()))?;
 
     if plan.is_empty_removal() {
         println!(
             "Retencja: nic do usunięcia ({} migawki w granicach: max_count={}, max_age_days={}, max_disk_percent={})",
-            collected.valid.len(),
+            list.len(),
             config.snapshots.max_count,
             config.snapshots.max_age_days,
             config.snapshots.max_disk_percent
         );
-    } else {
-        for id in &plan.remove_order {
-            let reason = plan
-                .decisions
-                .iter()
-                .find(|decision| &decision.snapshot_id == id)
-                .map(|decision| decision.reason.as_str())
-                .unwrap_or("nieznany powód");
-            let action_text = plan
-                .decisions
-                .iter()
-                .find(|decision| &decision.snapshot_id == id)
-                .map(|decision| decision.action)
-                .unwrap_or(RetentionAction::Remove);
-            if action_text == RetentionAction::Remove {
-                println!("Usuwam migawkę {id} (retencja: {reason}) …");
-                delete_snapshot_everywhere(opts, &top, id)?;
+    }
+
+    // W-2: ochrona najnowszej i ostatniej migawki niezależnie od powodu.
+    let newest = list
+        .iter()
+        .max_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        })
+        .map(|meta| meta.id.clone());
+    let mut remaining = list.len();
+    let mut errors: Vec<String> = Vec::new();
+
+    for id in &plan.remove_order {
+        if booted.as_deref() == Some(id.as_str()) {
+            println!("    pomijam {id}: migawka bootowana (ochrona)");
+            continue;
+        }
+        if newest.as_deref() == Some(id.as_str()) {
+            println!("    pomijam {id}: najnowsza migawka (ochrona)");
+            continue;
+        }
+        if remaining <= 1 {
+            println!("    pomijam {id}: ostatnia migawka (ochrona)");
+            continue;
+        }
+        let reason = plan
+            .decisions
+            .iter()
+            .find(|decision| &decision.snapshot_id == id)
+            .map(|decision| decision.reason.as_str())
+            .unwrap_or("nieznany powód");
+        println!("Usuwam migawkę {id} (retencja: {reason}) …");
+        match delete_snapshot_everywhere(opts, top, id) {
+            Ok(()) => remaining -= 1,
+            Err(error) => {
+                eprintln!("[ UWAGA] nie udało się usunąć {id}: {error}");
+                errors.push(format!("{id}: {}", error.message));
             }
         }
     }
 
     for (id, error) in &collected.damaged {
-        println!("  [USZKODZONA] {id}: {error} (nieusunięta automatycznie — ręcznie: fern-snap delete {id})");
+        println!(
+            "  [USZKODZONA] {id}: {error} (nieusunięta automatycznie — ręcznie: fern-snap delete {id})"
+        );
     }
 
-    // Po usunięciach fragment GRUBa musi odpowiadać stanowi na dysku.
-    let remaining = collect_snapshots(&top)?;
-    let fragment = regenerate_grub_fragment(opts, &top, &remaining.valid)?;
+    // S-4: zawsze regenerujemy wpisy, nawet gdy coś się nie udało.
+    let remaining_snapshots = collect_snapshots(opts, top)?;
+    let fragment = regenerate_grub_fragment(opts, top, &remaining_snapshots.valid)?;
     println!("    wygenerowano fragment GRUBa: {}", fragment.display());
     sync_disk()?;
-    Ok(())
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(ExecError::new(
+            "retencja",
+            format!(
+                "część migawki nie została usunięta ({}); wpisy GRUB zregenerowane",
+                errors.join("; ")
+            ),
+        ))
+    }
 }
 
-/// Wczytuje `fern.toml` do porównania w `promote` (brak/błąd = `None` + ostrzeżenie).
-fn load_config_for_compare(path: &Path, label: &str) -> Option<FernConfig> {
-    if !path.exists() {
-        eprintln!("[ UWAGA] brak pliku {label} ({})", path.display());
-        return None;
-    }
-    match FernConfig::load(path) {
-        Ok(config) => Some(config),
-        Err(error) => {
-            eprintln!(
-                "[ UWAGA] nie udało się wczytać {label} ({}): {error}",
-                path.display()
-            );
-            None
-        }
-    }
-}
+// ---------------------------------------------------------------------------
+// Promote (K-1, K-3, W-7, W-8).
+// ---------------------------------------------------------------------------
 
 /// `fern-snap promote <id>` — trwały rollback.
 ///
-/// Sekwencja: sprawdzenie migawki (istnienie, ro) → porównanie `fern.toml`
-/// → rename `@` → `@failed-<znacznik>` → snapshot (rw) migawki → `@`
-/// → usunięcie źródłowej migawki ro i jej wpisów → regeneracja wpisów.
-/// Błąd po rename `@` próbuje cofnąć rename; porażka cofnięcia jest
-/// raportowana z ręczną instrukcją powrotu.
+/// Sekwencja: sprawdzenie migawki (istnienie, tożsamość, ro, nie bootowana)
+/// → raport skutków (W-8) → dziennik intencji (K-1) → `mv @ → @failed-<ts>`
+/// → snapshot (rw) migawki → `@` → domyślny wpis Triboota i kopie kernela
+/// bieżącego `@` (K-3) → usunięcie źródłowej migawki ro i jej wpisów
+/// → zarejestrowanie `@failed` jako pełnej migawki („cofnij cofnięcie")
+/// → regeneracja fragmentu GRUB → usunięcie dziennika.
+///
+/// Po utworzeniu nowego `@` każdy błąd raportuje stan końcowy (W-7)
+/// i zostawia dziennik, żeby ponowne `promote <id>` mogło dokończyć.
 pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     validate_user_id(id)?;
+    super::require_root("promote")?;
+    let _lock = lock::acquire(opts)?;
     let top = ensure_top_mounted(opts)?;
     let at_path = top.join("@");
-    if !at_path.is_dir() {
-        return Err(ExecError::new(
-            "promocja",
-            format!("subwolumin @ nie istnieje w top-level {}", top.display()),
-        ));
-    }
+    let journal = journal_guard(&top, Some(id))?;
 
-    let collected = collect_snapshots(&top)?;
-    let meta = match collected.valid.iter().find(|meta| meta.id == id) {
-        Some(meta) => meta.clone(),
-        None => {
-            if collected
-                .damaged
-                .iter()
-                .any(|(damaged_id, _)| damaged_id == id)
-            {
+    let mut resume: Option<(PromotionJournal, PromotionState)> = None;
+    if let Some(journal) = journal {
+        let state = PromotionState::inspect(&top, &journal);
+        println!(
+            "[ UWAGA] wznawiam niedokończoną promocję {id} (etap: {}, stan: {})",
+            journal.stage.as_str(),
+            state.describe()
+        );
+        match journal.stage {
+            PromoteStage::Prepared if state.at_exists => {}
+            PromoteStage::Renamed
+                if !state.at_exists && state.failed_exists && state.snapshot_exists => {}
+            PromoteStage::Created if state.at_exists => {}
+            _ => {
+                let commands = state.repair_commands(&journal, &top).join("\n");
                 return Err(ExecError::new(
-                    "promocja",
+                    "niedokończona promocja",
                     format!(
-                        "metadane migawki {id} są uszkodzone — odmowa promocji \
-                         (napraw plik {} albo usuń migawkę poleceniem delete)",
-                        meta_path(&top, id).display()
+                        "stan nie pozwala bezpiecznie wznowić (etap: {}, stan: {}).\n\
+                         Możliwe naprawy:\n{commands}",
+                        journal.stage.as_str(),
+                        state.describe()
                     ),
                 ));
             }
+        }
+        resume = Some((journal, state));
+    } else if !at_path.is_dir() {
+        return Err(ExecError::new(
+            "promocja",
+            format!(
+                "subwolumin @ nie istnieje w top-level {}, a nie ma dziennika promocji do wznowienia",
+                top.display()
+            ),
+        ));
+    }
+
+    // S-7: ten sam preflight układu co przy create (zły układ = błąd etapu).
+    preflight_layout(&top)?;
+
+    let resuming_created = matches!(
+        resume.as_ref().map(|(journal, _)| journal.stage),
+        Some(PromoteStage::Created)
+    );
+
+    // Metadane źródłowej migawki (przy wznowieniu po utworzeniu @ może już
+    // ich nie być — wtedy dane pochodzą z dziennika).
+    let mut meta: Option<SnapshotMeta> = None;
+    if !resuming_created {
+        let collected = collect_snapshots(opts, &top)?;
+        let found = collected.valid.iter().find(|meta| meta.id == id).cloned();
+        meta = match found {
+            Some(meta) => Some(meta),
+            None => {
+                if collected
+                    .damaged
+                    .iter()
+                    .any(|(damaged_id, _)| damaged_id == id)
+                {
+                    return Err(ExecError::new(
+                        "promocja",
+                        format!(
+                            "metadane migawki {id} są uszkodzone albo migawka jest niepełna — \
+                             odmowa promocji (napraw plik {} albo usuń migawkę poleceniem delete)",
+                            meta_path(&top, id).display()
+                        ),
+                    ));
+                }
+                return Err(ExecError::new(
+                    "promocja",
+                    format!("nie ma migawki o id `{id}`"),
+                ));
+            }
+        };
+    }
+
+    let snapshot_path = top.join("@snapshots").join(id);
+    if !resuming_created {
+        if !snapshot_path.exists() {
             return Err(ExecError::new(
                 "promocja",
-                format!("nie ma migawki o id `{id}`"),
+                format!(
+                    "subwolumin migawki {} nie istnieje",
+                    snapshot_path.display()
+                ),
             ));
         }
-    };
-    let snapshot_path = top.join("@snapshots").join(id);
-    if !snapshot_path.exists() {
-        return Err(ExecError::new(
-            "promocja",
-            format!(
-                "subwolumin migawki {} nie istnieje",
-                snapshot_path.display()
-            ),
-        ));
-    }
-    if !subvolume_is_readonly(&snapshot_path)? {
-        return Err(ExecError::new(
-            "promocja",
-            format!(
-                "migawka {id} nie jest read-only — odmowa promocji \
-                 (promujemy wyłącznie migawki utworzone przez fern-snap create)"
-            ),
-        ));
-    }
-
-    // Porównanie fern.toml: bieżący (z @) kontra ten zapisany w migawce.
-    let current_config_path = if opts.config_explicit {
-        opts.config.clone()
-    } else {
-        at_path.join("etc/fern.toml")
-    };
-    let snapshot_config_path = snapshot_path.join("etc/fern.toml");
-    let current_config = load_config_for_compare(&current_config_path, "bieżący fern.toml");
-    let snapshot_config =
-        load_config_for_compare(&snapshot_config_path, "fern.toml zapisany w migawce");
-    if let (Some(current), Some(snapshot)) = (&current_config, &snapshot_config) {
-        if current.snapshots.enabled != snapshot.snapshots.enabled {
-            eprintln!(
-                "[ UWAGA] UWAGA: bieżący fern.toml ma [snapshots].enabled = {}, \
-                 a fern.toml migawki {} ma enabled = {}. Po promocji system \
-                 przejmie ustawienie z migawki.",
-                current.snapshots.enabled, id, snapshot.snapshots.enabled
-            );
+        verify_snapshot_subvolume(&snapshot_path, id)?;
+        if !super::btrfs::subvolume_is_readonly(&snapshot_path)? {
+            return Err(ExecError::new(
+                "promocja",
+                format!(
+                    "migawka {id} nie jest read-only — odmowa promocji \
+                     (promujemy wyłącznie migawki utworzone przez fern-snap create)"
+                ),
+            ));
         }
+        // W-7: promocja bootowanej migawki to pewny konflikt z żywym rootem.
+        if strict_booted_snapshot_id(opts)?.as_deref() == Some(id) {
+            return Err(ExecError::new(
+                "promocja",
+                format!(
+                    "migawka {id} jest aktualnie bootowana (rootflags w {}) — odmawiam \
+                     promocji; uruchom rollback z innego systemu",
+                    opts.cmdline_path.display()
+                ),
+            ));
+        }
+        report_promotion_effects(opts, &top, &snapshot_path)?;
     }
 
+    // Wybór nazwy @failed (unikalnej) i zapis dziennika PRZED rename.
     let now = utc_now()?;
-    let mut failed_name = format!("@failed-{}", now.id_timestamp);
-    let mut suffix: u32 = 2;
-    while top.join(&failed_name).exists() {
-        failed_name = format!("@failed-{}-{}", now.id_timestamp, suffix);
-        suffix += 1;
-    }
+    let failed_name = match resume.as_ref() {
+        Some((journal, _)) => journal.failed_name.clone(),
+        None => {
+            let mut name = format!("@failed-{}", now.id_timestamp);
+            let mut suffix: u32 = 2;
+            while top.join(&name).exists() {
+                name = format!("@failed-{}-{}", now.id_timestamp, suffix);
+                suffix += 1;
+            }
+            name
+        }
+    };
     let failed_path = top.join(&failed_name);
 
-    println!(
-        "Promocja migawki {id}: przenoszę bieżący @ → {failed_name} \
-         (stary system zostaje jako kopia bezpieczeństwa) …"
-    );
-    rename_subvolume_path("promocja: rename @", &at_path, &failed_path)?;
-
-    // Od teraz porażka musi próbować cofnąć rename.
-    let new_snapshot = run_cmd(
-        "btrfs",
-        &[
-            "subvolume",
-            "snapshot",
-            &snapshot_path.display().to_string(),
-            &at_path.display().to_string(),
-        ],
-        true,
-    );
-    match &new_snapshot {
-        Ok(output) if output.success => {}
-        Ok(output) => {
-            let detail = format!(
-                "`btrfs subvolume snapshot` zakończył się kodem {:?}: {}",
-                output.code,
-                output.stderr.trim()
-            );
-            return Err(rollback_promote_rename(&failed_path, &at_path, detail));
+    let mut journal = match resume.take() {
+        Some((journal, _)) => journal,
+        None => {
+            let journal = PromotionJournal {
+                id: id.to_string(),
+                failed_name: failed_name.clone(),
+                stage: PromoteStage::Prepared,
+            };
+            journal.write(&top)?;
+            journal
         }
-        Err(error) => {
-            return Err(rollback_promote_rename(
-                &failed_path,
-                &at_path,
-                error.message.clone(),
+    };
+
+    // Etap 1: rename @ → @failed (jeśli jeszcze nie przeniesiono).
+    if at_path.exists() {
+        if failed_path.exists() {
+            return Err(ExecError::new(
+                "promocja: rename @",
+                format!(
+                    "{} już istnieje, a @ też istnieje — niejednoznaczny stan; sprawdź ręcznie",
+                    failed_path.display()
+                ),
+            ));
+        }
+        println!(
+            "Promocja migawki {id}: przenoszę bieżący @ → {failed_name} \
+             (stary system zostaje jako kopia bezpieczeństwa) …"
+        );
+        if let Err(error) = rename_subvolume_path("promocja: rename @", &at_path, &failed_path) {
+            let _ = PromotionJournal::remove(&top);
+            return Err(error);
+        }
+        journal.stage = PromoteStage::Renamed;
+        journal.write(&top)?;
+    } else if !failed_path.exists() {
+        return Err(ExecError::new(
+            "promocja",
+            format!(
+                "brak @ i brak {}, a dziennik mówi o etapie {}",
+                failed_path.display(),
+                journal.stage.as_str()
+            ),
+        ));
+    }
+
+    // Etap 2: nowy @ jako kopia rw migawki (jeśli jeszcze nie utworzono).
+    if !at_path.exists() {
+        println!("    tworzę nowy @ jako kopię (rw) migawki {id} …");
+        match run_cmd(
+            BTRFS,
+            &[
+                "subvolume",
+                "snapshot",
+                &snapshot_path.display().to_string(),
+                &at_path.display().to_string(),
+            ],
+            true,
+        ) {
+            Ok(output) if output.success => {}
+            Ok(output) => {
+                let detail = format!(
+                    "`btrfs subvolume snapshot` zakończył się kodem {:?}: {}",
+                    output.code,
+                    output.stderr.trim()
+                );
+                return Err(rollback_promote_rename(&failed_path, &at_path, detail));
+            }
+            Err(error) => {
+                return Err(rollback_promote_rename(
+                    &failed_path,
+                    &at_path,
+                    error.message.clone(),
+                ));
+            }
+        }
+        sync_disk()?;
+        journal.stage = PromoteStage::Created;
+        journal.write(&top)?;
+    } else if journal.stage != PromoteStage::Created {
+        journal.stage = PromoteStage::Created;
+        journal.write(&top)?;
+    }
+
+    // Etap 3: porządki po punkcie bez powrotu. Każdy błąd raportuje stan
+    // końcowy i zostawia dziennik (W-7).
+    let finish = finish_promotion(opts, &top, id, &failed_name);
+    match finish {
+        Ok(()) => {}
+        Err((stage, message)) => {
+            return Err(ExecError::new(
+                stage,
+                format!(
+                    "{message}\nPROMOCJA WYKONANA: nowy @ istnieje, {} istnieje. \
+                     Dokończ porządki: fern-snap promote {id} (dziennik zachowany: {})",
+                    failed_name,
+                    PromotionJournal::path(&top).display()
+                ),
             ));
         }
     }
+
+    PromotionJournal::remove(&top)?;
     sync_disk()?;
-    println!("    utworzono nowy @ jako kopię (rw) migawki {id}");
-
-    // Źródłowa migawka ro: jej treść żyje teraz w nowym @ — usuwamy ją.
-    // Gdy system bootuje właśnie z niej, usunięcie może się nie powieść
-    // (zajęty root); wtedy zostaje jako kopia zapasowa z instrukcją.
-    let booted = booted_snapshot_id(opts);
-    let mut source_kept = false;
-    if booted.as_deref() == Some(id) {
-        eprintln!(
-            "[ UWAGA] system bootuje z migawki {id}, którą właśnie promujesz — \
-             próbuję usunąć źródłową migawkę ro …"
-        );
-    }
-    match run_cmd(
-        "btrfs",
-        &["subvolume", "delete", &snapshot_path.display().to_string()],
-        true,
-    ) {
-        Ok(output) if output.success => {
-            remove_meta_and_esp(opts, &top, id).map_err(|error| {
-                ExecError::new(
-                    error.stage,
-                    format!(
-                        "{} (nowy @ już istnieje; metadane/ESP migawki {id} do ręcznego sprzątnięcia)",
-                        error.message
-                    ),
-                )
-            })?;
-        }
-        Ok(output) => {
-            source_kept = true;
-            eprintln!(
-                "[ UWAGA] nie udało się usunąć źródłowej migawki ro {id} (kod {:?}): {} — \
-                 zostaje w @snapshots jako kopia zapasowa; po reboocie usuń ją poleceniem: \
-                 fern-snap delete {id}",
-                output.code,
-                output.stderr.trim()
-            );
-        }
-        Err(error) => {
-            source_kept = true;
-            eprintln!(
-                "[ UWAGA] nie udało się usunąć źródłowej migawki ro {id}: {} — \
-                 zostaje w @snapshots jako kopia zapasowa; po reboocie usuń ją poleceniem: \
-                 fern-snap delete {id}",
-                error.message
-            );
-        }
-    }
-
-    let remaining = collect_snapshots(&top)?;
-    regenerate_grub_fragment(opts, &top, &remaining.valid).map_err(|error| {
-        ExecError::new(
-            error.stage.clone(),
-            format!(
-                "{} (promocja wykonana: nowy @ istnieje; fragment GRUBa wymaga ręcznej regeneracji)",
-                error.message
-            ),
-        )
-    })?;
-    sync_disk()?;
-
     println!(
         "[  OK  ] promocja migawki {id} zakończona: nowy @ to kopia migawki; \
          poprzedni system zachowany jako {failed_name}"
     );
-    if source_kept {
-        println!("    Uwaga: źródłowa migawka {id} została jako kopia zapasowa (patrz wyżej).");
-    }
     println!("    Uruchom ponownie system, aby wystartował nowy @ (wpis domyślny wskazuje @).");
 
     // Raport zmian pakietów — prosto z metadanych migawki.
+    if let Some(meta) = &meta {
+        report_package_changes(meta);
+    }
+    Ok(())
+}
+
+/// Wypisuje zmiany pakietów zapisane w metadanych migawki (uczciwie: puste,
+/// gdy ich nie ma).
+fn report_package_changes(meta: &SnapshotMeta) {
     if meta.package_changes.is_empty() {
         println!(
-            "Zmiany pakietów zapisane w metadanych migawki {id}: brak \
-             (migawka utworzona bez transakcji pacmana albo zmiany nie były zapisywane)"
+            "Zmiany pakietów zapisane w metadanych migawki {}: brak \
+             (migawka utworzona bez transakcji pacmana; pole wypełni faza fpkg)",
+            meta.id
         );
     } else {
-        println!("Zmiany pakietów zapisane w metadanych migawki {id}:");
+        println!("Zmiany pakietów zapisane w metadanych migawki {}:", meta.id);
         for change in &meta.package_changes {
             match (&change.old_version, &change.new_version) {
                 (Some(old), Some(new)) => println!("  {}: {old} → {new}", change.name),
@@ -1217,20 +1438,152 @@ pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
             }
         }
     }
+}
+
+/// Końcówka promocji po utworzeniu nowego `@`: domyślny wpis i kopie kernela
+/// bieżącego `@`, usunięcie źródłowej migawki, rejestracja `@failed` jako
+/// pełnej migawki, regeneracja fragmentu GRUB.
+///
+/// Zwraca `Err((etap, opis))` przy pierwszym problemie; dziennik zostaje.
+fn finish_promotion(
+    opts: &GlobalOpts,
+    top: &Path,
+    id: &str,
+    failed_name: &str,
+) -> Result<(), (String, String)> {
+    let root_uuid = resolve_root_uuid(opts, top).map_err(|error| (error.stage, error.message))?;
+
+    // K-3: bieżący kernel @ na ESP + domyślny wpis @.
+    if opts.bootloader == Bootloader::Triboot {
+        let entry = regenerate_default_entry(opts, top, &root_uuid, true)
+            .map_err(|error| (error.stage, error.message))?;
+        println!(
+            "    zregenerowano domyślny wpis Triboota dla @: {}",
+            entry.display()
+        );
+    } else {
+        println!("    bootloader grub — kopie kernela @ na ESP pominięte (GRUB czyta z btrfs)");
+    }
+
+    // Źródłowa migawka ro: treść żyje teraz w nowym @.
+    let snapshot_path = top.join("@snapshots").join(id);
+    if snapshot_path.exists() {
+        println!("    usuwam źródłową migawkę ro {id} (jej treść to nowy @) …");
+        btrfs_checked(
+            "promocja: usuwanie źródłowej migawki",
+            &["subvolume", "delete", &snapshot_path.display().to_string()],
+        )
+        .map_err(|error| (error.stage, error.message))?;
+        if meta_path(top, id).exists() {
+            std::fs::remove_file(meta_path(top, id)).map_err(|error| {
+                (
+                    "promocja: usuwanie metadanych".to_string(),
+                    error.to_string(),
+                )
+            })?;
+        }
+        if desc_path(top, id).exists() {
+            let _ = std::fs::remove_file(desc_path(top, id));
+        }
+        remove_snapshot_esp_files(opts, id).map_err(|error| (error.stage, error.message))?;
+    }
+
+    // „Cofnij cofnięcie": @failed rejestrujemy jako pełną migawkę.
+    let failed_ts = failed_name.trim_start_matches("@failed-");
+    let failed_id = format!("{failed_ts}-failed");
+    let failed_path = top.join(failed_name);
+    let failed_snapshot_path = top.join("@snapshots").join(&failed_id);
+    if failed_path.is_dir()
+        && !failed_snapshot_path.exists()
+        && !meta_path(top, &failed_id).exists()
+    {
+        register_failed_snapshot(opts, top, &failed_id, &failed_path, &root_uuid)
+            .map_err(|error| (error.stage, error.message))?;
+    } else if failed_snapshot_path.exists() {
+        println!("    @failed już zarejestrowany jako migawka {failed_id}");
+    }
+
+    // Fragment GRUB po zmianie listy.
+    let collected = collect_snapshots(opts, top).map_err(|error| (error.stage, error.message))?;
+    let fragment = regenerate_grub_fragment(opts, top, &collected.valid)
+        .map_err(|error| (error.stage, error.message))?;
+    println!("    wygenerowano fragment GRUBa: {}", fragment.display());
+    Ok(())
+}
+
+/// Rejestruje `@failed` jako pełną migawkę ro (subwolumin
+/// `@snapshots/<ts>-failed`, metadane, kopie ESP, wpis Triboota), żeby
+/// dało się cofnąć cofnięcie przez ponowną promocję. Fragment GRUB
+/// regeneruje wywołujący.
+fn register_failed_snapshot(
+    opts: &GlobalOpts,
+    top: &Path,
+    failed_id: &str,
+    failed_path: &Path,
+    root_uuid: &str,
+) -> ExecResult<()> {
+    let stage = "rejestracja @failed jako migawki";
+    println!("    rejestruję @failed jako migawkę {failed_id} (cofnięcie cofnięcia) …");
+    let destination = top.join("@snapshots").join(failed_id);
+    btrfs_checked(
+        stage,
+        &[
+            "subvolume",
+            "snapshot",
+            "-r",
+            &failed_path.display().to_string(),
+            &destination.display().to_string(),
+        ],
+    )?;
+    sync_disk()?;
+
+    let hint = kernel_version("linux");
+    let (kernel_file, initrd_file) = find_kernel_files(&failed_path.join("boot"), Some(&hint))
+        .map_err(|message| ExecError::new(stage, message))?;
+    let size_gib = snapshot_size_gib(&destination).map_err(|error| error.with_stage(stage))?;
+    let now = utc_now()?;
+    let meta = SnapshotMeta {
+        id: failed_id.to_string(),
+        created_at: now.created_at,
+        reason: SnapshotReason::Manual,
+        bootloader: opts.bootloader,
+        kernel: kernel_version(&kernel_file),
+        size_gib,
+        subvolume_path: subvolume_path_for(failed_id),
+        package_changes: Vec::new(),
+    };
+    let text = meta
+        .to_toml_string()
+        .map_err(|error| ExecError::new(stage, error.to_string()))?;
+    atomic_write(&meta_path(top, failed_id), text.as_bytes(), 0o600)
+        .map_err(|error| error.with_stage(stage))?;
+
+    copy_snapshot_esp_files(
+        opts,
+        failed_id,
+        &destination.join("boot"),
+        &kernel_file,
+        &initrd_file,
+    )?;
+    write_triboot_entry(opts, &meta, &kernel_file, &initrd_file, root_uuid)?;
+    println!(
+        "    zarejestrowano migawkę {failed_id} (promocja jej = powrót do poprzedniego systemu)"
+    );
     Ok(())
 }
 
 /// Próbuje cofnąć rename `@ → @failed-...` po nieudanym utworzeniu nowego `@`.
 fn rollback_promote_rename(failed_path: &Path, at_path: &Path, detail: String) -> ExecError {
     let stage = "promocja: tworzenie nowego @ z migawki";
-    match run_cmd(
-        "mv",
+    let result = run_cmd(
+        "/usr/bin/mv",
         &[
             &failed_path.display().to_string(),
             &at_path.display().to_string(),
         ],
         false,
-    ) {
+    );
+    match result {
         Ok(output) if output.success => ExecError::new(
             stage,
             format!(
@@ -1260,6 +1613,148 @@ fn rollback_promote_rename(failed_path: &Path, at_path: &Path, detail: String) -
         ),
     }
 }
+
+/// Porównuje plik w bieżącym `@` i w migawce: „równe"/„RÓŻNE"/„brak".
+fn compare_file_state(top: &Path, snapshot_path: &Path, relative: &str) -> String {
+    let current = top.join("@").join(relative);
+    let snapshot = snapshot_path.join(relative);
+    match (std::fs::read(&current), std::fs::read(&snapshot)) {
+        (Ok(a), Ok(b)) => {
+            if a == b {
+                "równe".to_string()
+            } else {
+                "RÓŻNE".to_string()
+            }
+        }
+        (Err(_), Err(_)) => "brak po obu stronach".to_string(),
+        (Err(_), Ok(_)) => "brak w bieżącym, jest w migawce".to_string(),
+        (Ok(_), Err(_)) => "jest w bieżącym, brak w migawce".to_string(),
+    }
+}
+
+/// Odcisk sha256 pliku (przez `sha256sum`), albo „brak".
+fn sha256_of(path: &Path) -> String {
+    if !path.exists() {
+        return "brak".to_string();
+    }
+    match run_cmd("/usr/bin/sha256sum", &[&path.display().to_string()], true) {
+        Ok(output) if output.success => output
+            .stdout
+            .split_whitespace()
+            .next()
+            .unwrap_or("brak")
+            .to_string(),
+        _ => "nie udało się policzyć".to_string(),
+    }
+}
+
+/// Raport skutków promocji (W-8): pełny diff `[snapshots]`, machine-id,
+/// odciski kluczy hosta SSH i stała notka o zakresie cofanych danych.
+/// Żadnych wartości sekretów w wyjściu.
+fn report_promotion_effects(opts: &GlobalOpts, top: &Path, snapshot_path: &Path) -> ExecResult<()> {
+    println!("Raport przed promocją:");
+    let current_config_path = if opts.config_explicit {
+        opts.config.clone()
+    } else {
+        top.join("@/etc/fern.toml")
+    };
+    let snapshot_config_path = snapshot_path.join("etc/fern.toml");
+    match (
+        FernConfig::load(&current_config_path).ok(),
+        FernConfig::load(&snapshot_config_path).ok(),
+    ) {
+        (Some(current), Some(snapshot)) => {
+            let a = &current.snapshots;
+            let b = &snapshot.snapshots;
+            let mut diffs: Vec<String> = Vec::new();
+            if a.enabled != b.enabled {
+                diffs.push(format!("enabled: {} → {}", a.enabled, b.enabled));
+            }
+            if a.max_count != b.max_count {
+                diffs.push(format!("max_count: {} → {}", a.max_count, b.max_count));
+            }
+            if a.max_age_days != b.max_age_days {
+                diffs.push(format!(
+                    "max_age_days: {} → {}",
+                    a.max_age_days, b.max_age_days
+                ));
+            }
+            if a.max_disk_percent != b.max_disk_percent {
+                diffs.push(format!(
+                    "max_disk_percent: {} → {}",
+                    a.max_disk_percent, b.max_disk_percent
+                ));
+            }
+            if a.on_error != b.on_error {
+                diffs.push(format!("on_error: {} → {}", a.on_error, b.on_error));
+            }
+            if diffs.is_empty() {
+                println!("  [snapshots] fern.toml: bez zmian");
+            } else {
+                for diff in &diffs {
+                    println!("  [snapshots] {diff}");
+                }
+                if a.enabled != b.enabled {
+                    eprintln!(
+                        "[ UWAGA] UWAGA: po promocji zmieni się [snapshots].enabled \
+                         (bieżący: {}, w migawce: {})",
+                        a.enabled, b.enabled
+                    );
+                }
+            }
+        }
+        _ => println!(
+            "  [snapshots] nie dało się porównać fern.toml (brak pliku po którejś stronie: {} / {})",
+            current_config_path.display(),
+            snapshot_config_path.display()
+        ),
+    }
+
+    println!(
+        "  machine-id: {}",
+        compare_file_state(top, snapshot_path, "etc/machine-id")
+    );
+
+    // Klucze hosta SSH: tylko odciski publicznych części, bez sekretów.
+    let mut ssh_keys: Vec<String> = Vec::new();
+    for dir in [top.join("@/etc/ssh"), snapshot_path.join("etc/ssh")] {
+        if let Ok(read) = std::fs::read_dir(&dir) {
+            for entry in read.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if name.starts_with("ssh_host_")
+                    && name.ends_with("_key.pub")
+                    && !ssh_keys.contains(&name)
+                {
+                    ssh_keys.push(name);
+                }
+            }
+        }
+    }
+    ssh_keys.sort();
+    if ssh_keys.is_empty() {
+        println!("  klucze hosta SSH: brak kluczy publicznych po obu stronach");
+    }
+    for name in ssh_keys {
+        let before = sha256_of(&top.join("@/etc/ssh").join(&name));
+        let after = sha256_of(&snapshot_path.join("etc/ssh").join(&name));
+        let state = if before == after {
+            "ten sam odcisk"
+        } else {
+            "RÓŻNY odcisk"
+        };
+        println!("  klucz hosta SSH {name}: {state} (przed: {before}, po: {after})");
+    }
+
+    println!(
+        "  Uwaga: promocja cofa całe /etc (w tym konfigurację sieci i klucze), \
+         /var/lib (w tym bazę pacmana); /var/cache i /var/log zostają poza rollbackiem."
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Hook alpm.
+// ---------------------------------------------------------------------------
 
 /// `fern-snap hook-pre` — tryb dla hooka alpm (`NeedsTargets`).
 ///
@@ -1317,7 +1812,10 @@ pub fn cmd_hook_pre(opts: &GlobalOpts, extra_targets: &[String]) -> i32 {
         );
         return 0;
     }
-    let critical: Vec<&String> = targets.iter().filter(|t| is_critical_package(t)).collect();
+    let critical: Vec<&String> = targets
+        .iter()
+        .filter(|t| super::pacman::is_critical_package(t))
+        .collect();
     if critical.is_empty() {
         println!(
             "[    ] hook-pre: duża transakcja ({} pakietów) — robię migawkę pre-update …",
@@ -1371,5 +1869,37 @@ pub fn cmd_hook_pre(opts: &GlobalOpts, extra_targets: &[String]) -> i32 {
                 0
             }
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opis_bez_znakow_kontrolnych() {
+        assert_eq!(
+            clean_description("  przed testem  ").unwrap(),
+            "przed testem"
+        );
+        assert!(clean_description("zły \u{1b}[31m opis").is_err());
+        assert!(clean_description("nowa\nlinia").is_err());
+    }
+
+    #[test]
+    fn sciezki_metadanych() {
+        let top = Path::new("/mnt/top");
+        assert_eq!(
+            meta_path(top, "abc"),
+            PathBuf::from("/mnt/top/@snapshots/.meta/abc.toml")
+        );
+        assert_eq!(
+            staging_path(top, "abc"),
+            PathBuf::from("/mnt/top/@snapshots/.meta/abc.toml.staging")
+        );
+        assert_eq!(
+            reserve_path(top, "abc"),
+            PathBuf::from("/mnt/top/@snapshots/.meta/abc.reserve")
+        );
     }
 }

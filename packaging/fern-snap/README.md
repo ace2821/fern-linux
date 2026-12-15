@@ -18,3 +18,29 @@ Zawartość:
 
 Kod binarek: `trinit/fern-snap/` (crate workspace). Test integracyjny na
 prawdziwym obrazie btrfs: `trinit/fern-snap/tests/integration-btrfs.sh`.
+
+## Wymagania konfiguracji systemu (ważne)
+
+- **GRUB:** `fern-snap` generuje fragment `/boot/grub.d/40_fern-snapshots`
+  (menuentry `@` + wpisy migawki). GRUB go nie czyta sam — trzeba go wciągnąć
+  do `grub.cfg`, np. dopisując `source /boot/grub.d/40_fern-snapshots` do
+  `/etc/grub.d/40_custom` i uruchamiając `grub-mkconfig -o /boot/grub/grub.cfg`
+  (albo wpis `source` w `grub.cfg`). Katalog docelowy zmienia flaga
+  `--grub-dir` (testy: `--target-root`).
+- **Triboot:** wpisy migawki leżą w `<ESP>/EFI/fern/entries/<id>.conf`,
+  kopie kernela/initramfs w `<ESP>/EFI/fern/kernels/<id>/`, a domyślny wpis
+  bieżącego systemu w `<ESP>/EFI/fern/entries/fern.conf` (kopie w
+  `<ESP>/EFI/fern/boot/`, regenerowane przy promocji). Ścieżki `linux`
+  i `initrd` w `.conf` są absolutne na ESP (`/EFI/fern/...`).
+- **Układ:** `@` (system), `@home`, `@snapshots`, `@var_cache`, `@var_log`,
+  `@tmp` jako subwoluminy top-level; `@home` i pozostałe muszą być wpisane
+  w `fstab` przez `subvol=` (create/promote sprawdzają to preflightem).
+- **Quota:** `create`/`prune` włączają quotę btrfs (idempotentnie)
+  i czekają na zakończenie rescana; instalator (12b) powinien włączyć ją
+  przy zakładaniu układu, żeby pierwszy rescan nie odbywał się w hooku.
+- **GRUB a kopie ESP:** kopie kernela na ESP powstają tylko dla
+  `--bootloader triboot` (domyślnie); dla `grub` są pomijane, co odnotowuje
+  się w metadanych migawki.
+- **Lista zmian pakietów:** metadane migawki mają dziś puste
+  `package_changes` (transakcja jeszcze się nie wykonała, a pary
+  przed/po nie ma gdzie zapisać) — wypełni je faza `fpkg`.
