@@ -146,6 +146,11 @@ grep -q "rootflags=subvol=@snapshots/$ID1" "$ROOTFS/boot/grub.d/40_fern-snapshot
     || die "fragment GRUB bez wpisu migawki $ID1"
 echo "OK: wpis Triboota i GRUB dla $ID1 zawierają rootflags"
 
+# Blokada pacmana w @ przed drugą migawką (jakby migawka powstała w trakcie
+# transakcji): promote musi ją usunąć z NOWEGO @, a treści @failed nie ruszać.
+"${SUDO[@]}" mkdir -p "$MNT/@/var/lib/pacman"
+"${SUDO[@]}" touch "$MNT/@/var/lib/pacman/db.lck"
+
 OUT="$(run_fsnap create --reason manual)"
 echo "$OUT"
 ID2="$(printf '%s' "$OUT" | extract_id)"
@@ -195,6 +200,9 @@ echo "OK: list raportuje uszkodzoną migawkę i działa dalej"
 OUT="$(run_fsnap promote "$ID2")"
 echo "$OUT"
 printf '%s' "$OUT" | grep -q "\[  OK  \] promocja migawki $ID2" || die "promote nie zgłosił sukcesu"
+printf '%s' "$OUT" | grep -q "usunięto nieaktualną blokadę pacmana z migawki" \
+    || die "promote nie zgłosił usunięcia nieaktualnej blokady pacmana"
+assert_not_exists "$MNT/@/var/lib/pacman/db.lck"
 assert_eq_file "$MNT/@/plik-test.txt" "wersja v1"
 assert_eq_file "$MNT/@home/plik-home.txt" "home po migawkach"
 assert_not_exists "$MNT/@snapshots/$ID2"
@@ -205,6 +213,9 @@ FAILED_TS="$(basename "$FAILED_DIR" | sed 's/^@failed-//')"
 assert_exists "$MNT/@snapshots/$FAILED_TS-failed"
 assert_exists "$MNT/@snapshots/.meta/$FAILED_TS-failed.toml"
 assert_exists "$ESP/EFI/fern/entries/$FAILED_TS-failed.conf"
+# Treści @failed nie ruszamy (wymaganie: blokadę usuwamy tylko z nowego @) -
+# zarejestrowana migawka @failed wciąż ma przechwycony var/lib/pacman/db.lck.
+assert_exists "$MNT/@snapshots/$FAILED_TS-failed/var/lib/pacman/db.lck"
 assert_not_exists "$MNT/.fern-snap-promote.toml"
 echo "OK: promote $FAILED_DIR zarejestrowany jako migawka $FAILED_TS-failed (cofnij cofnięcie)"
 grep -q "rootflags=subvol=@ " "$ROOTFS/boot/grub.d/40_fern-snapshots" \

@@ -326,7 +326,10 @@ migawka „cofnij cofnięcie”.
 - [x] recenzja bezpieczeństwa (oracle) i poprawki K-1..K-3, W-1..W-8, S/N;
   dokument: `docs/triboot-rekon-oracle-recenzja.md`
 - [x] pakiet `fern-snap` 0.1.0-1 w `[fern]` (2026-12-15)
-- [ ] pełny e2e `-Syu` w QEMU (obraz testowy nie ma mirrorów) + boot z dysku
+- [x] e2e z mirrorami (2026-12-15): goły `pacman -S glibc` → hook → migawka
+  pre-update → rollback → reboot: `/etc` cofnięty, `/home` nietknięty
+- [x] poprawka martwego `/var/lib/pacman/db.lck` po rollbacku (2026-12-15)
+- [ ] pełny `-Syu` e2e (brakło miejsca na dysku testowym) + boot z dysku
   po promocji dla GRUB i Triboot (faza 4 bootloadera)
 - [ ] FE Installer: backend instalacji z btrfs (quota włączona na partycji
   systemowej) i integracja migawek z instalatorem

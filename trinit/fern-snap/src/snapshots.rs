@@ -1440,6 +1440,64 @@ fn report_package_changes(meta: &SnapshotMeta) {
     }
 }
 
+/// PID działającego procesu `pacman` (odczyt z `/proc`), jeśli jest.
+fn running_pacman_pid() -> Option<u32> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() == "pacman" {
+            return Some(pid);
+        }
+    }
+    None
+}
+
+/// Usuwa nieaktualną blokadę pacmana (`var/lib/pacman/db.lck`) z nowego `@`.
+///
+/// Blokada zapisana w migawce to zawsze inny inode niż żywa blokada
+/// działającego pacmana (migawka powstaje w trakcie transakcji, a po jej
+/// zakończeniu pacman usuwa swoją blokadę), więc po promocji jest martwa
+/// i blokowałaby każdą kolejną operację pacmana na nowym systemie.
+/// Działającego pacmana tylko ostrzegamy - promocja jest już po punkcie bez
+/// powrotu i musi się bezpiecznie dokończyć. Błąd usunięcia też nie przerywa
+/// promocji (ostrzeżenie, zwracamy `false`).
+fn remove_stale_pacman_lock(at: &Path) -> bool {
+    let lock = at.join("var/lib/pacman/db.lck");
+    if std::fs::symlink_metadata(&lock).is_err() {
+        return false;
+    }
+    if let Some(pid) = running_pacman_pid() {
+        eprintln!(
+            "[ UWAGA] działa proces pacmana (pid {pid}); blokada w migawce to inny inode niż \
+             żywa blokada - usuwam ją z nowego @"
+        );
+    }
+    match std::fs::remove_file(&lock) {
+        Ok(()) => {
+            println!(
+                "    usunięto nieaktualną blokadę pacmana z migawki (nowy @): {}",
+                lock.display()
+            );
+            true
+        }
+        Err(error) => {
+            eprintln!(
+                "[ UWAGA] nie udało się usunąć nieaktualnej blokady pacmana {}: {error} \
+                 (promocja jest kontynuowana)",
+                lock.display()
+            );
+            false
+        }
+    }
+}
+
 /// Końcówka promocji po utworzeniu nowego `@`: domyślny wpis i kopie kernela
 /// bieżącego `@`, usunięcie źródłowej migawki, rejestracja `@failed` jako
 /// pełnej migawki, regeneracja fragmentu GRUB.
@@ -1451,6 +1509,9 @@ fn finish_promotion(
     id: &str,
     failed_name: &str,
 ) -> Result<(), (String, String)> {
+    // Blokada pacmana przechwycona w migawce jest w nowym @ martwa - usuwamy
+    // ją, zanim system z niej wystartuje.
+    remove_stale_pacman_lock(&top.join("@"));
     let root_uuid = resolve_root_uuid(opts, top).map_err(|error| (error.stage, error.message))?;
 
     // K-3: bieżący kernel @ na ESP + domyślny wpis @.
@@ -1884,6 +1945,26 @@ mod tests {
         );
         assert!(clean_description("zły \u{1b}[31m opis").is_err());
         assert!(clean_description("nowa\nlinia").is_err());
+    }
+
+    #[test]
+    fn promocja_usuwa_martwa_blokade_pacmana() {
+        let dir = std::env::temp_dir().join(format!(
+            "fern-snap-dblock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        let lock = dir.join("var/lib/pacman/db.lck");
+        std::fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        std::fs::write(&lock, b"").unwrap();
+        assert!(remove_stale_pacman_lock(&dir));
+        assert!(!lock.exists());
+        // Idempotentne: bez pliku nic się nie dzieje.
+        assert!(!remove_stale_pacman_lock(&dir));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
