@@ -818,3 +818,27 @@ Pełny edytor partycji = najdelikatniejsza część (12e).
 brak `fern.toml`, brak wyboru kernela/CachyOS i skanera AUR, FE Installer to tylko UI
 (backend 12b nie istnieje), `Triboot` w repo = bootloader (fork systemd-boot),
 a nie mechanizm migawek. Raporty: `docs/triboot-rekon-{repo,librarian,oracle}.md`.
+
+## 2026-12-16: domknięcie przed budową ISO (decyzje agenta na podstawie planu oracle)
+
+- **Ścieżki Triboota (ustalone z kodu):** `loader.conf` = `EFI/fern/loader/loader.conf`
+  (`boot.c:1664` czyta `\loader\loader.conf` od korzenia ESP); `linux`/`initrd` w wpisach
+  są bezwzględne względem korzenia ESP (`/EFI/fern/kernels/<id>/…`), nie katalogu wpisu.
+  Dokumentacja `triboot-rekon-*.md` poprawiona.
+- **ESP:** nowe instalacje z Tribootem → **1 GiB** (kopie kernela per migawka + domyślny
+  wpis); GRUB → minimum 512 MiB. Obrazy testowe do fazy 4: 1 GiB.
+- **`@snapshots`:** montowany pod `/.snapshots` (spójnie z obrazem testowym
+  i `build-rootfs-btrfs.sh`).
+- **Quota btrfs:** instalator (i skrypt obrazu) robią `btrfs quota enable` +
+  `quota rescan -w` i weryfikują `qgroup show`; bez tego limit 20% jest martwy,
+  a pierwszy `create` w hooku musi robić kosztowny rescan w transakcji.
+- **`grub.cfg`:** po każdym create/promote/delete `fern-snap` regeneruje `grub.cfg`,
+  gdy wykryje GRUB (inaczej menu pokazuje martwe wpisy). Wpięcie fragmentu:
+  `source /boot/grub.d/40_fern-snapshots` w `40_custom` (README pakietu).
+- **`@failed`:** zostaje na dysku obok zarejestrowanej migawki `-failed` (CoW, koszt
+  metadanych); daje „cofnij cofnięcie” przez ponowną promocję.
+- **Kolejność przed ISO:** S-2/S-10 (zrobione) → boot z dysku GRUB/Triboot (faza 4a–4g)
+  → trigger 20 pakietów → FE Installer 12b/12c na dysku-ofierze. S-9 i tuning progu
+  20 pakietów: po ISO (opisane w dokumentacji użytkownika).
+- **Brama „przed ISO”:** faza 4 zielona dla GRUB i Triboota (w tym boot `@failed`
+  i power-off na FAT32), pełny `-Syu` e2e zielony, FE 12c instaluje i bootuje z dysku.
