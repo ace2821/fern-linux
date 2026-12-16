@@ -5,6 +5,15 @@
 #
 # Użycie:  scripts/qemu/build-rootfs-btrfs.sh
 #
+# Parametry przez zmienne środowiska (domyślnie dotychczasowe zachowanie):
+#   TAG=root-btrfs        katalogi robocze build/$TAG-{mnt,top}
+#   IMG=build/root-btrfs.img   plik obrazu (NIE nadpisuj oryginału bez potrzeby)
+#   IMAGE_SIZE_MB=6144    rozmiar obrazu
+#   ESP_SIZE_MB=512       rozmiar ESP (faza 4 bootloadera używa 1024)
+#   BOOT_OUT=build/vm/btrfs-boot   katalog kopii jądra/initramfs dla bootu -kernel
+#   GRUB_DISK_BOOT=1      instaluje GRUB w ESP i konfiguruje boot z dysku (4a)
+#   GRUB_FERN_TEST=...    wartość fern.test= w cmdline GRUB (marker testu)
+#
 # Wzór: scripts/qemu/build-rootfs.sh (te same pakiety, te same pliki w rootfs,
 # ten sam sposób instalacji Trinita z repo [fern], mkinitcpio w kontenerze).
 # Różnice względem wzoru to wyłącznie warstwa btrfs:
@@ -50,18 +59,23 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-TARGET="$PWD/build/root-btrfs-mnt"   # zamontowane @ (= / celu)
-TOPMNT="$PWD/build/root-btrfs-top"   # chwilowy mount top-level btrfs
-IMG="build/root-btrfs.img"
+TAG="${TAG:-root-btrfs}"
+TARGET="$PWD/build/$TAG-mnt"   # zamontowane @ (= / celu)
+TOPMNT="$PWD/build/$TAG-top"   # chwilowy mount top-level btrfs
+IMG="${IMG:-build/root-btrfs.img}"
 IMAGE_SIZE_MB="${IMAGE_SIZE_MB:-6144}"
-BOOT_OUT="build/vm/btrfs-boot"
+ESP_SIZE_MB="${ESP_SIZE_MB:-512}"
+BOOT_OUT="${BOOT_OUT:-build/vm/btrfs-boot}"
+GRUB_DISK_BOOT="${GRUB_DISK_BOOT:-0}"
+GRUB_FERN_TEST="${GRUB_FERN_TEST:-boot-disk-grub}"
 LOOP=""
 PART_ESP=""
 PART_BTRFS=""
 
 # --- sprzątanie: odmontuj wszystko, co zamontował ten skrypt, odczep loop ---
 cleanup() {
-    set +e
+    # Podpowłoka: set +e nie może wyłączyć errexit w skrypcie głównym.
+    ( set +e
     if sudo findmnt -n -M "$TARGET" >/dev/null 2>&1; then
         sudo umount -R "$TARGET"
     fi
@@ -71,6 +85,7 @@ cleanup() {
     if [ -n "$LOOP" ]; then
         sudo losetup -d "$LOOP"
     fi
+    )
 }
 trap cleanup EXIT
 
@@ -89,13 +104,14 @@ mkdir -p build/vm "$BOOT_OUT" "$TARGET" "$TOPMNT"
 # --- poweroff-after (smoke), jak w build-rootfs.sh ---
 rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 
-# --- obraz: GPT z ESP 512M FAT32 + resztą btrfs ---
-echo "== Obraz $IMG (${IMAGE_SIZE_MB} MB, sparse): ESP 512M + btrfs =="
+# --- obraz: GPT z ESP (domyślnie 512M) FAT32 + resztą btrfs ---
+ESP_SECTORS=$(( ESP_SIZE_MB * 2048 ))
+P2_START=$(( 2048 + ESP_SECTORS ))
+echo "== Obraz $IMG (${IMAGE_SIZE_MB} MB, sparse): ESP ${ESP_SIZE_MB}M + btrfs =="
 rm -f "$IMG"
 truncate -s "${IMAGE_SIZE_MB}M" "$IMG"
 # Rozmiar p2 jawnie (sfdisk odrzuca partycję bez size): suma sektorów
 # (1 MiB = 2048 sektorów po 512 B) minus start p2 i margines GPT na końcu.
-P2_START=1050624
 P2_SIZE=$(( IMAGE_SIZE_MB * 2048 - P2_START - 2048 ))
 sudo sfdisk "$IMG" <<EOF
 label: gpt
@@ -103,7 +119,7 @@ unit: sectors
 first-lba: 2048
 sector-size: 512
 
-start=2048, size=1048576, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="ESP"
+start=2048, size=$ESP_SECTORS, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name="ESP"
 start=$P2_START, size=$P2_SIZE, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="root-btrfs"
 EOF
 
@@ -148,6 +164,10 @@ EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd 
 # (hook fsck mkinitcpio bierze binarki z celu). Hostowy btrfs-progs skrypt
 # i tak zakłada (mkfs.btrfs powyżej).
 BTRFS_PKGS=(btrfs-progs)
+if [ "$GRUB_DISK_BOOT" = "1" ]; then
+    # Faza 4 bootloadera (4a): GRUB + efibootmgr w systemie docelowym.
+    BTRFS_PKGS+=(grub efibootmgr)
+fi
 echo "== pacstrap: base + linux-zen + pakiety usług -> @ (sudo, może potrwać) =="
 sudo pacstrap -c -G -M "$TARGET" base linux-zen "${EXTRA_PKGS[@]}" "${BTRFS_PKGS[@]}"
 
@@ -162,6 +182,13 @@ if ! sudo pacman -Qq --root "$TARGET" trinit >/dev/null 2>&1; then
 fi
 sudo pacman --config iso/pacman.conf --root "$TARGET" -Sy --noconfirm --needed trinit
 sudo install -Dm644 iso/pacman.conf "$TARGET/etc/pacman.conf"
+
+# --- Triboot (bootloader UEFI) z [fern] na potrzeby bramki 4b ---
+if [ "$GRUB_DISK_BOOT" = "1" ]; then
+    echo "== Instaluję triboot z repo [fern] =="
+    sudo pacman --config iso/pacman.conf --root "$TARGET" -S --noconfirm --needed triboot \
+        || echo "UWAGA: triboot niedostępny w [fern] — 4b użyje lokalnego pakietu" >&2
+fi
 
 # --- nasze usługi smoke do rootfs ---
 sudo install -Dm755 build/poweroff-after           "$TARGET/usr/bin/poweroff-after"
@@ -372,9 +399,46 @@ fi
 echo "== Podwoluminy =="
 sudo btrfs subvolume list "$TOPMNT"
 
+# --- faza 4 bootloadera (bramka 4a): GRUB w ESP + boot z dysku (UEFI) ---
+if [ "$GRUB_DISK_BOOT" = "1" ]; then
+    echo "== GRUB: instalacja do ESP i konfiguracja bootu z dysku =="
+    sudo mkdir -p "$TARGET/boot/grub.d"
+    # 40_custom źródłuje fragment fern-snap z btrfs; musi istnieć przed
+    # grub-mkconfig (fern-snap dopiero go wygeneruje przy migawkach).
+    if [ ! -e "$TARGET/boot/grub.d/40_fern-snapshots" ]; then
+        printf '# Fragment GRUBa migawek Triboot (generuje fern-snap).\n' \
+            | sudo tee "$TARGET/boot/grub.d/40_fern-snapshots" >/dev/null
+    fi
+    sudo tee "$TARGET/etc/default/grub" >/dev/null <<EOF
+GRUB_DEFAULT=0
+GRUB_TIMEOUT=5
+GRUB_DISTRIBUTOR="Fern Linux"
+GRUB_CMDLINE_LINUX_DEFAULT="root=UUID=$BTRFS_UUID rootflags=subvol=@ rw console=tty0 console=ttyS0 init=/usr/bin/trinit fern.test=$GRUB_FERN_TEST"
+GRUB_CMDLINE_LINUX=""
+GRUB_PRELOAD_MODULES="btrfs part_gpt"
+GRUB_TERMINAL="console serial"
+GRUB_SERIAL_COMMAND="serial --speed=115200 --unit=0 --word=8 --parity=no --stop=1"
+EOF
+    if ! sudo grep -q '^source /boot/grub.d/40_fern-snapshots' "$TARGET/etc/grub.d/40_custom"; then
+        printf 'search --no-floppy --fs-uuid --set=root %s\nsource /boot/grub.d/40_fern-snapshots\n' \
+            "$BTRFS_UUID" | sudo tee -a "$TARGET/etc/grub.d/40_custom" >/dev/null
+    fi
+    # Usługa weryfikacyjna bramki (dowód bootu z dysku).
+    sudo install -Dm755 scripts/qemu/disk-boot/boot-verify.sh "$TARGET/usr/bin/boot-verify.sh"
+    sudo install -Dm644 scripts/qemu/disk-boot/boot-verify.toml \
+        "$TARGET/usr/lib/fern/services/boot-verify.toml"
+fi
+
 # --- sprzątanie i raport końcowy ---
 cleanup
 trap - EXIT
+
+# GRUB instalujemy po odmontowaniu obrazu (helper sam go montuje i używa
+# chroot z bind /dev, bo w systemd-nspawn nie ma węzłów loop).
+if [ "$GRUB_DISK_BOOT" = "1" ]; then
+    scripts/qemu/disk-boot/setup-esp-grub.sh "$IMG" "$GRUB_FERN_TEST"
+fi
+
 echo
 echo "Gotowe: $IMG ($(stat -c%s "$IMG") B, sparse)"
 sudo fdisk -l "$IMG" | grep -E "^$IMG|Device|p1|p2" || true

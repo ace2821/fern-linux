@@ -20,7 +20,7 @@
 - **Tylko GRUB** oferowany jako bootloader v1 (architecture.md:81)
 - Instalacja: `grub-install --target=x86_64-efi --efi-directory=/boot/efi --bootloader-id=fern` + `grub-mkconfig -o /boot/grub/grub.cfg`
 - **Triboot**: Fork systemd-boot — dokumentowany na stronie www (website/docs.html:348-417) jako "kiedy gotowy", **nie istnieje w repo jako gotowy pakiet**
-  - Konfiguracja: `EFI/fern/tribootx64.efi` + `EFI/fern/loader/loader.conf` + `EFI/fern/entries/fern.conf` z `init=/usr/bin/trinit` (loader.conf czytany przez `boot.c:1664` jako `\loader\loader.conf` od korzenia ESP; ścieżki w wpisach też są względem korzenia ESP)
+  - Konfiguracja: `EFI/fern/tribootx64.efi` + `ESP/loader/loader.conf` + `ESP/loader/entries/fern.conf` z `init=/usr/bin/trinit` (potwierdzone bootem 2026-12-16; `boot.c:1664` czyta `\loader\loader.conf` od korzenia ESP, `:1758` wpisy z `\loader\entries\`; ścieżki linux/initrd też są względem korzenia ESP)
   - Wpis w entries: `title Fern Linux (Trinit)` + `linux /EFI/fern/boot/vmlinuz-linux` + `initrd /EFI/fern/boot/initramfs-linux.img` + `options root=UUID... rootflags=subvol=@ rw init=/usr/bin/trinit`
 
 ## 4. FPKG I HOOK PACMANNA

@@ -1,0 +1,14 @@
+# Usługa TESTOWA obrazu wariantowego (build-rootfs-btrfs.sh z GRUB_DISK_BOOT=1):
+# po starcie z bootloadera na ESP wypisuje dowód bramki 4a/4b na ttyS0
+# i wyłącza maszynę.
+[Unit]
+Description = "Weryfikacja bootu z dysku (faza 4 bootloadera)"
+After = ["mount-fstab.service", "network-manager.service"]
+
+[Service]
+Type = "oneshot"
+ExecStart = "/usr/bin/boot-verify.sh"
+RemainAfterExit = true
+
+[Install]
+WantedBy = ["multi-user.target"]

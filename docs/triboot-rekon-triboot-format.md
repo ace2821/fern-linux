@@ -14,7 +14,7 @@ Uwaga (korekta orchestratora do pkt 3 raportu explorera): twierdzenie „kernel 
 
 ## 2. Lokalizacja binarki
 
-- Główna: `EFI/fern/tribootx64.efi` na ESP; konfiguracja `EFI/fern/loader/loader.conf`, wpisy `EFI/fern/entries/*.conf` (uwaga: README-triboot.md podaje `EFI/fern/loader/` — zweryfikować przy generatorze względem rzeczywistego zachowania bootera, systemd-boot standardowo czyta `loader/` z tego samego katalogu co binarka i z korzenia ESP).
+- Główna: `EFI/fern/tribootx64.efi` na ESP; konfiguracja **`ESP/loader/loader.conf`**, wpisy **`ESP/loader/entries/*.conf`**. Potwierdzone empirycznie bootem z dysku (2026-12-16): Triboot czyta `\loader\loader.conf` i `\loader\entries\` z korzenia ESP (`boot.c:1664`, `:1758`), niezależnie od katalogu binarki. `README-triboot.md` podaje `EFI/fern/loader/` — to błędne; fern-snap pisał wpisy do `EFI/fern/entries/`, co Triboot ignorował (poprawiane).
 - Fallback: `\EFI\BOOT\BOOTX64.EFI`.
 - Wpis NVRAM: `efibootmgr -c -d /dev/<esp> -p 1 -L Fern -l '\EFI\fern\tribootx64.efi'`.
 - Pakiet `[fern]` instaluje binarkę do `/usr/share/triboot/tribootx64.efi` (PKGBUILD linia 30); na ESP kopiuje ją instalator/narzędzie migawkowe.
