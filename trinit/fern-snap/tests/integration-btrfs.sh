@@ -3,7 +3,9 @@
 #
 # Scenariusz:
 #   1. obraz 300M, mkfs.btrfs, top-level z @/@home/@snapshots/@var_cache/
-#      @var_log/@tmp; @ wypełniony (boot/vmlinuz-*, etc/fern.toml, plik-test v1)
+#      @var_log/@tmp; @ wypełniony (boot/vmlinuz-*, etc/fern.toml, plik-test v1);
+#      ESP to OSOBNY mały FAT32 (vfat) na loopie, nie katalog na ext4/tmpfs
+#      hosta (S-2: rename+syncfs na FAT zachowuje się inaczej)
 #   2. fern-snap create (manual) x2  -> ID1, ID2; list pokazuje obie
 #   3. modyfikacja @ (plik-test v2) oraz @home (plik-home „po migawkach")
 #   4. prune z wymuszonym limitem (max_count=1) -> ID1 usunięta, ID2 zostaje
@@ -16,9 +18,10 @@
 #   9. dziennik promocji (K-1): wstawiony dziennik + brak @ -> operacja
 #      mutująca raportuje stan i komendę naprawczą
 #
-# Wymaga: sudo bez hasła (albo uruchomienie jako root), mkfs.btrfs, losetup,
-# flock. Sprząta loopa i montowanie zawsze; katalog pracy usuwa po sukcesie
-# (KEEP_WORK=1 zostawia go do inspekcji). Uruchamianie ręcznie:
+# Wymaga: sudo bez hasła (albo uruchomienie jako root), mkfs.btrfs, mkfs.vfat
+# (dosfstools), losetup, flock. Sprząta loopy i montowania zawsze; katalog
+# pracy usuwa po sukcesie (KEEP_WORK=1 zostawia go do inspekcji).
+# Uruchamianie ręcznie:
 #   bash trinit/fern-snap/tests/integration-btrfs.sh
 # Zmienne: FERN_SNAP_TEST_DIR (domyślnie /tmp/opencode/fern-snap-it),
 #          SKIP_BUILD=1 (nie buduj crate'a przed testem).
@@ -34,11 +37,13 @@ FPKG="$BIN_DIR/fpkg"
 WORK="${FERN_SNAP_TEST_DIR:-/tmp/opencode/fern-snap-it}"
 MNT="$WORK/mnt"
 ESP="$WORK/esp"
+ESP_IMG="$WORK/esp.img"
 ROOTFS="$WORK/rootfs"
 IMG="$WORK/img"
 ROOT_UUID="11111111-2222-3333-4444-555555555555"
 SUCCESS=0
 LOOP=""
+ESP_LOOP=""
 
 case "$WORK" in
     /tmp/opencode/fern-snap-it*) ;;
@@ -52,9 +57,13 @@ else
 fi
 
 cleanup() {
+    "${SUDO[@]}" umount "$ESP" 2>/dev/null || true
     "${SUDO[@]}" umount "$MNT" 2>/dev/null || true
     if [ -n "$LOOP" ]; then
         "${SUDO[@]}" losetup -d "$LOOP" 2>/dev/null || true
+    fi
+    if [ -n "$ESP_LOOP" ]; then
+        "${SUDO[@]}" losetup -d "$ESP_LOOP" 2>/dev/null || true
     fi
     if [ "$SUCCESS" = "1" ] && [ "${KEEP_WORK:-0}" != "1" ]; then
         # Pliki na ESP/rootfs tworzyły binarki pod sudo (root) — zwykły rm
@@ -101,9 +110,19 @@ fi
 [ -x "$FSNAP" ] || die "brak binarki $FSNAP (zbuduj: cargo build -p fern-snap)"
 [ -x "$FPKG" ] || die "brak binarki $FPKG"
 
-# --- 1. obraz btrfs i układ subwoluminów -----------------------------------
+# --- 1. obrazy: btrfs (system) + FAT32 (ESP) i układ subwoluminów ----------
 cleanup
 mkdir -p "$MNT" "$ESP" "$ROOTFS"
+
+# ESP jako prawdziwy FAT32 (S-2): atomic_write/rename/syncfs na vfat,
+# a nie na ext4/tmpfs hosta. 64M wystarcza na testowe „kernele".
+truncate -s 64M "$ESP_IMG"
+mkfs.vfat -F 32 "$ESP_IMG" >/dev/null
+ESP_LOOP="$("${SUDO[@]}" losetup -f --show "$ESP_IMG")"
+echo "esp loop: $ESP_LOOP"
+"${SUDO[@]}" mount -t vfat "$ESP_LOOP" "$ESP"
+grep -q " $ESP vfat " /proc/mounts || die "ESP nie jest zamontowany jako vfat"
+
 truncate -s 300M "$IMG"
 mkfs.btrfs -q -f "$IMG"
 LOOP="$("${SUDO[@]}" losetup -f --show "$IMG")"
@@ -309,6 +328,17 @@ echo "OK: operacja mutująca raportuje stan i komendę naprawczą"
 "${SUDO[@]}" mv "$MNT/@failed-20260101T000000-sim" "$MNT/@"
 "${SUDO[@]}" rm -f "$MNT/.fern-snap-promote.toml"
 echo "OK: stan przywrócony, dziennik usunięty"
+
+# --- 10. trwałość wpisów na FAT32 po remount (S-2) -------------------------
+# Odmontowanie i ponowne zamontowanie ESP pokazuje, że wpisy i kopie kernela
+# naprawdę są na FAT, a nie tylko w cache. Pełny test utraty zasilania
+# (power-off w trakcie commitu) jest niepraktyczny w tym skrypcie:
+# TODO: fault-injection power-off na FAT w QEMU.
+"${SUDO[@]}" umount "$ESP"
+"${SUDO[@]}" mount -t vfat "$ESP_LOOP" "$ESP"
+assert_exists "$ESP/EFI/fern/entries/fern.conf"
+assert_exists "$ESP/EFI/fern/boot/vmlinuz-linux-zen"
+echo "OK: wpisy i kopie kernela przetrwały remount FAT32 (syncfs zadziałał)"
 
 SUCCESS=1
 echo "=== TEST INTEGRACYJNY OK ==="

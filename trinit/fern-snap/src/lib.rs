@@ -591,9 +591,11 @@ fn unique_tmp_suffix() -> String {
 }
 
 /// Zapisuje plik atomowo: tmp w tym samym katalogu (O_EXCL, losowa nazwa,
-/// tryb `mode`) + fsync pliku + rename + fsync katalogu (błąd fsync katalogu
-/// na FAT/ESP jest ignorowany świadomie — S-2 poza zakresem tej rundy,
-/// a globalny `sync` po krokach dyskowych i tak domyka dane).
+/// tryb `mode`) + fsync pliku + rename + `syncfs` katalogu docelowego
+/// (`sync -f`, S-2: na FAT fsync katalogu zwraca błąd, a rename nie jest
+/// trwały bez synchronizacji całego systemu plików ESP).
+///
+/// Błąd synchronizacji jest błędem etapu (nigdy ciche `let _ =`).
 pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> ExecResult<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
@@ -626,9 +628,10 @@ pub fn atomic_write(path: &Path, data: &[u8], mode: u32) -> ExecResult<()> {
                 ),
             )
         })?;
-        if let Ok(dir) = std::fs::File::open(parent) {
-            let _ = dir.sync_all();
-        }
+        // S-2: fsync katalogu na vfat zwraca błąd, więc zamiast niego
+        // synchronizujemy cały system plików katalogu docelowego
+        // (`sync -f` = syncfs) i propagujemy błąd etapu.
+        btrfs::sync_filesystem(parent).map_err(|error| error.with_stage(stage))?;
         Ok(())
     })();
     if result.is_err() {
@@ -811,5 +814,32 @@ mod tests {
         };
         assert!(opts3.top.is_none());
         assert_eq!(rest3, vec!["create", "--description", "--top"]);
+    }
+
+    /// Zapis atomowy: nowy plik, nadpisanie, brak plików `.tmp-*` po sukcesie.
+    #[test]
+    fn atomic_write_zapisuje_nadpisuje_i_sprzata_tmp() {
+        let dir = std::env::temp_dir().join(format!(
+            "fern-snap-atomic-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wpis.conf");
+        atomic_write(&path, b"v1", 0o644).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"v1");
+        atomic_write(&path, b"v2", 0o644).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"v2");
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "zostały pliki tmp: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

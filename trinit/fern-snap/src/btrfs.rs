@@ -114,8 +114,26 @@ pub fn btrfs_checked(stage: &str, args: &[&str]) -> ExecResult<CmdOutput> {
 }
 
 /// `sync` całego systemu po kroku dyskowym (rc sprawdzany).
+///
+/// Zostaje tam, gdzie operacja naprawdę dotyczy wielu systemów plików
+/// naraz (promocja/rollback całego `@`); wszędzie indziej używamy
+/// `sync_filesystem` (S-10).
 pub fn sync_disk() -> ExecResult<()> {
     run_checked("synchronizacja dysku", SYNC, &[], false)?;
+    Ok(())
+}
+
+/// Synchronizuje KONKRETNY system plików, na którym leży `path`:
+/// `sync -f <ścieżka>` (GNU coreutils = `syncfs(2)`), ze sprawdzeniem kodu
+/// wyjścia.
+///
+/// S-2: na FAT/vfat `fsync` katalogu zwraca błąd, a rename nie jest trwały
+/// bez `syncfs`; dlatego po rename synchronizujemy cały system plików
+/// katalogu docelowego i propagujemy błąd etapu. W przeciwieństwie do
+/// `sync_disk` nie czekamy na pozostałe systemy plików (S-10).
+pub fn sync_filesystem(path: &Path) -> ExecResult<()> {
+    let text = path.display().to_string();
+    run_checked("synchronizacja systemu plików", SYNC, &["-f", &text], false)?;
     Ok(())
 }
 
@@ -273,7 +291,8 @@ pub fn ensure_top_mounted(opts: &GlobalOpts) -> ExecResult<PathBuf> {
             ),
         ));
     }
-    sync_disk()?;
+    // S-10: po montażu wystarczy syncfs tego systemu plików.
+    sync_filesystem(&mountpoint)?;
     Ok(mountpoint)
 }
 
@@ -438,4 +457,52 @@ pub fn rename_subvolume_path(stage: &str, from: &Path, to: &Path) -> ExecResult<
         false,
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Katalog tymczasowy unikalny dla testu (bez zewnętrznych bibliotek).
+    fn katalog_tmp(prefix: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "{prefix}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// `sync -f` na zwykłym katalogu (S-2/S-10) kończy się sukcesem.
+    #[test]
+    fn sync_filesystem_dziala_na_katalogu() {
+        let dir = katalog_tmp("fern-snap-sync");
+        sync_filesystem(&dir).unwrap();
+        // I na pliku w tym katalogu (syncfs otwiera ścieżkę, nie wymaga katalogu).
+        let file = dir.join("plik");
+        std::fs::write(&file, b"x").unwrap();
+        sync_filesystem(&file).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Brak ścieżki to błąd etapu, a nie ciche pominięcie.
+    #[test]
+    fn sync_filesystem_brak_sciezki_to_blad() {
+        let missing = std::env::temp_dir().join(format!(
+            "fern-snap-sync-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::remove_dir_all(&missing);
+        let error = sync_filesystem(&missing).unwrap_err();
+        assert_eq!(error.stage, "synchronizacja systemu plików");
+        assert!(!error.message.is_empty());
+    }
 }

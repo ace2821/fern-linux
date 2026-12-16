@@ -31,7 +31,7 @@ use trinit_core::snapshot::{
 use super::btrfs::{
     btrfs_checked, ensure_quota_enabled, ensure_top_mounted, free_mib, kernel_version,
     partition_total_gib, rename_subvolume_path, run_cmd, snapshot_size_gib, subvolume_identity,
-    sync_disk, BTRFS, ESP_MARGIN_MIB, MIN_BTRFS_FREE_MIB,
+    sync_disk, sync_filesystem, BTRFS, ESP_MARGIN_MIB, MIN_BTRFS_FREE_MIB,
 };
 use super::entries::{
     copy_snapshot_esp_files, find_kernel_files, regenerate_default_entry, regenerate_grub_fragment,
@@ -619,8 +619,10 @@ fn create_steps(
     let destination = top.join("@snapshots").join(id);
 
     // S-1: sync PRZED snapshotem (spójność danych na dysku; bez fsfreeze).
-    println!("[    ] synchronizuję dane przed migawką (sync; bez fsfreeze) …");
-    sync_disk()?;
+    // S-10: syncfs systemu plików, który migawkujemy (@ na btrfs), zamiast
+    // globalnego `sync` całego systemu.
+    println!("[    ] synchronizuję dane przed migawką (syncfs @; bez fsfreeze) …");
+    sync_filesystem(top).map_err(|error| error.with_stage("synchronizacja przed migawką"))?;
 
     println!(
         "[    ] tworzę migawkę {id} (powód: {}) subwoluminu @ …",
@@ -651,7 +653,8 @@ fn create_steps(
             return Err(error);
         }
     }
-    sync_disk()?;
+    // S-10: snapshot żyje na btrfs top-level — syncfs tego systemu plików.
+    sync_filesystem(top).map_err(|error| error.with_stage("tworzenie migawki btrfs"))?;
 
     ensure_quota_enabled(top)?;
     let size_gib = snapshot_size_gib(&destination)?;
@@ -695,7 +698,6 @@ fn create_steps(
     if opts.bootloader == Bootloader::Triboot {
         state.esp_kernel_dir = Some(opts.esp.join("EFI/fern/kernels").join(id));
     }
-    sync_disk()?;
 
     // Publikacja metadanych (atomowo) i commit: wpisy bootloadera.
     let meta_file = meta_path(top, id);
@@ -706,6 +708,9 @@ fn create_steps(
         )
     })?;
     state.meta_toml = Some(meta_file);
+    // S-10: rename metadanych musi być trwały, zanim opublikujemy wpis.
+    sync_filesystem(&top.join("@snapshots"))
+        .map_err(|error| error.with_stage("publikacja metadanych"))?;
 
     let root_uuid = resolve_root_uuid(opts, top)?;
     state.triboot_entry = Some(write_triboot_entry(
@@ -715,6 +720,11 @@ fn create_steps(
         initrd_file,
         &root_uuid,
     )?);
+    // S-2: wpis migawki musi być trwały na ESP, zanim przełączymy wpis
+    // domyślny (kolejność commitu: kopie → sync ESP → wpis → sync ESP →
+    // wpis domyślny → sync ESP).
+    sync_filesystem(&opts.esp).map_err(|error| error.with_stage("synchronizacja ESP"))?;
+
     let collected = collect_snapshots(opts, top)?;
     let fragment = regenerate_grub_fragment(opts, top, &collected.valid)?;
     state.grub_written = true;
@@ -725,8 +735,9 @@ fn create_steps(
             "    domyślny wpis Triboota dla @: {}",
             default_entry.display()
         );
+        // S-2: domyślny wpis jest ostatnim krokiem commitu — syncfs ESP.
+        sync_filesystem(&opts.esp).map_err(|error| error.with_stage("synchronizacja ESP"))?;
     }
-    sync_disk()?;
 
     if let Some(reserve) = state.reserve.take() {
         let _ = std::fs::remove_file(reserve);
@@ -804,7 +815,22 @@ fn cleanup_after_failed_create(
             Err(error) => problems.push(format!("regeneracja fragmentu GRUB: {error}")),
         }
     }
-    let _ = sync_disk();
+    // S-3/S-10: synchronizacja po sprzątaniu też nie może być cicha, a każdy
+    // system plików (btrfs + ESP) synchronizujemy osobno zamiast globalnego sync.
+    if let Err(error) = sync_filesystem(top) {
+        problems.push(format!(
+            "synchronizacja btrfs po sprzątaniu: {}",
+            error.message
+        ));
+    }
+    if opts.esp.is_dir() {
+        if let Err(error) = sync_filesystem(&opts.esp) {
+            problems.push(format!(
+                "synchronizacja ESP po sprzątaniu: {}",
+                error.message
+            ));
+        }
+    }
 
     if problems.is_empty() {
         original
@@ -962,7 +988,9 @@ fn delete_snapshot_everywhere(opts: &GlobalOpts, top: &Path, id: &str) -> ExecRe
         })?;
     }
     remove_snapshot_esp_files(opts, id)?;
-    sync_disk()?;
+    // S-10: subwolumin i metadane żyją na btrfs; ESP synchronizuje
+    // remove_snapshot_esp_files u siebie.
+    sync_filesystem(top).map_err(|error| error.with_stage("usuwanie migawki"))?;
     println!("[  OK  ] usunięto migawkę {id}");
     Ok(())
 }
@@ -1001,7 +1029,8 @@ pub fn cmd_delete(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     let collected = collect_snapshots(opts, &top)?;
     let fragment = regenerate_grub_fragment(opts, &top, &collected.valid)?;
     println!("    wygenerowano fragment GRUBa: {}", fragment.display());
-    sync_disk()?;
+    // S-10: syncfs btrfs zamiast globalnego sync (ESP już zsynchronizowane).
+    sync_filesystem(&top)?;
     Ok(())
 }
 
@@ -1137,7 +1166,9 @@ fn prune_locked(
     let remaining_snapshots = collect_snapshots(opts, top)?;
     let fragment = regenerate_grub_fragment(opts, top, &remaining_snapshots.valid)?;
     println!("    wygenerowano fragment GRUBa: {}", fragment.display());
-    sync_disk()?;
+    // S-10: retencja zmienia tylko btrfs (subwoluminy, metadane, GRUB);
+    // ESP synchronizują operacje usuwania wpisów.
+    sync_filesystem(top)?;
 
     if errors.is_empty() {
         Ok(())
@@ -1377,6 +1408,8 @@ pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
                 ));
             }
         }
+        // Promocja dotyka całego @ (btrfs), dziennika i wpisów ESP —
+        // świadomie zostaje globalny sync (S-10 dozwala go dla rollbacku @).
         sync_disk()?;
         journal.stage = PromoteStage::Created;
         journal.write(&top)?;
@@ -1404,6 +1437,7 @@ pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     }
 
     PromotionJournal::remove(&top)?;
+    // Koniec rollbacku całego @: globalny sync (btrfs + ESP + dziennik).
     sync_disk()?;
     println!(
         "[  OK  ] promocja migawki {id} zakończona: nowy @ to kopia migawki; \
@@ -1596,6 +1630,7 @@ fn register_failed_snapshot(
             &destination.display().to_string(),
         ],
     )?;
+    // Część promocji (rollback całego @) — zostaje globalny sync (S-10).
     sync_disk()?;
 
     let hint = kernel_version("linux");

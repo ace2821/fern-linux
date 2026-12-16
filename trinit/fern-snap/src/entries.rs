@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use trinit_core::snapshot::{grub_menuentry, triboot_entry, SnapshotMeta};
 
-use super::btrfs::{kernel_version, sync_disk};
+use super::btrfs::{kernel_version, sync_filesystem};
 use super::{copy_atomic, parse_root_uuid, ExecError, ExecResult, GlobalOpts};
 
 /// Nazwa fragmentu GRUBa z wpisami migawki.
@@ -235,6 +235,23 @@ pub fn regenerate_default_entry(
             copy_atomic(&source, &destination, 0o644).map_err(|error| error.with_stage(stage))?;
             println!("    skopiowano na ESP: {ESP_CURRENT_BOOT_DIR}/{file}");
         }
+        // S-2: wpis domyślny przełączamy dopiero, gdy pliki, na które
+        // wskazuje, naprawdę są na ESP (kopiowanie mogło zostać pominięte
+        // tylko przy zgodnym rozmiarze, ale i to weryfikujemy).
+        let copied_size = std::fs::metadata(&destination)
+            .map_err(|error| ExecError::new(stage, format!("{}: {error}", destination.display())))?
+            .len();
+        if copied_size != source_size {
+            return Err(ExecError::new(
+                stage,
+                format!(
+                    "{} ma {copied_size} B, a źródło {} ma {source_size} B — \
+                     nie przełączam wpisu domyślnego",
+                    destination.display(),
+                    source.display()
+                ),
+            ));
+        }
     }
 
     let entry_dir = opts.esp.join("EFI/fern/entries");
@@ -315,6 +332,7 @@ pub fn regenerate_grub_fragment(
 /// Usuwa wpis Triboota i kopie kernela migawki z ESP. Loguje każde usunięcie
 /// (nic po cichu, także kasowania). Brak plików to nie błąd.
 pub fn remove_snapshot_esp_files(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
+    let mut removed = false;
     let entry = opts.esp.join("EFI/fern/entries").join(format!("{id}.conf"));
     if entry.exists() {
         println!("    usuwam wpis Triboota {}", entry.display());
@@ -324,6 +342,7 @@ pub fn remove_snapshot_esp_files(opts: &GlobalOpts, id: &str) -> ExecResult<()> 
                 format!("{}: {error}", entry.display()),
             )
         })?;
+        removed = true;
     }
     let kernel_dir = opts.esp.join("EFI/fern/kernels").join(id);
     if kernel_dir.exists() {
@@ -334,6 +353,12 @@ pub fn remove_snapshot_esp_files(opts: &GlobalOpts, id: &str) -> ExecResult<()> 
                 format!("{}: {error}", kernel_dir.display()),
             )
         })?;
+        removed = true;
+    }
+    if removed {
+        // S-2: usunięcie też musi być trwałe na ESP (syncfs ze sprawdzeniem rc).
+        sync_filesystem(&opts.esp)
+            .map_err(|error| error.with_stage("usuwanie wpisów bootloadera"))?;
     }
     Ok(())
 }
@@ -378,7 +403,8 @@ pub fn copy_snapshot_esp_files(
     )
     .map_err(|error| error.with_stage(stage))?;
     println!("    skopiowano kernel i initramfs na ESP: EFI/fern/kernels/{id}/");
-    sync_disk()?;
+    // S-2: kopie muszą być trwałe na ESP, zanim powstanie wpis migawki.
+    sync_filesystem(&opts.esp).map_err(|error| error.with_stage(stage))?;
     Ok(())
 }
 

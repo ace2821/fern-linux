@@ -145,7 +145,10 @@ impl PromotionJournal {
         let path = Self::path(top);
         super::atomic_write(&path, self.to_toml().as_bytes(), 0o600)
             .map_err(|error| error.with_stage("dziennik promocji"))?;
-        super::btrfs::sync_disk().map_err(|error| error.with_stage("dziennik promocji"))?;
+        // S-10: dziennik leży na btrfs top-level — syncfs tego systemu plików
+        // wystarcza, żeby rename był trwały przed rename @ → @failed.
+        super::btrfs::sync_filesystem(top)
+            .map_err(|error| error.with_stage("dziennik promocji"))?;
         Ok(())
     }
 
