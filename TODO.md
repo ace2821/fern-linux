@@ -329,8 +329,12 @@ migawka „cofnij cofnięcie”.
 - [x] e2e z mirrorami (2026-12-15): goły `pacman -S glibc` → hook → migawka
   pre-update → rollback → reboot: `/etc` cofnięty, `/home` nietknięty
 - [x] poprawka martwego `/var/lib/pacman/db.lck` po rollbacku (2026-12-15)
-- [ ] pełny `-Syu` e2e (brakło miejsca na dysku testowym) + boot z dysku
-  po promocji dla GRUB i Triboot (faza 4 bootloadera)
+- [x] pełny `-Syu` e2e (2026-12-16): 8 pakietów, migawka pre-update, rollback
+  + reboot przywróciły stan, `/home` nietknięty, brak `db.lck`
+- [ ] boot z dysku po promocji dla GRUB i Triboot (faza 4 bootloadera;
+  plan i bramki: `docs/triboot-faza4-plan.md`)
+- [ ] `fpkg prune`/`fpkg list` nie istnieją (fpkg przekazuje je do pacmana z błędem)
+  — decyzja właściciela, czy dodać aliasy do `fern-snap`
 - [ ] FE Installer: backend instalacji z btrfs (quota włączona na partycji
   systemowej) i integracja migawek z instalatorem
 
