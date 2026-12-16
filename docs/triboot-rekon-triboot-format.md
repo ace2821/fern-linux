@@ -10,7 +10,7 @@ Klucze `loader.conf` (`config_defaults_load_from_file`): `timeout`, `default`, `
 
 Diff gałęzi `triboot` vs upstream: tylko branding (ciągi „systemd-boot” → „triboot” w `boot.c` linie 330, 902, 3415, 3772 oraz `efi-log.c`). **Żadnych zmian parsowania** — te same klucze i logika; stringi `#### LoaderInfo: systemd-boot ####` celowo bez zmian (interoperacyjność).
 
-Uwaga (korekta orchestratora do pkt 3 raportu explorera): twierdzenie „kernel nie musi być na ESP, może być na innej partycji” jest prawdziwe tylko dla partycji FAT widocznych dla firmware UEFI. Firmware **nie czyta btrfs**, więc dla wpisów migawkowych z `--options rootflags=subvol=…` kernel+initramfs muszą fizycznie leżeć na ESP (kopie per migawka) — zgodnie z analizą oracle §3.2. Ścieżki `linux`/`initrd` są względne do katalogu wpisu (`EFI/fern/`).
+Uwaga (korekta orchestratora do pkt 3 raportu explorera): twierdzenie „kernel nie musi być na ESP, może być na innej partycji” jest prawdziwe tylko dla partycji FAT widocznych dla firmware UEFI. Firmware **nie czyta btrfs**, więc dla wpisów migawkowych z `--options rootflags=subvol=…` kernel+initramfs muszą fizycznie leżeć na ESP (kopie per migawka) — zgodnie z analizą oracle §3.2. Ścieżki `linux`/`initrd` są **bezwzględne względem korzenia ESP** (np. `/EFI/fern/kernels/<id>/vmlinuz-linux`), nie względem katalogu wpisu: `boot.c:3081` robi `make_file_device_path(entry->device, entry->loader, …)`, a ta funkcja (`device-path-util.c`) dokleja ścieżkę pliku wprost do ścieżki urządzenia ESP, bez żadnego prefiksu ani rozwiązywania względem katalogu wpisu.
 
 ## 2. Lokalizacja binarki
 
@@ -33,5 +33,5 @@ Pakiet: `/usr/share/triboot/tribootx64.efi`; na ESP: `EFI/fern/tribootx64.efi` (
 - Brak jawnego limitu liczby wpisów (sortowanie przez `boot_entry_compare`: profile/sort-key); praktyczny limit to pamięć UEFI i zmienne NVRAM.
 - Domyślny wpis: `default`/`preferred` w `loader.conf` oraz zmienne EFI `LoaderEntryDefault`/`LoaderEntryPreferred`.
 - `timeout` w `loader.conf` (domyślnie 3 s wg README); mechanizm `tries` istnieje w strukturze wpisu (`boot_entry_parse_tries`).
-- Ścieżki w wpisach względne do katalogu konfiguracji; kernel z innego katalogu ESP możliwy (np. `/EFI/fern/vmlinuz-<id>`).
+- Ścieżki w wpisach bezwzględne względem korzenia ESP; kernel z dowolnego katalogu ESP możliwy (np. `/EFI/fern/kernels/<id>/vmlinuz-linux`).
 - `rootflags=subvol=` przekazywane przez `options` bez zmian — jądro samo montuje wybrany subwolumin.
