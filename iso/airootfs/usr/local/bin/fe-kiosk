@@ -1,0 +1,25 @@
+#!/bin/bash
+# Kiosk FE Installera w live ISO (etap 12).
+#
+# Cage działa jako użytkownik sesji live (seat, VT, input), a sam FE
+# Installer startuje jako root przez sudo NOPASSWD (tylko live) — backend
+# partycjonuje dysk (sgdisk, mount, mkfs, pacman). Precedens: Calamares
+# uruchamiany przez `sudo env ...` w sesji live.
+#
+# Tryb wewnętrzny (--inner) uruchamia cage jako dziecko: Cage ustawia
+# WAYLAND_DISPLAY dla klienta, więc zmienne czytamy dopiero tutaj i
+# przekazujemy przez `env` do procesu roota.
+set -u
+
+if [ "${1:-}" = "--inner" ]; then
+    exec /usr/bin/sudo -n /usr/bin/env \
+        WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-wayland-0}" \
+        XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp}" \
+        /usr/bin/fe-installer
+fi
+
+# Pętla nadzorcy: awaria GUI nie gasi ekranu — kiosk wraca.
+while true; do
+    /usr/bin/cage -s -- "$0" --inner
+    sleep 1
+done

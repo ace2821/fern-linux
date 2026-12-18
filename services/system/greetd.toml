@@ -9,7 +9,11 @@ Requires = ["seatd.service"]
 
 [Service]
 Type = "simple"
-ExecStart = "/usr/bin/greetd"
+# ISO live: greetd NIE startuje (tty1 zajmuje kiosk FE Installera przez
+# getty-tty1). W zainstalowanym systemie /run/archiso nie istnieje i greetd
+# jest normalnym ekranem logowania. Guard w ExecStart, bo trinit 0.1
+# ignoruje Condition*.
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; exec /usr/bin/greetd'"
 Tty = "/dev/tty1"
 Restart = "on-failure"
 RestartSec = 1

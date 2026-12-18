@@ -2,7 +2,7 @@
 
 ## 0. Punkt wyjścia i zastrzeżenia
 
-- ISO live dziś: archiso, autologin `live` → `.bash_profile` czeka na coldplug → `trinit --user` → labwc+waybar+Calamares z autostartu (`desktop/labwc/autostart-live:7`, `iso/airootfs/root/customize_airootfs.sh:69-75`, `scripts/qemu/build-iso.sh:30-37`).
+- ISO live (po integracji 2026-12-18): archiso z `init=/usr/bin/trinit` (Trinit jest PID 1 także w live), `getty-tty1` autologin `live` → `.bash_profile` czeka na coldplug udev + `seatd` → `trinit --user` → Cage + FE Installer (FE jako root przez `sudo -n`); `getty-tty2` = shell ratunkowy root; greetd ma guard `/run/archiso` i w live nie startuje. Szczegóły: `docs/iso-integracja.md`.
 - FE Installer **nie istnieje w repo** — to zielone pole. Specyfikacją zastępczą dla backendu są folie Calamaresa: `iso/airootfs/etc/calamares/modules/{settings,partition,users,unpackfs,shellprocess,bootloader}.conf`.
 - **Kolizja numeracji:** `PLAN.md:385-394` rezerwuje etap 12+ na aktywację gniazdami/timery itd. Podetapy FE oznaczamy 12a–12f zgodnie z poleceniem właściciela, ale PLAN/TODO trzeba przy okazji poprawić, inaczej dwie różne rzeczy będą nazywać się „12”.
 - **Triboot nie jest gotowy** (osobny agent; w repo go nie ma) — architektura przewiduje go jako bramkę backendu odkładalną w czasie, nie jako stub w UI.
@@ -112,7 +112,7 @@ Sztywna kolejność, każda faza idempotentna po sprawdzeniu markera w journalu:
 - **12f — Triboot + i18n:** triboot po gotowości binarki; gettext UI DE/ES/RU/TR; resume/retry polish.
 - **Świadomie poza v1:** LUKS, LVM/Btrfs, dual-boot (os-prober jest w ISO, ale nie w v1 UI), resize/move partycji, Secure Boot, BIOS/CSM, aarch64, dostępność (czytniki ekranu).
 
-Calamares zostaje w ISO do zielonego 12c, potem wypada (rozmiar ISO limit 2,7 GB, `scripts/qemu/build-iso.sh:99-108`; dwa instalatory = chaos w autostarcie).
+Calamares **usunięty z ISO** (2026-12-18): FE Installer jest jedynym instalatorem — brak rozpakowywania pakietu, autostartu i configów; zależności Qt/kpmcore wycięte z `packages.x86_64` (`docs/iso-integracja.md`).
 
 ## 6. Anty-cele v1 (czego NIE robić)
 

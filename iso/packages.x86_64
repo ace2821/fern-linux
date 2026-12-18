@@ -153,15 +153,17 @@ plymouth
 adwaita-icon-theme
 ttf-dejavu
 swaybg
-kcoreaddons
-kpmcore
-libpwquality
-qt6-declarative
-qt6-svg
-yaml-cpp
 strace
 which
+
+# Fern Linux (etap 12): instalator FE + kiosk Cage + pakiet triboot
+# (binarka EFI /usr/share/triboot/tribootx64.efi) + fern-snap
+# (/etc/fern.toml, fpkg, hook migawek). Calamares i jego zależności
+# (kcoreaddons, kpmcore, libpwquality, qt6-declarative, qt6-svg,
+# yaml-cpp) usunięte — FE Installer jest jedynym instalatorem.
 trinit
 cage
 gtk4
 fe-installer
+triboot
+fern-snap

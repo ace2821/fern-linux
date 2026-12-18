@@ -19,10 +19,12 @@ printf 'Fern Linux\n' > /etc/motd
 # Root: hasło jak w obrazie testowym (konsola szeregowa do diagnostyki).
 echo 'root:root' | chpasswd || true
 
-# Użytkownik live: autologin greetd do sesji graficznej, sudo bez hasła
-# (tylko w live ISO — slam do instalatora Calamares).
+# Użytkownik live: autologin na tty1; sesja instalatora podnosi się przez
+# sudo do roota (backend partycjonuje dysk). sudo bez hasła tylko w live ISO.
 if ! id live >/dev/null 2>&1; then
-    useradd -m -s /bin/bash -G seat,video,input,audio,wheel live
+    live_groups=seat,video,input,audio,wheel
+    getent group render >/dev/null && live_groups+=",render"
+    useradd -m -s /bin/bash -G "$live_groups" live
 fi
 echo 'live:live' | chpasswd || true
 printf 'live ALL=(ALL) NOPASSWD: SETENV: ALL\n' > /etc/sudoers.d/live
@@ -31,53 +33,81 @@ chmod 0440 /etc/sudoers.d/live
 # Greeter greetd: dostęp do seata i urządzeń wideo.
 usermod -aG seat,video greeter || true
 
-# --- pakiet Calamares z lokalnego pliku (build z AUR, patrz build-iso.sh) ---
-if compgen -G "/root/packages/calamares-*.pkg.tar.zst" >/dev/null; then
-    # Bez transakcji pacmana: w chroocie mkarchiso pacman nie widzi
-    # wolnego miejsca na dysku. Zależności (kpmcore, qt6...) są już
-    # w packages.x86_64, więc wystarczy rozpakować drzewo paczki.
-    tar -xf /root/packages/calamares-*.pkg.tar.zst -C /
-else
-    echo "UWAGA: brak pakietu Calamares w /root/packages — ISO bez instalatora" >&2
-fi
+# --- Calamares usunięty z ISO (FE Installer jest jedynym instalatorem) ---
+# build-iso.sh może jeszcze skopiować pakiet z AUR do /root/packages;
+# nie rozpakowujemy go i kasujemy, żeby nie puchł squashfs.
+rm -f /root/packages/calamares-*.pkg.tar.zst 2>/dev/null || true
+rmdir /root/packages 2>/dev/null || true
+# Configi/branding Calamaresa zostają w repo (historyczna specyfikacja
+# backendu), ale nie jadą w ISO bez pakietu.
+rm -rf /etc/calamares /usr/share/calamares
 
 # --- pliki Fern Linux przygotowane przez build-iso.sh w /root/fern-files ---
 if [ -d /root/fern-files ]; then
     install -d /usr/lib/fern/services
     cp -a /root/fern-files/services-system/. /usr/lib/fern/services/
 
+    # fe-installer.toml uruchamia /usr/local/bin/fe-kiosk: Cage jako user
+    # sesji, sam instalator jako root przez sudo NOPASSWD (backend
+    # partycjonuje dysk). PipeWire zostaje usługą użytkownika live.
     install -d /home/live/.config/fern/services \
-               /home/live/.config/labwc \
-               /home/live/.config/waybar \
-               /home/live/.config/fuzzel \
                /home/live/.config/gtk-3.0 \
                /home/live/.config/gtk-4.0
     cp -a /root/fern-files/services-user/. /home/live/.config/fern/services/
-    cp -a /root/fern-files/desktop/labwc/rc.xml /home/live/.config/labwc/rc.xml
-    cp -a /root/fern-files/desktop/labwc/autostart-live /home/live/.config/labwc/autostart
-    cp -a /root/fern-files/desktop/waybar/config.jsonc /home/live/.config/waybar/config.jsonc
-    cp -a /root/fern-files/desktop/waybar/style.css /home/live/.config/waybar/style.css
-    cp -a /root/fern-files/desktop/fuzzel/fuzzel.ini /home/live/.config/fuzzel/fuzzel.ini
     cp -a /root/fern-files/desktop/gtk3-settings.ini /home/live/.config/gtk-3.0/settings.ini
     cp -a /root/fern-files/desktop/gtk3-settings.ini /home/live/.config/gtk-4.0/settings.ini
-    cp -a /root/fern-files/branding/wallpaper.jpg /home/live/.config/fern/wallpaper.jpg
     chown -R live:live /home/live
-    # Profil logowania live (tty1): sesja graficzna od razu po autologin.
-    # Czekamy na coldplug udev (GPU + klawiatura/mysz). Bez tego labwc
-    # startuje bez /dev/dri i bez urządzeń wejściowych i po 5 próbach
-    # restartu poddaje się (sprawdzone w QEMU, etap 11).
+    # Profil logowania live (tty1): kiosk FE Installera od razu po autologin.
+    # Czekamy na coldplug udev (GPU + klawiatura/mysz) i socket seatd. Bez
+    # tego Cage startuje bez /dev/dri, bez urządzeń wejściowych albo bez
+    # seata i pętla restartów tylko miga czarnym ekranem.
+    # Shell ratunkowy: tty2 (getty-tty2).
     printf '%s\n' \
-        '# Fern Linux live: sesja graficzna zamiast shella.' \
+        '# Fern Linux live: kiosk FE Installera (tty1). Ratunkowy shell: tty2.' \
         'for _ in $(seq 1 60); do' \
-        '  [ -e /dev/dri/card0 ] && [ -n "$(ls /dev/input/by-path 2>/dev/null)" ] && break' \
+        '  [ -e /dev/dri/card0 ] && [ -n "$(ls /dev/input/by-path 2>/dev/null)" ] && [ -S /run/seatd.sock ] && break' \
         '  sleep 0.25' \
         'done' \
         'exec /usr/bin/trinit --user' > /home/live/.bash_profile
     chown live:live /home/live/.bash_profile
 fi
 
-# Autostart live: Calamares po zalogowaniu do sesji live.
-# (labwc autostart w home/live dopisuje build-iso.sh z wariantem -live.)
+# --- Usługi konsol live (tty1 kiosk, tty2 ratunek) ---
+# Warianty z guardem /run/archiso: w zainstalowanym systemie plik nie
+# istnieje, więc usługa kończy się kodem 0 (bez restartu) i nie zostawia
+# autologinu live na tty1 ani roota na tty2. Backend FE nie czyści tych
+# plików z celu, więc pilnuje tego profil ISO.
+install -d /usr/lib/fern/services
+cat > /usr/lib/fern/services/getty-tty1.toml <<'TOML'
+# Tylko ISO live: tty1 = autologin live -> kiosk FE Installera.
+# Poza live (/run/archiso brak) usługa nie startuje (guard w ExecStart).
+[Unit]
+Description = "Getty autologin live na tty1 (ISO live)"
+
+[Service]
+Type = "simple"
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] || exit 0; /usr/bin/agetty --noclear --autologin live tty1 38400; exit 1'"
+Restart = "on-failure"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]
+TOML
+cat > /usr/lib/fern/services/getty-tty2.toml <<'TOML'
+# Tylko ISO live: tty2 = shell ratunkowy root (diagnostyka instalatora).
+# Poza live (/run/archiso brak) usługa nie startuje (guard w ExecStart).
+[Unit]
+Description = "Shell ratunkowy root na tty2 (ISO live)"
+
+[Service]
+Type = "simple"
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] || exit 0; /usr/bin/agetty --autologin root tty2 38400; exit 1'"
+Restart = "on-failure"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]
+TOML
 
 # --- Plymouth: motyw Fern jako domyślny ---
 if [ -d /usr/share/plymouth/themes/fern ]; then
