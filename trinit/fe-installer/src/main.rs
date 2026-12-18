@@ -8,17 +8,39 @@
 //! Pomoc / Przerwij / Wstecz / Dalej na dole. Ekrany: powitalny (logo +
 //! WITAJ + wybór języka) → Internet → Partycjonowanie → Środowisko
 //! Graficzne → Użytkownik → Dodatkowe Programy → Podsumowanie → Instalacja.
-//! Ten plik to szkielet nawigacji i pierwszego ekranu sieci (nmcli);
-//! partycje, kopiowanie systemu i instalacja DE dokładane są w kolejnych
-//! podetapach (patrz docs/fe-installer-*.md — specyfikacja UI i architektury).
+//! Ekran instalacji jest podpięty do prawdziwego backendu (12b) z
+//! `installer_backend` (partycjonowanie, btrfs, kopiowanie squashfs,
+//! użytkownik, initramfs, bootloader) przez kanał zdarzeń.
+//! Uruchomienie z `--install-to` działa bez GUI (backend CLI do testów).
+
+mod bootloader;
+mod btrfs_subvolumes;
+mod fstab_generator;
+mod installer_backend;
+mod partitioning;
+mod reboot;
+mod system_copy;
+mod user_setup;
 
 use gtk4::prelude::*;
 use gtk4::{glib, Application, ApplicationWindow, Button, CheckButton, CssProvider, Label};
+use installer_backend::{Bootloader, InstallEvent, InstallPlan, UserPlan};
 use std::cell::{Cell, RefCell};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc};
 use std::time::Duration;
+
+/// Squashfs systemu live na nośniku ISO (archiso).
+const LIVE_SQUASHFS: &str = "/run/archiso/bootmnt/fern/x86_64/airootfs.sfs";
+
+/// Domyślny dziennik instalacji w systemie live.
+const LIVE_LOG: &str = "/var/log/fe-installer.log";
+
+/// Binarka Triboota w systemie docelowym.
+const TRIBOOT_EFI: &str = "/usr/share/triboot/tribootx64.efi";
 
 /// Logo Fern wbudowane w binarkę (kopie z `branding/` w repo):
 /// kwadratowa paproć 512×512 oraz logo powitalne Calamaresa 1200×300
@@ -151,6 +173,46 @@ impl Lang {
             Lang::Tr => "Türkçe",
         }
     }
+
+    /// Locale systemu docelowego dla języka kreatora.
+    fn locale(self) -> &'static str {
+        match self {
+            Lang::Pl => "pl_PL.UTF-8",
+            Lang::En => "en_US.UTF-8",
+            Lang::De => "de_DE.UTF-8",
+            Lang::Es => "es_ES.UTF-8",
+            Lang::Ru => "ru_RU.UTF-8",
+            Lang::Tr => "tr_TR.UTF-8",
+        }
+    }
+
+    /// Mapa klawiatury konsoli (vconsole) dla języka kreatora.
+    fn keymap(self) -> &'static str {
+        match self {
+            Lang::Pl => "pl",
+            Lang::En => "us",
+            Lang::De => "de",
+            Lang::Es => "es",
+            Lang::Ru => "ru",
+            Lang::Tr => "tr",
+        }
+    }
+}
+
+/// Pakiety DE do doinstalowania w chroocie. Puste = środowisko jest
+/// w squashfs (labwc, terminal). Lista dla pozostałych DE to szkic:
+/// żaden nie przeszedł testu bootu w QEMU (etap 12d), UI ostrzega o sieci.
+fn desktop_packages(de: &str) -> Vec<String> {
+    let packages: &[&str] = match de {
+        "gnome" => &["gnome"],
+        "kde" => &["plasma-meta"],
+        "xfce" => &["xfce4"],
+        "cinnamon" => &["cinnamon"],
+        "hyprland" => &["hyprland"],
+        "niri" => &["niri"],
+        _ => &[],
+    };
+    packages.iter().map(|pkg| pkg.to_string()).collect()
 }
 
 ///(Tłumaczenia minimalne na potrzeby szkieletu; pełny zestaw tekstów
@@ -1152,6 +1214,119 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Сохранение журнала установки",
             Lang::Tr => "Kurulum günlüğü kaydediliyor",
         },
+        // --- ekran instalacji z prawdziwym backendem (12b) ---
+        (_, "install_status") => match lang {
+            Lang::Pl => "Teraz: {} ({} z 7)…",
+            Lang::En => "Now: {} ({} of 7)…",
+            Lang::De => "Jetzt: {} ({} von 7)…",
+            Lang::Es => "Ahora: {} ({} de 7)…",
+            Lang::Ru => "Сейчас: {} ({} из 7)…",
+            Lang::Tr => "Şimdi: {} ({} / 7)…",
+        },
+        (_, "install_done") => match lang {
+            Lang::Pl => "Instalacja zakończona pomyślnie. Możesz uruchomić ponownie.",
+            Lang::En => "Installation finished successfully. You can reboot now.",
+            Lang::De => "Installation erfolgreich beendet. Sie können jetzt neu starten.",
+            Lang::Es => "Instalación finalizada correctamente. Puede reiniciar.",
+            Lang::Ru => "Установка успешно завершена. Можно перезагрузиться.",
+            Lang::Tr => "Kurulum başarıyla tamamlandı. Yeniden başlatabilirsiniz.",
+        },
+        (_, "install_failed") => match lang {
+            Lang::Pl => "Błąd: {}",
+            Lang::En => "Error: {}",
+            Lang::De => "Fehler: {}",
+            Lang::Es => "Error: {}",
+            Lang::Ru => "Ошибка: {}",
+            Lang::Tr => "Hata: {}",
+        },
+        (_, "install_tty2_hint") => match lang {
+            Lang::Pl => "Naciśnij Ctrl+Alt+F2, aby przejść do terminala ratunkowego (tty2).",
+            Lang::En => "Press Ctrl+Alt+F2 to open the rescue terminal (tty2).",
+            Lang::De => "Drücken Sie Ctrl+Alt+F2 für das Rettungsterminal (tty2).",
+            Lang::Es => "Pulse Ctrl+Alt+F2 para abrir el terminal de rescate (tty2).",
+            Lang::Ru => "Нажмите Ctrl+Alt+F2, чтобы открыть аварийный терминал (tty2).",
+            Lang::Tr => "Kurtarma terminali (tty2) için Ctrl+Alt+F2'ye basın.",
+        },
+        (_, "install_reboot") => match lang {
+            Lang::Pl => "Uruchom ponownie",
+            Lang::En => "Reboot",
+            Lang::De => "Neu starten",
+            Lang::Es => "Reiniciar",
+            Lang::Ru => "Перезагрузить",
+            Lang::Tr => "Yeniden başlat",
+        },
+        (_, "install_confirm_title") => match lang {
+            Lang::Pl => "Zainstalować Fern Linux?",
+            Lang::En => "Install Fern Linux?",
+            Lang::De => "Fern Linux installieren?",
+            Lang::Es => "¿Instalar Fern Linux?",
+            Lang::Ru => "Установить Fern Linux?",
+            Lang::Tr => "Fern Linux kurulsun mu?",
+        },
+        (_, "install_confirm_detail") => match lang {
+            Lang::Pl => "Wszystkie dane na dysku {} zostaną usunięte. Tej operacji nie można cofnąć.",
+            Lang::En => "All data on disk {} will be erased. This cannot be undone.",
+            Lang::De => "Alle Daten auf Datenträger {} werden gelöscht. Das kann nicht rückgängig gemacht werden.",
+            Lang::Es => "Se borrarán todos los datos del disco {}. Esta operación no se puede deshacer.",
+            Lang::Ru => "Все данные на диске {} будут удалены. Это нельзя отменить.",
+            Lang::Tr => "{} diskindeki tüm veriler silinecek. Bu işlem geri alınamaz.",
+        },
+        (_, "install_confirm_yes") => match lang {
+            Lang::Pl => "Zainstaluj",
+            Lang::En => "Install",
+            Lang::De => "Installieren",
+            Lang::Es => "Instalar",
+            Lang::Ru => "Установить",
+            Lang::Tr => "Kur",
+        },
+        (_, "install_abort_title") => match lang {
+            Lang::Pl => "Przerwać instalację?",
+            Lang::En => "Abort the installation?",
+            Lang::De => "Installation abbrechen?",
+            Lang::Es => "¿Abortar la instalación?",
+            Lang::Ru => "Прервать установку?",
+            Lang::Tr => "Kurulum iptal edilsin mi?",
+        },
+        (_, "install_abort_detail") => match lang {
+            Lang::Pl => "Przerwanie w trakcie zapisów na dysk może zostawić system niezdatny do użytku. Kontynuować?",
+            Lang::En => "Aborting during disk writes may leave the system unusable. Continue?",
+            Lang::De => "Ein Abbruch während der Schreibvorgänge kann das System unbrauchbar machen. Fortfahren?",
+            Lang::Es => "Abortar durante la escritura en disco puede dejar el sistema inutilizable. ¿Continuar?",
+            Lang::Ru => "Прерывание во время записи на диск может сделать систему неработоспособной. Продолжить?",
+            Lang::Tr => "Disk yazma sırasında iptal etmek sistemi kullanılamaz bırakabilir. Devam edilsin mi?",
+        },
+        (_, "install_abort_yes") => match lang {
+            Lang::Pl => "Przerwij instalację",
+            Lang::En => "Abort installation",
+            Lang::De => "Installation abbrechen",
+            Lang::Es => "Abortar instalación",
+            Lang::Ru => "Прервать установку",
+            Lang::Tr => "Kurulumu iptal et",
+        },
+        (_, "install_abort_no") => match lang {
+            Lang::Pl => "Nie, kontynuuj",
+            Lang::En => "No, continue",
+            Lang::De => "Nein, weiter",
+            Lang::Es => "No, continuar",
+            Lang::Ru => "Нет, продолжить",
+            Lang::Tr => "Hayır, devam et",
+        },
+        (_, "install_no_plan") => match lang {
+            Lang::Pl => "Uzupełnij dane przed instalacją: dysk, imię, login i zgodne hasła.",
+            Lang::En => "Fill in the data before installing: disk, name, login and matching passwords.",
+            Lang::De => "Vervollständigen Sie die Angaben vor der Installation: Datenträger, Name, Login und übereinstimmende Passwörter.",
+            Lang::Es => "Complete los datos antes de instalar: disco, nombre, usuario y contraseñas coincidentes.",
+            Lang::Ru => "Заполните данные перед установкой: диск, имя, логин и совпадающие пароли.",
+            Lang::Tr => "Kurulumdan önce verileri tamamlayın: disk, ad, kullanıcı adı ve eşleşen parolalar.",
+        },
+        (_, "install_cancel_requested") => match lang {
+            Lang::Pl => "Żądano przerwania instalacji…",
+            Lang::En => "Abort requested…",
+            Lang::De => "Abbruch angefordert…",
+            Lang::Es => "Aborto solicitado…",
+            Lang::Ru => "Запрошено прерывание…",
+            Lang::Tr => "İptal istendi…",
+        },
         _ => "",
     }
 }
@@ -1311,13 +1486,25 @@ struct AppState {
     /// Etykieta podsumowania i checkbox potwierdzenia wymazania.
     summary_label: RefCell<Option<Label>>,
     confirm_erase_check: RefCell<Option<CheckButton>>,
-    /// Ekran instalacji (podgląd): etykiety kroków, lokalny pasek postępu,
-    /// licznik ukończonych kroków i strażnik animacji.
+    /// Ostrzeżenie pod podsumowaniem: brakuje danych do instalacji.
+    summary_warning: RefCell<Option<Label>>,
+    /// Ekran instalacji: etykiety kroków, lokalny pasek postępu,
+    /// licznik ukończonych kroków i strażnik przebiegu.
     install_step_labels: RefCell<Vec<Label>>,
     install_progress: RefCell<Option<gtk4::ProgressBar>>,
     install_texts: RefCell<Vec<String>>,
     install_completed: Cell<usize>,
     install_running: Cell<bool>,
+    /// Backend 12b: kanał zdarzeń, flaga anulowania, stan przebiegu.
+    install_status_label: RefCell<Option<Label>>,
+    install_error_label: RefCell<Option<Label>>,
+    install_reboot_button: RefCell<Option<Button>>,
+    install_rx: RefCell<Option<mpsc::Receiver<InstallEvent>>>,
+    install_cancel: RefCell<Option<Arc<AtomicBool>>>,
+    /// Instalacja już wystartowała (chroni przed ponownym startem po powrocie
+    /// na stronę) i zakończyła się sukcesem (przycisk reboot).
+    install_started: Cell<bool>,
+    install_succeeded: Cell<bool>,
 }
 
 impl AppState {
@@ -1628,12 +1815,22 @@ impl AppState {
         if let Some(label) = self.summary_label.borrow().clone() {
             label.set_text(&lines.join("\n"));
         }
+        // Czy da się wystartować instalację (komplet danych)?
+        if let Some(warning) = self.summary_warning.borrow().clone() {
+            let complete = self.build_install_plan().is_some();
+            warning.set_text(t(lang, "install_no_plan"));
+            warning.set_visible(!complete);
+        }
         self.refresh_confirm_label();
     }
 
-    /// Etykiety kroków instalacji wg bieżącego języka i wyborów
-    /// (ukończone „✓ …”, pozostałe „… …”).
+    /// Etykiety kroków instalacji wg bieżącego języka i wyborów.
+    /// Po starcie backendu etykiety są własnością zdarzeń backendu
+    /// (retranslacja ich nie nadpisuje).
     fn refresh_install_labels(&self) {
+        if self.install_started.get() {
+            return;
+        }
         let lang = self.lang.get();
         let texts = install_step_texts(
             lang,
@@ -1641,69 +1838,292 @@ impl AppState {
             &self.selected_bootloader.borrow(),
         );
         *self.install_texts.borrow_mut() = texts.clone();
-        let completed = self.install_completed.get();
-        for (idx, (label, text)) in self
-            .install_step_labels
-            .borrow()
-            .iter()
-            .zip(texts.iter())
-            .enumerate()
-        {
-            label.set_text(&if idx < completed {
-                format!("✓ {text}")
-            } else {
-                format!("… {text}")
+        for (label, text) in self.install_step_labels.borrow().iter().zip(texts.iter()) {
+            label.set_text(&format!("… {text}"));
+        }
+    }
+
+    /// Ustawienie prefiksu stanu przy kroku instalacji (⟳ / ✓ / ✕ / …).
+    fn set_install_label(&self, idx: usize, prefix: &str) {
+        let texts = self.install_texts.borrow();
+        let labels = self.install_step_labels.borrow();
+        if let (Some(label), Some(text)) = (labels.get(idx), texts.get(idx)) {
+            label.set_text(&format!("{prefix}{text}"));
+        }
+    }
+
+    /// Plan instalacji z bieżących wyborów kreatora; `None` gdy dane
+    /// niekompletne (komunikat pokaże `start_install`).
+    fn build_install_plan(&self) -> Option<InstallPlan> {
+        let disk = self.selected_disk.borrow().clone()?;
+        let fullname = self.user_fullname_val.borrow().trim().to_string();
+        if fullname.is_empty() {
+            return None;
+        }
+        let login = self.user_login_val.borrow().trim().to_lowercase();
+        installer_backend::validate_login(&login).ok()?;
+        let password = self.user_password_val.borrow().clone();
+        if password != *self.user_password_repeat_val.borrow() {
+            return None;
+        }
+        let root_password = if self.separate_root.get() {
+            let root = self.user_root_password_val.borrow().clone();
+            if root.is_empty() {
+                return None;
+            }
+            Some(root)
+        } else {
+            None
+        };
+        let lang = self.lang.get();
+        let desktop = self.selected_de.borrow().clone();
+        let bootloader = if self.selected_bootloader.borrow().as_str() == "Triboot" {
+            Bootloader::Triboot
+        } else {
+            Bootloader::Grub
+        };
+        Some(InstallPlan {
+            target_disk: PathBuf::from(disk),
+            bootloader,
+            user: UserPlan {
+                login,
+                fullname,
+                password,
+                root_password,
+            },
+            hostname: "fern-linux".to_string(),
+            locale: lang.locale().to_string(),
+            keymap: lang.keymap().to_string(),
+            timezone: "UTC".to_string(),
+            packages: desktop_packages(&desktop),
+            desktop,
+            source_squashfs: PathBuf::from(LIVE_SQUASHFS),
+            mountpoint: PathBuf::from("/mnt/fe"),
+            log_path: PathBuf::from(LIVE_LOG),
+            triboot_efi_source: PathBuf::from(TRIBOOT_EFI),
+            test_mode: false,
+            reboot_after: false,
+        })
+    }
+
+    /// Start PRAWDZIWEJ instalacji (backend 12b) w wątku roboczym.
+    /// Strażnik `install_started` chroni przed podwójnym startem.
+    fn start_install(self: &Rc<Self>) {
+        if self.install_running.get() || self.install_started.get() {
+            return;
+        }
+        let Some(plan) = self.build_install_plan() else {
+            let lang = self.lang.get();
+            if let Some(label) = self.install_error_label.borrow().clone() {
+                label.set_text(t(lang, "install_no_plan"));
+                label.set_visible(true);
+            }
+            return;
+        };
+        self.refresh_install_labels();
+        self.install_started.set(true);
+        self.install_running.set(true);
+        self.install_completed.set(0);
+        self.clear_log(LOG_INSTALL);
+        if let Some(progress) = self.install_progress.borrow().clone() {
+            progress.set_fraction(0.0);
+        }
+        if let Some(error) = self.install_error_label.borrow().clone() {
+            error.set_text("");
+            error.set_visible(false);
+        }
+        if let Some(status) = self.install_status_label.borrow().clone() {
+            status.set_text("");
+        }
+        if let Some(button) = self.install_reboot_button.borrow().clone() {
+            button.set_visible(false);
+        }
+
+        let (tx, rx) = mpsc::channel();
+        *self.install_rx.borrow_mut() = Some(rx);
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.install_cancel.borrow_mut() = Some(cancel.clone());
+        let plan_for_thread = plan.clone();
+        std::thread::spawn(move || {
+            let ctx = installer_backend::Ctx::new(
+                Some(tx.clone()),
+                cancel,
+                Some(plan_for_thread.log_path.clone()),
+                false,
+                plan_for_thread.test_mode,
+            );
+            let result = installer_backend::run_install(&plan_for_thread, &ctx);
+            let _ = tx.send(InstallEvent::Finished(result));
+        });
+        self.poll_install_events();
+    }
+
+    /// Odbiór zdarzeń backendu bez blokowania GTK; dopóki instalacja trwa,
+    /// planuje kolejne sprawdzenie za 120 ms.
+    fn poll_install_events(self: &Rc<Self>) {
+        let events: Vec<InstallEvent> = {
+            let rx = self.install_rx.borrow();
+            match rx.as_ref() {
+                Some(rx) => {
+                    let mut events = Vec::new();
+                    while let Ok(event) = rx.try_recv() {
+                        events.push(event);
+                    }
+                    events
+                }
+                None => Vec::new(),
+            }
+        };
+        for event in events {
+            self.handle_install_event(event);
+        }
+        if self.install_running.get() {
+            let state = Rc::clone(self);
+            glib::timeout_add_local_once(Duration::from_millis(120), move || {
+                state.poll_install_events();
             });
         }
     }
 
-    /// Start animacji instalacji (podgląd): co ~600 ms kończymy kolejny
-    /// krok — „✓” przy kroku, linia w logu i ułamek lokalnego paska.
-    /// Ostatnia linia logu uczciwie mówi o braku backendu (12b).
-    /// Strażnik `install_running` chroni przed podwójnym startem.
-    fn start_install(self: &Rc<Self>) {
-        if self.install_running.get() {
+    /// Jedno zdarzenie backendu → etykiety kroków, pasek, log, błąd.
+    fn handle_install_event(self: &Rc<Self>, event: InstallEvent) {
+        match event {
+            InstallEvent::StepStarted(step) => {
+                let idx = step.index();
+                self.set_install_label(idx, "⟳ ");
+                if let Some(status) = self.install_status_label.borrow().clone() {
+                    let text = fill_n(
+                        t(self.lang.get(), "install_status"),
+                        &[step.name().to_string(), (idx + 1).to_string()],
+                    );
+                    status.set_text(&text);
+                }
+            }
+            InstallEvent::StepFinished { step, ok } => {
+                if ok {
+                    self.install_completed.set(step.index() + 1);
+                    self.set_install_label(step.index(), "✓ ");
+                } else {
+                    self.set_install_label(step.index(), "✕ ");
+                }
+            }
+            InstallEvent::Log(text) => self.write_log(LOG_INSTALL, &text),
+            InstallEvent::Progress(fraction) => {
+                if let Some(progress) = self.install_progress.borrow().clone() {
+                    progress.set_fraction(fraction);
+                }
+            }
+            InstallEvent::Finished(result) => self.on_install_finished(result),
+        }
+    }
+
+    /// Koniec instalacji: sukces (przycisk reboot) albo błąd diagnostyczny
+    /// (komunikat + wskazówka tty2, bez rebootu).
+    fn on_install_finished(self: &Rc<Self>, result: installer_backend::Result<()>) {
+        self.install_running.set(false);
+        let lang = self.lang.get();
+        match result {
+            Ok(()) => {
+                self.install_succeeded.set(true);
+                if let Some(progress) = self.install_progress.borrow().clone() {
+                    progress.set_fraction(1.0);
+                }
+                if let Some(status) = self.install_status_label.borrow().clone() {
+                    status.set_text(t(lang, "install_done"));
+                }
+                if let Some(button) = self.install_reboot_button.borrow().clone() {
+                    button.set_visible(true);
+                }
+                log_line(self, LOG_INSTALL, t(lang, "install_done"));
+            }
+            Err(error) => {
+                if let Some(status) = self.install_status_label.borrow().clone() {
+                    status.set_text("");
+                }
+                if let Some(label) = self.install_error_label.borrow().clone() {
+                    let text = format!(
+                        "{}\n{}",
+                        fill1(t(lang, "install_failed"), &error.message),
+                        t(lang, "install_tty2_hint")
+                    );
+                    label.set_text(&text);
+                    label.set_visible(true);
+                }
+                log_line(
+                    self,
+                    LOG_INSTALL,
+                    &format!("{}: {error}", t(lang, "install_failed")),
+                );
+            }
+        }
+    }
+
+    /// Dialog potwierdzenia przed instalacją (operacja destrukcyjna).
+    /// Domyślny przycisk = Anuluj; instalacja startuje dopiero po potwierdzeniu.
+    fn confirm_and_install(self: &Rc<Self>) {
+        if self.build_install_plan().is_none() {
+            self.refresh_summary();
             return;
         }
-        self.install_running.set(true);
-        self.install_completed.set(0);
-        self.clear_log(LOG_INSTALL);
-        self.refresh_install_labels();
-        if let Some(progress) = self.install_progress.borrow().clone() {
-            progress.set_fraction(0.0);
-        }
-        let total = self.install_step_labels.borrow().len();
+        let lang = self.lang.get();
+        let disk = self
+            .selected_disk
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| "?".to_string());
+        let dialog = gtk4::AlertDialog::builder()
+            .message(t(lang, "install_confirm_title"))
+            .detail(fill1(t(lang, "install_confirm_detail"), &disk))
+            .buttons([t(lang, "cancel"), t(lang, "install_confirm_yes")])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
         let state = Rc::clone(self);
-        let index = Rc::new(Cell::new(0usize));
-        glib::timeout_add_local(Duration::from_millis(600), {
-            let index = Rc::clone(&index);
-            move || {
-                let idx = index.get();
-                let texts = state.install_texts.borrow().clone();
-                let Some(text) = texts.get(idx).cloned() else {
-                    state.install_running.set(false);
-                    return glib::ControlFlow::Break;
-                };
-                state.install_completed.set(idx + 1);
-                state.refresh_install_labels();
-                log_line(&state, LOG_INSTALL, &text);
-                if let Some(progress) = state.install_progress.borrow().clone() {
-                    progress.set_fraction((idx + 1) as f64 / total.max(1) as f64);
+        let parent = self.main_window.borrow().clone();
+        dialog.choose(
+            parent.as_ref(),
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                if let Ok(1) = result {
+                    state.go_to(7);
                 }
-                index.set(idx + 1);
-                if idx + 1 >= total {
+            },
+        );
+    }
+
+    /// „Przerwij”: poza instalacją zamyka aplikację; w trakcie pyta
+    /// (destrukcyjne przerwanie) i dopiero potem ustawia flagę anulowania.
+    fn request_abort(self: &Rc<Self>, app: &Application) {
+        if !self.install_running.get() {
+            app.quit();
+            return;
+        }
+        let lang = self.lang.get();
+        let dialog = gtk4::AlertDialog::builder()
+            .message(t(lang, "install_abort_title"))
+            .detail(t(lang, "install_abort_detail"))
+            .buttons([t(lang, "install_abort_no"), t(lang, "install_abort_yes")])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+        let state = Rc::clone(self);
+        let parent = self.main_window.borrow().clone();
+        dialog.choose(
+            parent.as_ref(),
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                if let Ok(1) = result {
+                    if let Some(cancel) = state.install_cancel.borrow().clone() {
+                        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                     log_line(
                         &state,
                         LOG_INSTALL,
-                        t(state.lang.get(), "preview_backend_note"),
+                        t(state.lang.get(), "install_cancel_requested"),
                     );
-                    state.install_running.set(false);
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
                 }
-            }
-        });
+            },
+        );
     }
 
     /// Podświetlenie przycisku aktualnie wybranego języka na ekranie
@@ -2048,11 +2468,18 @@ impl AppState {
         if let Some(progress) = self.progress.borrow().clone() {
             progress.set_fraction((idx + 1) as f64 / PAGES.len() as f64);
         }
+        // Ekran instalacji (7) blokuje nawigację: w trakcie i po instalacji
+        // nie wolno wracać w połowie kroków dyskowych ani po błędzie.
+        let locked = idx == 7;
         if let Some(back) = self.back_button.borrow().clone() {
-            back.set_sensitive(idx > 0);
+            back.set_sensitive(idx > 0 && !locked);
         }
         if let Some(next) = self.next_button.borrow().clone() {
-            next.set_sensitive(idx + 1 < PAGES.len());
+            let complete = idx != 6 || self.build_install_plan().is_some();
+            next.set_sensitive(!locked && idx + 1 < PAGES.len() && complete);
+        }
+        for (button, _) in self.sidebar_steps.borrow().iter() {
+            button.set_sensitive(!locked);
         }
         self.refresh_sidebar();
         match PAGES[idx] {
@@ -2967,11 +3394,19 @@ fn build_ui(app: &Application) {
         user_root_password_val: RefCell::new(String::new()),
         summary_label: RefCell::new(None),
         confirm_erase_check: RefCell::new(None),
+        summary_warning: RefCell::new(None),
         install_step_labels: RefCell::new(Vec::new()),
         install_progress: RefCell::new(None),
         install_texts: RefCell::new(Vec::new()),
         install_completed: Cell::new(0),
         install_running: Cell::new(false),
+        install_status_label: RefCell::new(None),
+        install_error_label: RefCell::new(None),
+        install_reboot_button: RefCell::new(None),
+        install_rx: RefCell::new(None),
+        install_cancel: RefCell::new(None),
+        install_started: Cell::new(false),
+        install_succeeded: Cell::new(false),
     });
 
     let window = ApplicationWindow::builder()
@@ -3724,11 +4159,20 @@ fn build_ui(app: &Application) {
         .build();
     *state.confirm_erase_check.borrow_mut() = Some(confirm_check.clone());
     summary_box.append(&confirm_check);
+    let summary_warning = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .max_width_chars(85)
+        .visible(false)
+        .build();
+    summary_warning.add_css_class("warn-text");
+    *state.summary_warning.borrow_mut() = Some(summary_warning.clone());
+    summary_box.append(&summary_warning);
     stack.add_named(&summary_box, Some("summary"));
 
-    // --- ekran: Instalacja (podgląd: kroki + lokalny pasek + log) ---
-    // Prawdziwa instalacja to backend 12b — tu tylko animowana lista
-    // kroków i uczciwa ostatnia linia logu (klucz preview_backend_note).
+    // --- ekran: Instalacja (prawdziwy backend 12b: kroki + pasek + log) ---
+    // Zdarzenia backendu (installer_backend::InstallEvent) aktualizują kroki,
+    // pasek i log; przy błędzie pokazujemy komunikat + wskazówkę tty2.
     let install_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -3737,6 +4181,7 @@ fn build_ui(app: &Application) {
         let step_label = Label::builder()
             .label("")
             .halign(gtk4::Align::Start)
+            .wrap(true)
             .build();
         state
             .install_step_labels
@@ -3748,12 +4193,43 @@ fn build_ui(app: &Application) {
     install_progress.add_css_class("install-progress");
     *state.install_progress.borrow_mut() = Some(install_progress.clone());
     install_box.append(&install_progress);
+    let install_status = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .build();
+    *state.install_status_label.borrow_mut() = Some(install_status.clone());
+    install_box.append(&install_status);
+    let install_error = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .max_width_chars(85)
+        .visible(false)
+        .build();
+    install_error.add_css_class("error-text");
+    *state.install_error_label.borrow_mut() = Some(install_error.clone());
+    install_box.append(&install_error);
     let install_log_title = make_translated_label(&state, "log_install_title");
     install_log_title.add_css_class("panel-title");
     install_log_title.set_margin_top(8);
     install_box.append(&install_log_title);
     // Trzeci panel logu w stanie = LOG_INSTALL (indeks 2).
     install_box.append(&make_log_panel(&state, 130));
+    // Przycisk restartu pojawia się dopiero po udanej instalacji (backend
+    // odmontował cel; reboot nigdy w połowie kroków).
+    let reboot_button = Button::with_label(t(Lang::Pl, "install_reboot"));
+    reboot_button.add_css_class("suggested-action");
+    reboot_button.set_visible(false);
+    {
+        let st = Rc::clone(&state);
+        reboot_button.connect_clicked(move |_| {
+            st.write_log(LOG_INSTALL, "Restart komputera…");
+            if let Err(error) = reboot::request_reboot() {
+                st.write_log(LOG_INSTALL, &format!("Błąd restartu: {error}"));
+            }
+        });
+    }
+    *state.install_reboot_button.borrow_mut() = Some(reboot_button.clone());
+    install_box.append(&reboot_button);
     state.refresh_install_labels();
     stack.add_named(&install_box, Some("install"));
     // TWARDY CAP szerokości stosu: GtkScrolledWindow z wyłączonym
@@ -3809,8 +4285,9 @@ fn build_ui(app: &Application) {
 
     let abort = Button::with_label(t(Lang::Pl, "abort"));
     {
+        let st = Rc::clone(&state);
         let app2 = app.clone();
-        abort.connect_clicked(move |_| app2.quit());
+        abort.connect_clicked(move |_| st.request_abort(&app2));
     }
     nav.append(&abort);
 
@@ -3840,7 +4317,10 @@ fn build_ui(app: &Application) {
         let st = Rc::clone(&state);
         next.connect_clicked(move |_| {
             let p = st.page.get();
-            if p + 1 < PAGES.len() {
+            if p == 6 {
+                // Podsumowanie → jednorazowe potwierdzenie wymazania dysku.
+                st.confirm_and_install();
+            } else if p + 1 < PAGES.len() {
                 st.go_to(p + 1);
             }
         });
@@ -3866,7 +4346,183 @@ fn build_ui(app: &Application) {
     window.present();
 }
 
+/// Opcje backendu CLI (`fe-installer --install-to …`, bez GUI).
+struct CliOptions {
+    install_to: PathBuf,
+    bootloader: Bootloader,
+    login: String,
+    password: String,
+    root_password: Option<String>,
+    hostname: String,
+    locale: String,
+    keymap: String,
+    timezone: String,
+    desktop: String,
+    source_squashfs: PathBuf,
+    mountpoint: PathBuf,
+    log_path: Option<PathBuf>,
+    triboot_efi: PathBuf,
+    reboot: bool,
+    yes: bool,
+}
+
+fn print_cli_help() {
+    // String + jeden zapis: brak paniki przy zamkniętej rurze (`| head`).
+    let text = format!(
+        "FE Installer {}\n\
+         Użycie: fe-installer --install-to <dysk|obraz> [opcje]\n\
+         Bez --install-to startuje GUI (GTK4).\n\
+         \n\
+         Opcje:\n\
+           --install-to <ścieżka>   dysk (np. /dev/vdb) albo obraz-plik (tryb testowy)\n\
+           --bootloader <grub|triboot>  (domyślnie grub)\n\
+           --user <login>          (domyślnie fern)\n\
+           --password <hasło>      hasło użytkownika (puste dozwolone)\n\
+           --root-password <hasło> osobne hasło roota (domyślnie konto zablokowane)\n\
+           --hostname <nazwa>      (domyślnie fern-linux)\n\
+           --locale <locale>       (domyślnie z LANG albo en_US.UTF-8)\n\
+           --keymap <mapa>         (domyślnie us)\n\
+           --timezone <strefa>     (domyślnie UTC)\n\
+           --desktop <profil>      labwc|terminal|gnome|kde|xfce|cinnamon|hyprland|niri\n\
+           --source-squashfs <plik>  (domyślnie {LIVE_SQUASHFS})\n\
+           --mountpoint <katalog>  (domyślnie /mnt/fe)\n\
+           --log <plik>            (domyślnie {LIVE_LOG})\n\
+           --triboot-efi <plik>    (domyślnie {TRIBOOT_EFI})\n\
+           --reboot                zrestartuj po udanej instalacji\n\
+           --yes                   potwierdź wymazanie prawdziwego dysku\n\
+           -h, --help              ta pomoc",
+        env!("CARGO_PKG_VERSION")
+    );
+    use std::io::Write;
+    let _ = write!(std::io::stdout(), "{text}");
+}
+
+fn parse_cli(args: &[String]) -> std::result::Result<CliOptions, String> {
+    let mut install_to: Option<PathBuf> = None;
+    let mut options = CliOptions {
+        install_to: PathBuf::new(),
+        bootloader: Bootloader::Grub,
+        login: "fern".to_string(),
+        password: String::new(),
+        root_password: None,
+        hostname: "fern-linux".to_string(),
+        locale: std::env::var("LANG").unwrap_or_else(|_| "en_US.UTF-8".to_string()),
+        keymap: "us".to_string(),
+        timezone: "UTC".to_string(),
+        desktop: "labwc".to_string(),
+        source_squashfs: PathBuf::from(LIVE_SQUASHFS),
+        mountpoint: PathBuf::from("/mnt/fe"),
+        log_path: None,
+        triboot_efi: PathBuf::from(TRIBOOT_EFI),
+        reboot: false,
+        yes: false,
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        let mut value = |name: &str| {
+            iter.next()
+                .cloned()
+                .ok_or_else(|| format!("{name}: brak wartości"))
+        };
+        match arg.as_str() {
+            "--install-to" => install_to = Some(PathBuf::from(value("--install-to")?)),
+            "--bootloader" => {
+                options.bootloader = match value("--bootloader")?.as_str() {
+                    "grub" | "GRUB" => Bootloader::Grub,
+                    "triboot" | "Triboot" => Bootloader::Triboot,
+                    other => return Err(format!("--bootloader: nieznana wartość {other}")),
+                }
+            }
+            "--user" => options.login = value("--user")?,
+            "--password" => options.password = value("--password")?,
+            "--root-password" => options.root_password = Some(value("--root-password")?),
+            "--hostname" => options.hostname = value("--hostname")?,
+            "--locale" => options.locale = value("--locale")?,
+            "--keymap" => options.keymap = value("--keymap")?,
+            "--timezone" => options.timezone = value("--timezone")?,
+            "--desktop" => options.desktop = value("--desktop")?,
+            "--source-squashfs" => {
+                options.source_squashfs = PathBuf::from(value("--source-squashfs")?)
+            }
+            "--mountpoint" => options.mountpoint = PathBuf::from(value("--mountpoint")?),
+            "--log" => options.log_path = Some(PathBuf::from(value("--log")?)),
+            "--triboot-efi" => options.triboot_efi = PathBuf::from(value("--triboot-efi")?),
+            "--reboot" => options.reboot = true,
+            "--yes" => options.yes = true,
+            "-h" | "--help" => {
+                print_cli_help();
+                std::process::exit(0);
+            }
+            other => return Err(format!("nieznany argument {other} (użyj --help)")),
+        }
+    }
+    options.install_to =
+        install_to.ok_or_else(|| "--install-to: brak wartości (użyj --help)".to_string())?;
+    Ok(options)
+}
+
+/// Uruchomienie backendu w trybie CLI (bez GUI). Zwraca kod wyjścia.
+fn run_cli(args: &[String]) -> i32 {
+    let options = match parse_cli(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("fe-installer: {error}");
+            return 2;
+        }
+    };
+    let test_mode = std::fs::symlink_metadata(&options.install_to)
+        .map(|meta| meta.is_file())
+        .unwrap_or(false);
+    if !test_mode && !options.yes {
+        eprintln!(
+            "fe-installer: {} to prawdziwy dysk — podaj --yes, aby potwierdzić wymazanie",
+            options.install_to.display()
+        );
+        return 2;
+    }
+    let plan = InstallPlan {
+        target_disk: options.install_to,
+        bootloader: options.bootloader,
+        user: UserPlan {
+            login: options.login,
+            fullname: String::new(),
+            password: options.password,
+            root_password: options.root_password,
+        },
+        hostname: options.hostname,
+        locale: options.locale,
+        keymap: options.keymap,
+        timezone: options.timezone,
+        desktop: options.desktop.clone(),
+        packages: desktop_packages(&options.desktop),
+        source_squashfs: options.source_squashfs,
+        mountpoint: options.mountpoint,
+        log_path: options.log_path.unwrap_or_else(|| PathBuf::from(LIVE_LOG)),
+        triboot_efi_source: options.triboot_efi,
+        test_mode,
+        reboot_after: options.reboot,
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    let ctx =
+        installer_backend::Ctx::new(None, cancel, Some(plan.log_path.clone()), true, test_mode);
+    match installer_backend::run_install(&plan, &ctx) {
+        Ok(()) => 0,
+        Err(error) => {
+            ctx.log(&format!("BŁĄD: {error}"));
+            1
+        }
+    }
+}
+
 fn main() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--install-to") {
+        std::process::exit(run_cli(&args));
+    }
+    if args.iter().any(|arg| arg == "-h" || arg == "--help") {
+        print_cli_help();
+        std::process::exit(0);
+    }
     let app = Application::builder()
         .application_id("linux.fern.FeInstaller")
         .build();

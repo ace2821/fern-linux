@@ -1,0 +1,242 @@
+//! Partycjonowanie wybranego dysku (12b): wipefs, GPT (sgdisk albo sfdisk)
+//! i mkfs.vfat na ESP. Partycjonowanie NIGDY nie dotyka innego dysku niż ten
+//! z planu instalacji; przed każdym zapisem ponawiamy walidację celu
+//! (`installer_backend::assert_target_safe`).
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::installer_backend::BackendError;
+use crate::installer_backend::{
+    self, assert_target_safe, command_exists, run, run_with_input, Ctx, InstallPlan, Result,
+};
+
+/// Rozmiar ESP. 512 MiB wystarcza na GRUB/Triboot; dla Triboota (kopie
+/// jądra per migawka) później trzeba będzie więcej — to osobna decyzja
+/// etapu migawek, nie 12b.
+pub const ESP_SIZE_MIB: u64 = 512;
+
+/// Wynik partycjonowania: cały dysk + dwie partycje.
+#[derive(Clone, Debug)]
+pub struct DiskLayout {
+    pub disk: PathBuf,
+    pub esp: PathBuf,
+    pub root: PathBuf,
+}
+
+impl DiskLayout {
+    /// Czy ścieżki nadal wyglądają na ten sam dysk (ponowna walidacja
+    /// przed kolejnymi krokami destrukcyjnymi).
+    pub fn revalidate(&self) -> Result<()> {
+        for part in [&self.esp, &self.root] {
+            if !part.exists() {
+                return Err(BackendError::new(format!(
+                    "partycja {} zniknęła w trakcie instalacji",
+                    part.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Wymazanie dysku, utworzenie GPT (ESP + root) i mkfs.vfat na ESP.
+/// Root (btrfs) formatuje `btrfs_subvolumes::setup` po zamontowaniu top-level.
+pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
+    let disk = &plan.target_disk;
+    // Twarda walidacja: to naprawdę wybrany dysk, nie live/system/swap.
+    assert_target_safe(disk, plan.test_mode)?;
+    ctx.log(&format!(
+        "Partycjonowanie: {}",
+        installer_backend::describe_disk(disk)
+    ));
+    let disk_str = path_str(disk)?;
+
+    // 1. Wyczyszczenie sygnatur (GPT, MBR, fs, raid...).
+    // Obraz-plik w trybie testowym nie jest „całym dyskiem” dla wipefs,
+    // więc wymuszamy (--force) usunięcie zagnieżdżonej tablicy.
+    if plan.test_mode {
+        run(ctx, "wipefs", &["--force", "-a", disk_str])?;
+    } else {
+        run(ctx, "wipefs", &["-a", disk_str])?;
+    }
+    // 2. Tablica GPT.
+    if command_exists("sgdisk") {
+        run(ctx, "sgdisk", &["--zap-all", disk_str])?;
+        run(
+            ctx,
+            "sgdisk",
+            &[
+                "-n",
+                &format!("1:1MiB:+{ESP_SIZE_MIB}MiB"),
+                "-t",
+                "1:ef00",
+                "-c",
+                "1:FERNESP",
+                disk_str,
+            ],
+        )?;
+        run(
+            ctx,
+            "sgdisk",
+            &["-n", "2:0:0", "-t", "2:8300", "-c", "2:FERNROOT", disk_str],
+        )?;
+    } else if command_exists("sfdisk") {
+        let script = gpt_script(ESP_SIZE_MIB);
+        run_with_input(
+            ctx,
+            "sfdisk",
+            &["--wipe", "always", disk_str],
+            script.as_bytes(),
+        )?;
+    } else {
+        return Err(BackendError::new(
+            "brak sgdisk i sfdisk — nie ma czym partycjonować",
+        ));
+    }
+
+    // 3. Powiadomienie jądra o nowej tablicy i czekanie na węzły.
+    reread_partitions(ctx, disk);
+    let esp = partition_path(disk, 1);
+    let root = partition_path(disk, 2);
+    wait_for_path(&esp, Duration::from_secs(10))?;
+    wait_for_path(&root, Duration::from_secs(10))?;
+
+    // 4. Ponowna walidacja po zmianie tablicy, przed mkfs.
+    assert_target_safe(disk, plan.test_mode)?;
+
+    // 5. ESP: FAT32. Root: btrfs w btrfs_subvolumes::setup.
+    run(
+        ctx,
+        "mkfs.vfat",
+        &["-F", "32", "-n", "FERNESP", path_str(&esp)?],
+    )?;
+
+    let layout = DiskLayout {
+        disk: disk.clone(),
+        esp,
+        root,
+    };
+    layout.revalidate()?;
+    ctx.log(&format!(
+        "Partycje: ESP={} root={}",
+        layout.esp.display(),
+        layout.root.display()
+    ));
+    Ok(layout)
+}
+
+/// Skrypt GPT dla `sfdisk` (gdy brak sgdisk): ESP 512 MiB od 1 MiB, root reszta.
+pub fn gpt_script(esp_mib: u64) -> String {
+    // 1 sektor = 512 B; start 2048 = 1 MiB.
+    let esp_sectors = esp_mib * 1024 * 1024 / 512;
+    format!(
+        "label: gpt\n\
+         start=2048, size={esp_sectors}, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"FERNESP\"\n\
+         type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name=\"FERNROOT\"\n"
+    )
+}
+
+/// Ścieżka partycji `index` (1-based) dla dysku `disk`:
+/// `/dev/sda` → `/dev/sda1`, `/dev/nvme0n1` → `/dev/nvme0n1p1`,
+/// `/dev/mmcblk0` → `/dev/mmcblk0p1`.
+pub fn partition_path(disk: &Path, index: u32) -> PathBuf {
+    let name = disk
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let ends_with_digit = name
+        .chars()
+        .last()
+        .map(|c| c.is_ascii_digit())
+        .unwrap_or(false);
+    let mut new_name = OsString::from(name);
+    if ends_with_digit {
+        new_name.push("p");
+    }
+    new_name.push(index.to_string());
+    disk.with_file_name(new_name)
+}
+
+/// `partprobe`/`partx` (jeśli jest) + krótkie odczekanie na udev.
+fn reread_partitions(ctx: &Ctx, disk: &Path) {
+    let disk_str = disk.display().to_string();
+    if command_exists("partprobe") {
+        if let Err(error) = run(ctx, "partprobe", &[&disk_str]) {
+            ctx.log(&format!("UWAGA: partprobe: {error}"));
+        }
+    } else if command_exists("partx") {
+        if let Err(error) = run(ctx, "partx", &["-u", &disk_str]) {
+            ctx.log(&format!("UWAGA: partx -u: {error}"));
+        }
+    }
+    if command_exists("udevadm") {
+        let _ = run(ctx, "udevadm", &["settle", "--timeout=5"]);
+    }
+}
+
+/// Czekanie aż węzeł partycji pojawi się w /dev (udev może mieć opóźnienie).
+fn wait_for_path(path: &Path, timeout: Duration) -> Result<()> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < timeout {
+        if path.exists() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(BackendError::new(format!(
+        "partycja {} nie pojawiła się w ciągu {:.0} s",
+        path.display(),
+        timeout.as_secs_f64()
+    )))
+}
+
+fn path_str(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| BackendError::new(format!("ścieżka nie jest UTF-8: {}", path.display())))
+}
+
+/// Czy dysk ma już tablicę GPT (test pomocniczy; nieużywane w instalacji).
+#[allow(dead_code)]
+pub fn has_gpt(disk: &Path) -> bool {
+    fs::read(disk)
+        .map(|bytes| bytes.len() > 512 && &bytes[512..520] == b"EFI PART")
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partition_names() {
+        assert_eq!(
+            partition_path(Path::new("/dev/sda"), 1),
+            PathBuf::from("/dev/sda1")
+        );
+        assert_eq!(
+            partition_path(Path::new("/dev/vdb"), 2),
+            PathBuf::from("/dev/vdb2")
+        );
+        assert_eq!(
+            partition_path(Path::new("/dev/nvme0n1"), 1),
+            PathBuf::from("/dev/nvme0n1p1")
+        );
+        assert_eq!(
+            partition_path(Path::new("/dev/mmcblk0"), 2),
+            PathBuf::from("/dev/mmcblk0p2")
+        );
+    }
+
+    #[test]
+    fn gpt_script_has_both_partitions() {
+        let script = gpt_script(512);
+        assert!(script.contains("label: gpt"));
+        assert!(script.contains("size=1048576"));
+        assert!(script.contains("FERNESP"));
+        assert!(script.contains("FERNROOT"));
+        assert!(script.contains("C12A7328-F81F-11D2-BA4B-00A0C93EC93B"));
+    }
+}
