@@ -8,7 +8,7 @@
 
 pkgname=fern-snap
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Fern Linux snapshot engine: btrfs snapshots of @ (fern-snap) + pacman wrapper (fpkg), alpm pre-transaction hook"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
