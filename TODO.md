@@ -295,7 +295,14 @@ UI/architektury, strona WWW (zad. 21). Triboot ZROBIONY (fork `ace2821/triboot`,
 boot na VM jeszcze bez testu — 12f). **12a spike zaliczony
 2026-12-13:** pakiet `fe-installer` w [fern], ISO bootuje
 Cage+FE fullscreen (ekran języka 6 języków), zabicie FE =
-nadzorca restartuje (sonda, `build/vm/iso-fe.png`). Dalej: 12b backend.
+nadzorca restartuje (sonda, `build/vm/iso-fe.png`).
+**12b/12c backend ZROBIONY 2026-12-18:** moduły `installer_backend.rs`,
+`partitioning.rs`, `btrfs_subvolumes.rs`, `fstab_generator.rs`,
+`system_copy.rs`, `user_setup.rs`, `bootloader.rs`, `reboot.rs`; ekran 7
+podpięty do prawdziwych kroków. Test w QEMU na pustym dysku 10 GiB:
+instalacja 7/7 OK (GRUB i Triboot), zainstalowany system bootuje z dysku
+przez UEFI → Trinit → greetd. Dalej: weryfikacja UI w Cage (12a) i pełny
+przebieg klikany.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
@@ -331,8 +338,12 @@ migawka „cofnij cofnięcie”.
 - [x] poprawka martwego `/var/lib/pacman/db.lck` po rollbacku (2026-12-15)
 - [x] pełny `-Syu` e2e (2026-12-16): 8 pakietów, migawka pre-update, rollback
   + reboot przywróciły stan, `/home` nietknięty, brak `db.lck`
-- [ ] boot z dysku po promocji dla GRUB i Triboot (faza 4 bootloadera;
-  plan i bramki: `docs/triboot-faza4-plan.md`)
+- [x] boot z dysku przez OVMF (faza 4a–4g, 2026-12-18): GRUB i Triboot bootują
+  z dysku, migawka readonly, promocja, boot `@failed` i powrót, fault injection
+  na prawdziwym FAT32, pełny ESP (preflight + fail-closed hooka), trigger
+  ≥20 pakietów (oba bloki hooka honorowane). Plan: `docs/triboot-faza4-plan.md`.
+  Wykryte i naprawione: wznowienie promocji z etapu `created`, ścieżki wpisów
+  Triboota (`ESP/loader/entries`)
 - [ ] `fpkg prune`/`fpkg list` nie istnieją (fpkg przekazuje je do pacmana z błędem)
   — decyzja właściciela, czy dodać aliasy do `fern-snap`
 - [ ] FE Installer: backend instalacji z btrfs (quota włączona na partycji
