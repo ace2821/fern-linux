@@ -16,6 +16,8 @@
 #                       build/vm/serial-<disk|kernel>.log)
 #   --stdio             konsola szeregowa na stdio zamiast do pliku
 #   --name NAZWA        nazwa przebiegu (gniazdo monitora, log)
+#   --kill-at WZORZEC   zabij QEMU (-9) gdy w logu serial pojawi się WZORZEC
+#                       (ERE; symulacja power-off w punkcie commitu - 4e)
 #
 # Tryb --disk wymaga OVMF z /usr/share/edk2/x64/ (OVMF_CODE.4m.fd +
 # OVMF_VARS.4m.fd). OVMF_VARS jest kopiowany per przebieg (zmiany NVRAM
@@ -31,6 +33,7 @@ TIMEOUT=300
 SERIAL=""
 STDIO=0
 NAME="disk"
+KILL_AT=""
 OVMF_CODE=/usr/share/edk2/x64/OVMF_CODE.4m.fd
 OVMF_VARS_SRC=/usr/share/edk2/x64/OVMF_VARS.4m.fd
 
@@ -45,6 +48,7 @@ while [ $# -gt 0 ]; do
         --serial) SERIAL="$2"; shift ;;
         --stdio) STDIO=1 ;;
         --name) NAME="$2"; shift ;;
+        --kill-at) KILL_AT="$2"; shift ;;
         -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
         *) echo "nieznana opcja: $1" >&2; exit 2 ;;
     esac
@@ -102,6 +106,12 @@ QPID=$!
 rc=0
 deadline=$((SECONDS + TIMEOUT))
 while kill -0 "$QPID" 2>/dev/null; do
+    if [ -n "$KILL_AT" ] && grep -aqE "$KILL_AT" "$SERIAL" 2>/dev/null; then
+        echo "== kill -9 QEMU: wzorzec '$KILL_AT' w $SERIAL =="
+        kill -9 "$QPID" 2>/dev/null || true
+        rc=137
+        break
+    fi
     if [ "$SECONDS" -ge "$deadline" ]; then
         echo "== Timeout ${TIMEOUT}s - quit przez monitor =="
         python3 - "$MON" <<'PY' || true
@@ -116,7 +126,7 @@ PY
         rc=124
         break
     fi
-    sleep 1
+    if [ -n "$KILL_AT" ]; then sleep 0.05; else sleep 1; fi
 done
 wait "$QPID" 2>/dev/null || true
 

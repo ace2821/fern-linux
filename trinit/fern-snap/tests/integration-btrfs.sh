@@ -329,6 +329,32 @@ echo "OK: operacja mutująca raportuje stan i komendę naprawczą"
 "${SUDO[@]}" rm -f "$MNT/.fern-snap-promote.toml"
 echo "OK: stan przywrócony, dziennik usunięty"
 
+# --- 9b. dziennik na etapie `created`: wznowienie kończy promocję ----------
+# Stan po power-off w promocji: nowy @ istnieje, @failed istnieje, migawka
+# źródłowa istnieje. Wznowienie `promote <id>` musi dokończyć porządki
+# (a nie zgłaszać "niejednoznaczny stan").
+echo "== 9b: wznowienie promocji z etapu created =="
+OUT="$(run_fsnap create --reason manual --description "wznowienie created")"
+echo "$OUT"
+ID3="$(printf '%s' "$OUT" | extract_id)"
+[ -n "$ID3" ] || die "nie udało się sparsować id migawki do wznowienia"
+"${SUDO[@]}" mv "$MNT/@" "$MNT/@failed-20260101T000001-sim"
+"${SUDO[@]}" btrfs subvolume snapshot "$MNT/@snapshots/$ID3" "$MNT/@" >/dev/null
+write_root_file "$MNT/.fern-snap-promote.toml" "id = \"$ID3\""
+printf '%s\n' 'failed_name = "@failed-20260101T000001-sim"' 'stage = "created"' \
+    | "${SUDO[@]}" tee -a "$MNT/.fern-snap-promote.toml" >/dev/null
+if ! OUT="$(run_fsnap promote "$ID3" 2>&1)"; then
+    echo "$OUT"
+    die "wznowienie promocji z etapu created nie powiodło się"
+fi
+echo "$OUT"
+printf '%s' "$OUT" | grep -q "wznawiam niedokończoną promocję" || die "brak komunikatu o wznowieniu"
+if printf '%s' "$OUT" | grep -q "niejednoznaczny stan"; then
+    die "wznowienie zgłosiło niejednoznaczny stan"
+fi
+[ ! -e "$MNT/.fern-snap-promote.toml" ] || die "dziennik nie został usunięty po wznowieniu"
+echo "OK: wznowienie z etapu created kończy promocję"
+
 # --- 10. trwałość wpisów na FAT32 po remount (S-2) -------------------------
 # Odmontowanie i ponowne zamontowanie ESP pokazuje, że wpisy i kopie kernela
 # naprawdę są na FAT, a nie tylko w cache. Pełny test utraty zasilania

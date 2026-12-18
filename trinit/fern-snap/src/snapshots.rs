@@ -1347,7 +1347,10 @@ pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     };
 
     // Etap 1: rename @ → @failed (jeśli jeszcze nie przeniesiono).
-    if at_path.exists() {
+    // Przy wznowieniu po etapie Created oba katalogi istnieją legalnie
+    // (nowy @ + zachowany @failed) — wtedy NIE próbujemy rename ponownie.
+    let rename_done = matches!(journal.stage, PromoteStage::Renamed | PromoteStage::Created);
+    if at_path.exists() && !rename_done {
         if failed_path.exists() {
             return Err(ExecError::new(
                 "promocja: rename @",
@@ -1367,7 +1370,7 @@ pub fn cmd_promote(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
         }
         journal.stage = PromoteStage::Renamed;
         journal.write(&top)?;
-    } else if !failed_path.exists() {
+    } else if !at_path.exists() && !failed_path.exists() {
         return Err(ExecError::new(
             "promocja",
             format!(
