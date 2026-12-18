@@ -157,3 +157,29 @@ python3 scripts/qemu/console_probe.py --iso --screenshot build/vm/iso-fe.png \
 - Limitu rozmiaru nie da się zmierzyć bez budowy; poprzednie ISO 1,69 GB przy
   limicie 2,7 GB, a zmiany raczej zmniejszają obraz (Calamares + Qt out,
   triboot/fern-snap ~1 MB in).
+
+## 7. Weryfikacja w QEMU (2026-12-18, wykonana)
+
+ISO `build/vm/fern-linux-2026.12.18-x86_64.iso`, 1 625 948 160 B (1,6 GiB),
+pakiety w live: `fe-installer 0.1.0-13`, `trinit 0.1.0-3`.
+
+- **Cage + FE**: `cage -s -- /usr/local/bin/fe-kiosk --inner`,
+  `fe-installer` jako root; jedno wyjście DRM (`card0-Virtual-1`,
+  bez `vkms`).
+- **Brak ucięcia UI przy 1280x800**: pełne okno, wszystkie przyciski języka
+  oraz „Pomoc/Przejrzyj/Wstecz/Dalej" (`build/vm/iso-fe-final.png`).
+- **Squashfs / dysk-ofiara**: FE widzi `/run/archiso/bootmnt/fern/x86_64/airootfs.sfs`,
+  nośnik jako `sr0`, dysk-ofiarę jako `vda` (bez `fd0`).
+- **Sieć**: `nmcli` listuje `ens3` connected; „Źródła pakietów" bez ✗.
+- **tty2**: root shell; **restart FE**: `pkill -x fe-installer` → nadzorca
+  przywraca kiosk po ~4 s.
+- **Instalacja CLI** na pusty obraz 20 GiB: GRUB (profil terminal i labwc)
+  oraz Triboot (labwc) — 7/7 kroków, boot przez OVMF do greetd/tuigreet,
+  bez usera `live`, root zablokowany, `/etc/fern.toml` i qgroup na celu OK;
+  ESP 1 GiB dla Triboota, 512 MiB dla GRUB.
+- **Nadpisania `/etc/fern/services`**: zweryfikowane w live drugim `trinitd`
+  z `--override-dir` → wersja z `/etc` wygrywa w całości.
+- **Poweroff**: `trictl poweroff` kończy QEMU kodem 0.
+
+Pozostało: pełny przebieg instalacji klikany przez GUI (sendkey) oraz test
+Wi-Fi na maszynie z kartą.
