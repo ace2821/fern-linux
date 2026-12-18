@@ -25,7 +25,9 @@ mod user_setup;
 
 use gtk4::prelude::*;
 use gtk4::{glib, Application, ApplicationWindow, Button, CheckButton, CssProvider, Label};
-use installer_backend::{Bootloader, InstallEvent, InstallPlan, UserPlan};
+use installer_backend::{
+    de_default_login, Bootloader, InstallEvent, InstallPlan, LoginMode, UserPlan,
+};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -211,6 +213,19 @@ fn desktop_packages(de: &str) -> Vec<String> {
     };
     packages.iter().map(|pkg| pkg.to_string()).collect()
 }
+
+/// Opcje ekranu „Dodatkowe Programy”: (klucz i18n, nazwa pakietu Archa,
+/// domyślnie zaznaczone). Tylko pakiety z oficjalnych repozytoriów
+/// (bez multilib, np. steam wymagałby włączenia multilib w pacman.conf).
+const EXTRA_PACKAGES: [(&str, &str, bool); 7] = [
+    ("extra_firefox", "firefox", true),
+    ("extra_libreoffice", "libreoffice-fresh", true),
+    ("extra_vlc", "vlc", false),
+    ("extra_gimp", "gimp", false),
+    ("extra_git", "git", false),
+    ("extra_htop", "htop", false),
+    ("extra_neovim", "neovim", false),
+];
 
 ///(Tłumaczenia minimalne na potrzeby szkieletu; pełny zestaw tekstów
 /// dokładamy ze specyfikacją UI. Klucze: tytuł, przyciski, nagłówki,
@@ -411,6 +426,38 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Es => "GIMP (editor de imágenes)",
             Lang::Ru => "GIMP (графический редактор)",
             Lang::Tr => "GIMP (görüntü düzenleyici)",
+        },
+        (_, "extra_git") => match lang {
+            Lang::Pl => "Git (kontrola wersji)",
+            Lang::En => "Git (version control)",
+            Lang::De => "Git (Versionsverwaltung)",
+            Lang::Es => "Git (control de versiones)",
+            Lang::Ru => "Git (контроль версий)",
+            Lang::Tr => "Git (sürüm kontrolü)",
+        },
+        (_, "extra_htop") => match lang {
+            Lang::Pl => "htop (monitor procesów)",
+            Lang::En => "htop (process monitor)",
+            Lang::De => "htop (Prozessmonitor)",
+            Lang::Es => "htop (monitor de procesos)",
+            Lang::Ru => "htop (монитор процессов)",
+            Lang::Tr => "htop (süreç izleyici)",
+        },
+        (_, "extra_neovim") => match lang {
+            Lang::Pl => "Neovim (edytor tekstu)",
+            Lang::En => "Neovim (text editor)",
+            Lang::De => "Neovim (Texteditor)",
+            Lang::Es => "Neovim (editor de texto)",
+            Lang::Ru => "Neovim (текстовый редактор)",
+            Lang::Tr => "Neovim (metin düzenleyici)",
+        },
+        (_, "extras_note") => match lang {
+            Lang::Pl => "Programy instalują się po środowisku graficznym. Wymagają połączenia z siecią; błąd pobierania nie przerywa instalacji systemu.",
+            Lang::En => "Programs are installed after the desktop environment. They need a network connection; a download error does not abort the system installation.",
+            Lang::De => "Die Programme werden nach der Desktop-Umgebung installiert. Sie benötigen eine Netzwerkverbindung; ein Downloadfehler bricht die Systeminstallation nicht ab.",
+            Lang::Es => "Los programas se instalan después del entorno de escritorio. Requieren conexión de red; un error de descarga no interrumpe la instalación del sistema.",
+            Lang::Ru => "Программы устанавливаются после графического окружения. Нужна сеть; ошибка загрузки не прерывает установку системы.",
+            Lang::Tr => "Programlar masaüstü ortamından sonra kurulur. Ağ bağlantısı gerekir; indirme hatası sistem kurulumunu durdurmaz.",
         },
         (_, "ethernet_connected") => match lang {
             Lang::Pl => "Połączono przez Ethernet: {}",
@@ -1074,6 +1121,63 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Только терминал, без графического окружения — работает и офлайн.",
             Lang::Tr => "Yalnızca terminal, grafik ortam yok — çevrimdışı da çalışır.",
         },
+        // --- logowanie (ekran Środowisko) ---
+        (_, "login_title") => match lang {
+            Lang::Pl => "Logowanie",
+            Lang::En => "Login",
+            Lang::De => "Anmeldung",
+            Lang::Es => "Inicio de sesión",
+            Lang::Ru => "Вход в систему",
+            Lang::Tr => "Oturum açma",
+        },
+        (_, "login_autologin") => match lang {
+            Lang::Pl => "Autologin do pulpitu (bez ekranu logowania)",
+            Lang::En => "Autologin to desktop (no login screen)",
+            Lang::De => "Autologin zum Desktop (ohne Anmeldebildschirm)",
+            Lang::Es => "Inicio automático (sin pantalla de acceso)",
+            Lang::Ru => "Автовход в рабочий стол (без экрана входа)",
+            Lang::Tr => "Masaüstüne otomatik giriş (oturum ekranı yok)",
+        },
+        (_, "login_prompt") => match lang {
+            Lang::Pl => "Prompt logowania (greetd + tuigreet)",
+            Lang::En => "Login prompt (greetd + tuigreet)",
+            Lang::De => "Anmeldeeingabe (greetd + tuigreet)",
+            Lang::Es => "Petición de acceso (greetd + tuigreet)",
+            Lang::Ru => "Приглашение входа (greetd + tuigreet)",
+            Lang::Tr => "Oturum istemi (greetd + tuigreet)",
+        },
+        (_, "login_greeter") => match lang {
+            Lang::Pl => "Greeter środowiska ({})",
+            Lang::En => "Desktop greeter ({})",
+            Lang::De => "Desktop-Greeter ({})",
+            Lang::Es => "Greeter del escritorio ({})",
+            Lang::Ru => "Гритер окружения ({})",
+            Lang::Tr => "Masaüstü greeter ({})",
+        },
+        (_, "login_default_greeter") => match lang {
+            Lang::Pl => "Domyślny greeter tego środowiska: {}. Wybór powyżej go nadpisuje.",
+            Lang::En => "Default greeter for this desktop: {}. The choice above overrides it.",
+            Lang::De => "Standard-Greeter dieser Umgebung: {}. Die Auswahl oben überschreibt ihn.",
+            Lang::Es => "Greeter predeterminado de este entorno: {}. La elección de arriba lo sustituye.",
+            Lang::Ru => "Гритер по умолчанию для этого окружения: {}. Выбор выше его переопределяет.",
+            Lang::Tr => "Bu ortamın varsayılan greeter'ı: {}. Yukarıdaki seçim onu geçersiz kılar.",
+        },
+        (_, "login_no_greeter") => match lang {
+            Lang::Pl => "To środowisko nie ma własnego greetera — domyślnie greetd/tuigreet.",
+            Lang::En => "This desktop has no own greeter — greetd/tuigreet by default.",
+            Lang::De => "Diese Umgebung hat keinen eigenen Greeter — standardmäßig greetd/tuigreet.",
+            Lang::Es => "Este entorno no tiene greeter propio: greetd/tuigreet por defecto.",
+            Lang::Ru => "У этого окружения нет своего гритера — по умолчанию greetd/tuigreet.",
+            Lang::Tr => "Bu ortamın kendi greeter'ı yok — varsayılan greetd/tuigreet.",
+        },
+        (_, "login_terminal_note") => match lang {
+            Lang::Pl => "Terminal: logowanie tekstowe (getty) na tty1.",
+            Lang::En => "Terminal: text login (getty) on tty1.",
+            Lang::De => "Terminal: Textanmeldung (getty) auf tty1.",
+            Lang::Es => "Terminal: acceso de texto (getty) en tty1.",
+            Lang::Ru => "Терминал: текстовый вход (getty) на tty1.",
+            Lang::Tr => "Terminal: tty1 üzerinde metin girişi (getty).",
+        },
         // --- podsumowanie / bootloader ---
         (_, "summary_k_language") => match lang {
             Lang::Pl => "Język",
@@ -1130,6 +1234,62 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Es => "Cargador de arranque",
             Lang::Ru => "Загрузчик",
             Lang::Tr => "Önyükleyici",
+        },
+        (_, "summary_k_login") => match lang {
+            Lang::Pl => "Logowanie",
+            Lang::En => "Login",
+            Lang::De => "Anmeldung",
+            Lang::Es => "Inicio de sesión",
+            Lang::Ru => "Вход",
+            Lang::Tr => "Oturum açma",
+        },
+        (_, "summary_k_packages") => match lang {
+            Lang::Pl => "Dodatkowe programy",
+            Lang::En => "Additional programs",
+            Lang::De => "Zusätzliche Programme",
+            Lang::Es => "Programas adicionales",
+            Lang::Ru => "Дополнительные программы",
+            Lang::Tr => "Ek programlar",
+        },
+        (_, "login_mode_autologin") => match lang {
+            Lang::Pl => "Autologin (bez ekranu logowania)",
+            Lang::En => "Autologin (no login screen)",
+            Lang::De => "Autologin (ohne Anmeldebildschirm)",
+            Lang::Es => "Inicio automático (sin pantalla de acceso)",
+            Lang::Ru => "Автовход (без экрана входа)",
+            Lang::Tr => "Otomatik giriş (oturum ekranı yok)",
+        },
+        (_, "login_mode_prompt") => match lang {
+            Lang::Pl => "Prompt logowania (greetd + tuigreet)",
+            Lang::En => "Login prompt (greetd + tuigreet)",
+            Lang::De => "Anmeldeeingabe (greetd + tuigreet)",
+            Lang::Es => "Petición de acceso (greetd + tuigreet)",
+            Lang::Ru => "Приглашение входа (greetd + tuigreet)",
+            Lang::Tr => "Oturum istemi (greetd + tuigreet)",
+        },
+        (_, "login_mode_greeter") => match lang {
+            Lang::Pl => "Greeter środowiska ({})",
+            Lang::En => "Desktop greeter ({})",
+            Lang::De => "Desktop-Greeter ({})",
+            Lang::Es => "Greeter del escritorio ({})",
+            Lang::Ru => "Гритер окружения ({})",
+            Lang::Tr => "Masaüstü greeter ({})",
+        },
+        (_, "login_mode_terminal") => match lang {
+            Lang::Pl => "Konsola tekstowa (getty)",
+            Lang::En => "Text console (getty)",
+            Lang::De => "Textkonsole (getty)",
+            Lang::Es => "Consola de texto (getty)",
+            Lang::Ru => "Текстовая консоль (getty)",
+            Lang::Tr => "Metin konsolu (getty)",
+        },
+        (_, "summary_packages_none") => match lang {
+            Lang::Pl => "brak",
+            Lang::En => "none",
+            Lang::De => "keine",
+            Lang::Es => "ninguno",
+            Lang::Ru => "нет",
+            Lang::Tr => "yok",
         },
         (_, "summary_disk_none") => match lang {
             Lang::Pl => "nie wybrano",
@@ -1440,6 +1600,8 @@ struct AppState {
     buttons: RefCell<Vec<(Button, &'static str)>>,
     /// Checkboxy strony „Dodatkowe Programy” (etykieta do retranslacji).
     checks: RefCell<Vec<(CheckButton, &'static str)>>,
+    /// Checkboxy ekranu „Dodatkowe Programy”: przycisk + nazwa pakietu.
+    extra_checks: RefCell<Vec<(CheckButton, &'static str)>>,
     /// Przyciski wyboru języka na ekranie powitalnym (do podświetlenia
     /// aktualnie wybranego języka klasą `suggested-action`).
     lang_buttons: RefCell<Vec<(Button, Lang)>>,
@@ -1483,6 +1645,16 @@ struct AppState {
     /// Wybrane środowisko graficzne (`labwc`, `gnome`, …) i bootloader.
     selected_de: RefCell<String>,
     selected_bootloader: RefCell<String>,
+    /// Radio sposobu logowania (ekran Środowisko): przycisk + klucz i18n.
+    login_radios: RefCell<Vec<(CheckButton, &'static str)>>,
+    /// Radio greetera środowiska (dynamiczna etykieta, ukrywane bez greetera).
+    de_greeter_radio: RefCell<Option<CheckButton>>,
+    /// Kontener sekcji „Logowanie” (wrażliwość w profilu terminal).
+    login_box: RefCell<Option<gtk4::Box>>,
+    /// Podpowiedź pod sekcją „Logowanie” (domyślny greeter DE / terminal).
+    login_hint: RefCell<Option<Label>>,
+    /// Wybrany sposób logowania.
+    selected_login: RefCell<LoginMode>,
     /// Podgląd pulpitu wybranego środowiska (ekran Środowisko): obrazek
     /// z wbudowanych bajtów PNG + etykieta z krótkim opisem DE.
     de_preview_image: RefCell<Option<gtk4::DrawingArea>>,
@@ -1587,6 +1759,7 @@ impl AppState {
         self.refresh_user_widgets();
         self.refresh_install_labels();
         self.refresh_de_preview();
+        self.refresh_login_options();
         if let Some(title) = self.page_title.borrow().clone() {
             title.set_text(t(lang, PAGE_TITLE_KEYS[self.page.get()]));
         }
@@ -1750,8 +1923,83 @@ impl AppState {
             area.queue_draw();
         }
         if let Some(label) = self.de_preview_label.borrow().clone() {
-            label.set_text(t(self.lang.get(), de_desc_key(&value)));
+            let lang = self.lang.get();
+            let mut text = t(lang, de_desc_key(&value)).to_string();
+            // Opis DE mówi też, który greeter jest dla niego domyślny.
+            if let Some(mode) = de_default_login(&value) {
+                text.push('\n');
+                text.push_str(&fill1(
+                    t(lang, "login_default_greeter"),
+                    mode.greeter_name(),
+                ));
+            }
+            label.set_text(&text);
         }
+    }
+
+    /// Sekcja „Logowanie”: pokazuje radio greetera tylko dla DE, który go
+    /// ma (SDDM/GDM/LightDM), chowa je i wraca do autologinu po zmianie DE,
+    /// a w profilu terminal blokuje wybór (tam jest getty).
+    fn refresh_login_options(&self) {
+        let lang = self.lang.get();
+        let desktop = self.selected_de.borrow().clone();
+        let own = de_default_login(&desktop);
+        let terminal = desktop == "terminal";
+
+        if let Some(radio) = self.de_greeter_radio.borrow().clone() {
+            match own {
+                Some(mode) if !terminal => {
+                    radio.set_visible(true);
+                    set_check_text(
+                        &radio,
+                        &fill1(t(lang, "login_greeter"), mode.greeter_name()),
+                    );
+                    if *self.selected_login.borrow() == mode {
+                        radio.set_active(true);
+                    } else if self.selected_login.borrow().is_display_manager() {
+                        // Greeter innego środowiska nie pasuje do tego DE.
+                        *self.selected_login.borrow_mut() = LoginMode::Autologin;
+                        if let Some((first, _)) = self.login_radios.borrow().first() {
+                            first.set_active(true);
+                        }
+                    }
+                }
+                _ => {
+                    radio.set_visible(false);
+                    if self.selected_login.borrow().is_display_manager() {
+                        *self.selected_login.borrow_mut() = LoginMode::Autologin;
+                        if let Some((first, _)) = self.login_radios.borrow().first() {
+                            first.set_active(true);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(hint) = self.login_hint.borrow().clone() {
+            let text = if terminal {
+                t(lang, "login_terminal_note").to_string()
+            } else {
+                match own {
+                    Some(mode) => fill1(t(lang, "login_default_greeter"), mode.greeter_name()),
+                    None => t(lang, "login_no_greeter").to_string(),
+                }
+            };
+            hint.set_text(&text);
+        }
+        if let Some(login_box) = self.login_box.borrow().clone() {
+            login_box.set_sensitive(!terminal);
+        }
+    }
+
+    /// Wybrane na ekranie „Dodatkowe Programy” nazwy pakietów.
+    fn selected_extra_packages(&self) -> Vec<String> {
+        self.extra_checks
+            .borrow()
+            .iter()
+            .filter(|(check, _)| check.is_active())
+            .map(|(_, package)| package.to_string())
+            .collect()
     }
 
     /// Aktualizacja etykiety przycisku pokaż/ukryj hasło po retranslacji
@@ -1990,7 +2238,15 @@ impl AppState {
                 fullname
             }
         };
-        let de_name = de_display_name(lang, &self.selected_de.borrow());
+        let desktop = self.selected_de.borrow().clone();
+        let de_name = de_display_name(lang, &desktop);
+        let login_mode_text = login_summary_text(lang, &desktop, *self.selected_login.borrow());
+        let extra_packages = self.selected_extra_packages();
+        let extras_text = if extra_packages.is_empty() {
+            t(lang, "summary_packages_none").to_string()
+        } else {
+            extra_packages.join(", ")
+        };
         let bootloader = self.selected_bootloader.borrow().clone();
         let lines = [
             format!("{}: {}", t(lang, "summary_k_language"), lang.label()),
@@ -2003,6 +2259,8 @@ impl AppState {
             format!("{}: {}", t(lang, "summary_k_mode"), t(lang, mode_key)),
             format!("{}: {login_text}", t(lang, "summary_k_user")),
             format!("{}: {de_name}", t(lang, "summary_k_de")),
+            format!("{}: {login_mode_text}", t(lang, "summary_k_login")),
+            format!("{}: {extras_text}", t(lang, "summary_k_packages")),
             format!("{}: {bootloader}", t(lang, "summary_k_bootloader")),
         ];
         if let Some(label) = self.summary_label.borrow().clone() {
@@ -2089,6 +2347,8 @@ impl AppState {
             keymap: lang.keymap().to_string(),
             timezone: "UTC".to_string(),
             packages: desktop_packages(&desktop),
+            login: *self.selected_login.borrow(),
+            additional_packages: self.selected_extra_packages(),
             desktop,
             source_squashfs: PathBuf::from(LIVE_SQUASHFS),
             mountpoint: PathBuf::from("/mnt/fe"),
@@ -3233,6 +3493,18 @@ fn de_display_name(lang: Lang, value: &str) -> &'static str {
     t(lang, key)
 }
 
+/// Tekst sposobu logowania do podsumowania (terminal nie ma greetera).
+fn login_summary_text(lang: Lang, desktop: &str, mode: LoginMode) -> String {
+    if desktop == "terminal" {
+        return t(lang, "login_mode_terminal").to_string();
+    }
+    match mode {
+        LoginMode::Autologin => t(lang, "login_mode_autologin").to_string(),
+        LoginMode::Prompt => t(lang, "login_mode_prompt").to_string(),
+        greeter => fill1(t(lang, "login_mode_greeter"), greeter.greeter_name()),
+    }
+}
+
 /// Klucz krótkiego opisu środowiska pod podglądem (ekran Środowisko).
 fn de_desc_key(value: &str) -> &'static str {
     match value {
@@ -3699,6 +3971,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         labels: RefCell::new(Vec::new()),
         buttons: RefCell::new(Vec::new()),
         checks: RefCell::new(Vec::new()),
+        extra_checks: RefCell::new(Vec::new()),
         lang_buttons: RefCell::new(Vec::new()),
         sidebar_steps: RefCell::new(Vec::new()),
         page_title: RefCell::new(None),
@@ -3723,6 +3996,11 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         manual_mode_radio: RefCell::new(None),
         selected_de: RefCell::new("labwc".to_string()),
         selected_bootloader: RefCell::new("GRUB".to_string()),
+        login_radios: RefCell::new(Vec::new()),
+        de_greeter_radio: RefCell::new(None),
+        login_box: RefCell::new(None),
+        login_hint: RefCell::new(None),
+        selected_login: RefCell::new(LoginMode::Autologin),
         de_preview_image: RefCell::new(None),
         de_preview_pixbuf: Rc::new(RefCell::new(None)),
         de_preview_label: RefCell::new(None),
@@ -4124,19 +4402,15 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     net_box.append(&make_log_panel(&state, 110));
     stack.add_named(&net_box, Some("network"));
 
-    // --- ekran: Dodatkowe Programy (szkielet UI, bez backendu) ---
-    // Lista przykładowych pakietów do zaznaczenia; instalacja pakietów
-    // dojdzie w kolejnych podetapach (LLM), tu tylko wygląd checkboxów.
+    // --- ekran: Dodatkowe Programy (realne pakiety z oficjalnych repo) ---
+    // Zaznaczenia trafiają do InstallPlan (additional_packages) i są
+    // instalowane w chroocie po pakietach DE; błąd pobierania nie
+    // przerywa instalacji systemu.
     let extras_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(12)
         .build();
-    for (key, active) in [
-        ("extra_firefox", true),
-        ("extra_libreoffice", true),
-        ("extra_vlc", false),
-        ("extra_gimp", false),
-    ] {
+    for (key, package, active) in EXTRA_PACKAGES {
         // Zawijana etykieta: „LibreOffice (pakiet biurowy)” itd. nie mogą
         // podnosić minimalnej szerokości stosu powyżej kolumny głównej.
         let text = Label::builder()
@@ -4152,8 +4426,25 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
             .halign(gtk4::Align::Start)
             .build();
         state.checks.borrow_mut().push((check.clone(), key));
+        state
+            .extra_checks
+            .borrow_mut()
+            .push((check.clone(), package));
         extras_box.append(&check);
     }
+    let extras_note = Label::builder()
+        .label(t(Lang::Pl, "extras_note"))
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(70)
+        .build();
+    extras_note.add_css_class("note");
+    state
+        .labels
+        .borrow_mut()
+        .push((extras_note.clone(), "extras_note"));
+    extras_box.append(&extras_note);
     stack.add_named(&extras_box, Some("extras"));
 
     // --- ekran: Partycjonowanie (dyski z lsblk + tryb wymazywania) ---
@@ -4338,12 +4629,105 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
                     *st.selected_de.borrow_mut() = value.to_string();
                     st.refresh_install_labels();
                     st.refresh_de_preview();
+                    st.refresh_login_options();
                 }
             });
         }
         state.radios.borrow_mut().push((radio.clone(), key));
         de_radios_box.append(&radio);
     }
+
+    // --- wybór sposobu logowania (zależny od wybranego DE) ---
+    let login_title = Label::builder()
+        .label(t(Lang::Pl, "login_title"))
+        .halign(gtk4::Align::Start)
+        .margin_top(10)
+        .build();
+    login_title.add_css_class("panel-title");
+    state
+        .labels
+        .borrow_mut()
+        .push((login_title.clone(), "login_title"));
+    de_radios_box.append(&login_title);
+
+    let login_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    *state.login_box.borrow_mut() = Some(login_box.clone());
+    let mut login_leader: Option<CheckButton> = None;
+    for (mode, key) in [
+        (LoginMode::Autologin, "login_autologin"),
+        (LoginMode::Prompt, "login_prompt"),
+    ] {
+        let text = Label::builder()
+            .label(t(Lang::Pl, key))
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(40)
+            .build();
+        let radio = CheckButton::builder()
+            .child(&text)
+            .active(mode == LoginMode::Autologin)
+            .halign(gtk4::Align::Start)
+            .build();
+        match &login_leader {
+            Some(leader) => radio.set_group(Some(leader)),
+            None => login_leader = Some(radio.clone()),
+        }
+        {
+            let st = Rc::clone(&state);
+            radio.connect_toggled(move |btn| {
+                if btn.is_active() {
+                    *st.selected_login.borrow_mut() = mode;
+                }
+            });
+        }
+        state.login_radios.borrow_mut().push((radio.clone(), key));
+        login_box.append(&radio);
+    }
+    // Greeter środowiska: etykieta dynamiczna (SDDM/GDM/LightDM wg DE),
+    // widoczny tylko dla profili, które go dostarczają.
+    let greeter_text = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(40)
+        .build();
+    let greeter_radio = CheckButton::builder()
+        .child(&greeter_text)
+        .halign(gtk4::Align::Start)
+        .visible(false)
+        .build();
+    if let Some(leader) = &login_leader {
+        greeter_radio.set_group(Some(leader));
+    }
+    {
+        let st = Rc::clone(&state);
+        greeter_radio.connect_toggled(move |btn| {
+            if !btn.is_active() {
+                return;
+            }
+            let desktop = st.selected_de.borrow().clone();
+            if let Some(mode) = de_default_login(&desktop) {
+                *st.selected_login.borrow_mut() = mode;
+            }
+        });
+    }
+    *state.de_greeter_radio.borrow_mut() = Some(greeter_radio.clone());
+    login_box.append(&greeter_radio);
+    de_radios_box.append(&login_box);
+
+    let login_hint = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(40)
+        .build();
+    login_hint.add_css_class("note");
+    *state.login_hint.borrow_mut() = Some(login_hint.clone());
+    de_radios_box.append(&login_hint);
     de_box.append(&de_radios_box);
 
     // Panel podglądu: ramka (biała, zielona ramka w CSS) + obrazek DE
@@ -4383,6 +4767,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     preview_box.append(&de_desc_label);
     de_box.append(&preview_box);
     state.refresh_de_preview();
+    state.refresh_login_options();
     stack.add_named(&de_box, Some("de"));
 
     // --- ekran: Użytkownik (formularz GtkGrid + walidacja na żywo) ---
@@ -4875,6 +5260,8 @@ struct CliOptions {
     keymap: String,
     timezone: String,
     desktop: String,
+    login_mode: LoginMode,
+    additional_packages: Vec<String>,
     source_squashfs: PathBuf,
     mountpoint: PathBuf,
     log_path: Option<PathBuf>,
@@ -4904,6 +5291,8 @@ fn print_cli_help() {
            --keymap <mapa>         (domyślnie us)\n\
            --timezone <strefa>     (domyślnie UTC)\n\
            --desktop <profil>      labwc|terminal|gnome|kde|xfce|cinnamon|hyprland|niri\n\
+           --login <tryb>          autologin|prompt|sddm|gdm|lightdm (domyślnie autologin)\n\
+           --packages \"a,b\"       dodatkowe programy (np. \"firefox,git\")\n\
            --source-squashfs <plik>  (domyślnie {LIVE_SQUASHFS})\n\
            --mountpoint <katalog>  (domyślnie /mnt/fe)\n\
            --log <plik>            (domyślnie {LIVE_LOG})\n\
@@ -4930,6 +5319,8 @@ fn parse_cli(args: &[String]) -> std::result::Result<CliOptions, String> {
         keymap: "us".to_string(),
         timezone: "UTC".to_string(),
         desktop: "labwc".to_string(),
+        login_mode: LoginMode::Autologin,
+        additional_packages: Vec::new(),
         source_squashfs: PathBuf::from(LIVE_SQUASHFS),
         mountpoint: PathBuf::from("/mnt/fe"),
         log_path: None,
@@ -4961,6 +5352,16 @@ fn parse_cli(args: &[String]) -> std::result::Result<CliOptions, String> {
             "--keymap" => options.keymap = value("--keymap")?,
             "--timezone" => options.timezone = value("--timezone")?,
             "--desktop" => options.desktop = value("--desktop")?,
+            "--login" => {
+                let raw = value("--login")?;
+                options.login_mode = LoginMode::parse(&raw).ok_or_else(|| {
+                    format!("--login: nieznana wartość {raw} (autologin|prompt|sddm|gdm|lightdm)")
+                })?;
+            }
+            "--packages" => {
+                options.additional_packages =
+                    installer_backend::parse_package_list(&value("--packages")?)?;
+            }
             "--source-squashfs" => {
                 options.source_squashfs = PathBuf::from(value("--source-squashfs")?)
             }
@@ -5015,6 +5416,8 @@ fn run_cli(args: &[String]) -> i32 {
         timezone: options.timezone,
         desktop: options.desktop.clone(),
         packages: desktop_packages(&options.desktop),
+        login: options.login_mode,
+        additional_packages: options.additional_packages,
         source_squashfs: options.source_squashfs,
         mountpoint: options.mountpoint,
         log_path: options.log_path.unwrap_or_else(|| PathBuf::from(LIVE_LOG)),
@@ -5131,5 +5534,46 @@ mod tests {
         assert!(connectivity_ok("limited"));
         assert!(!connectivity_ok("none"));
         assert!(!connectivity_ok(""));
+    }
+
+    #[test]
+    fn cli_login_and_packages() {
+        let args: Vec<String> = [
+            "--install-to",
+            "/dev/vdb",
+            "--desktop",
+            "kde",
+            "--login",
+            "sddm",
+            "--packages",
+            "firefox, git,firefox",
+        ]
+        .iter()
+        .map(|value| value.to_string())
+        .collect();
+        let options = parse_cli(&args).unwrap();
+        assert_eq!(options.login_mode, LoginMode::Sddm);
+        assert_eq!(options.additional_packages, vec!["firefox", "git"]);
+    }
+
+    #[test]
+    fn cli_rejects_bad_login_and_package() {
+        let args: Vec<String> = ["--install-to", "/dev/vdb", "--login", "root"]
+            .iter()
+            .map(|value| value.to_string())
+            .collect();
+        assert!(parse_cli(&args).is_err());
+        let args: Vec<String> = ["--install-to", "/dev/vdb", "--packages", "zły pakiet"]
+            .iter()
+            .map(|value| value.to_string())
+            .collect();
+        assert!(parse_cli(&args).is_err());
+    }
+
+    #[test]
+    fn login_summary_matches_mode() {
+        assert!(login_summary_text(Lang::Pl, "labwc", LoginMode::Autologin).contains("Autologin"));
+        assert!(login_summary_text(Lang::Pl, "kde", LoginMode::Sddm).contains("SDDM"));
+        assert!(login_summary_text(Lang::Pl, "terminal", LoginMode::Autologin).contains("getty"));
     }
 }

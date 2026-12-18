@@ -3,15 +3,103 @@
 //! sudo dla grupy wheel. Wszystko w chroocie na zamontowanym celu.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::installer_backend::BackendError;
-use crate::installer_backend::{Ctx, InstallPlan, Result};
+use crate::installer_backend::{Ctx, InstallPlan, LoginMode, Result};
 use crate::system_copy::{chroot_capture, chroot_run, chroot_run_with_input, mount_chroot};
 
 /// Grupy sesji użytkownika (kopia users.conf Calamaresa + seat dla seatd).
 /// Grupy nieistniejące w celu są pomijane (log).
 pub const USER_GROUPS: [&str; 5] = ["wheel", "seat", "video", "input", "audio"];
+
+/// Użytkownik greetera greetd (istnieje w systemie live i w celu).
+const GREETER_USER: &str = "greeter";
+
+/// Usługa greetd zapisywana jako nadpisanie, gdy w systemie docelowym
+/// brakuje pliku bazowego (spójna z `services/system/greetd.toml`, bez
+/// guardu na `/run/archiso` — w zainstalowanym systemie go nie ma).
+const GREETD_SERVICE: &str = "# FE Installer: greetd na tty1 (ekran logowania).\n\
+[Unit]\n\
+Description = \"Ekran logowania greetd\"\n\
+After = [\"dbus.service\", \"udev-trigger.service\", \"seatd.service\"]\n\
+Requires = [\"seatd.service\"]\n\
+\n\
+[Service]\n\
+Type = \"simple\"\n\
+ExecStart = \"/usr/bin/greetd\"\n\
+Tty = \"/dev/tty1\"\n\
+Restart = \"on-failure\"\n\
+RestartSec = 1\n\
+\n\
+[Install]\n\
+WantedBy = [\"multi-user.target\"]\n";
+
+/// Komenda sesji użytkownika dla profilu DE (uruchamiana przez greetd
+/// albo tuigreet). labwc/domyślny profil Fern startuje przez
+/// `trinit --user` (menedżer sesji + usługi użytkownika); pozostałe
+/// środowiska uruchamiają własny start sesji.
+pub fn session_command(desktop: &str) -> &'static str {
+    // Ścieżki bezwzględne: sesja greetd ma ograniczone PATH.
+    match desktop {
+        "gnome" => "dbus-run-session /usr/bin/gnome-session",
+        "kde" => "dbus-run-session /usr/bin/startplasma-wayland",
+        "xfce" => "dbus-run-session /usr/bin/startxfce4",
+        "cinnamon" => "dbus-run-session /usr/bin/cinnamon-session",
+        "hyprland" => "dbus-run-session /usr/bin/Hyprland",
+        "niri" => "dbus-run-session /usr/bin/niri-session",
+        _ => "/usr/bin/trinit --user",
+    }
+}
+
+/// Komenda greetera tuigreet uruchamiająca sesję `session`.
+pub fn tuigreet_command(session: &str) -> String {
+    format!(
+        "tuigreet --time --remember --debug /tmp/tuigreet.log \
+         --env WLR_RENDERER_ALLOW_SOFTWARE=1 --cmd \"{session}\""
+    )
+}
+
+/// Zawartość `/etc/greetd/config.toml` dla wybranego sposobu logowania.
+///
+/// - autologin: `[initial_session]` z komendą sesji DE (bez promptu),
+/// - prompt: `[default_session]` z tuigreet,
+/// - greeter środowiska: konfiguracja promptu jako fallback (greetd
+///   zostaje wyłączony dopiero, gdy pakiet greetera jest realnie w celu).
+pub fn greetd_config(login: &str, desktop: &str, mode: LoginMode) -> String {
+    let session = session_command(desktop);
+    // Cudzysłowy w komendzie sesji muszą być escapowane w TOML-u
+    // (`--cmd \"…\"`), inaczej greetd nie sparsuje configu.
+    let greeter = tuigreet_command(session).replace('"', "\\\"");
+    let default_session = format!(
+        "[default_session]\n\
+         command = \"{greeter}\"\n\
+         user = \"{GREETER_USER}\"\n"
+    );
+    match mode {
+        // Autologin: initial_session startuje od razu (bez promptu);
+        // default_session to zapas na wypadek wylogowania się użytkownika
+        // (bez niego greetd nie ma czego uruchomić po zakończeniu sesji).
+        LoginMode::Autologin => format!(
+            "# Wygenerowane przez FE Installer: autologin do pulpitu.\n\
+             [terminal]\n\
+             vt = 1\n\
+             \n\
+             [initial_session]\n\
+             command = \"{session}\"\n\
+             user = \"{login}\"\n\
+             \n\
+             {default_session}"
+        ),
+        _ => format!(
+            "# Wygenerowane przez FE Installer: greetd + tuigreet.\n\
+             [terminal]\n\
+             vt = 1\n\
+             \n\
+             {default_session}"
+        ),
+    }
+}
 
 /// Usługa getty dla profilu „tylko terminal” (bez greetd).
 const GETTY_SERVICE: &str = "# FE Installer: konsola tekstowa na tty1 (profil terminal).\n\
@@ -48,6 +136,9 @@ pub fn configure(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     set_passwords(ctx, plan)?;
     write_sudoers(ctx, plan)?;
     apply_desktop_services(ctx, plan)?;
+    if plan.desktop != "terminal" {
+        write_greetd_config(ctx, plan)?;
+    }
 
     // Bindy chrootowe (/proc, /sys, /dev, /run) zostają do końca instalacji:
     // pacman, mkinitcpio i GRUB działają w chroocie. Odmontowanie robi
@@ -228,7 +319,6 @@ fn write_sudoers(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
 }
 
 /// Profil „tylko terminal”: bez greetd, getty na tty1.
-/// Profil graficzny: bez zmian (greetd + tuigreet po usunięciu autologinu live).
 fn apply_desktop_services(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     if plan.desktop != "terminal" {
         return Ok(());
@@ -236,14 +326,184 @@ fn apply_desktop_services(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     let target = &plan.mountpoint;
     let services = target.join("etc/fern/services");
     fs::create_dir_all(&services)?;
-    // greetd wyłączony przez zmianę nazwy pliku bazowego (trinit czyta *.toml).
-    let greetd = target.join("usr/lib/fern/services/greetd.toml");
-    if greetd.exists() {
-        fs::rename(&greetd, greetd.with_extension("toml.disabled"))?;
-        ctx.log("Terminal: greetd wyłączony (.toml.disabled)");
-    }
+    disable_greetd(ctx, target)?;
     fs::write(services.join("getty-tty1.toml"), GETTY_SERVICE)?;
     ctx.log("Terminal: getty na tty1 włączone");
+    Ok(())
+}
+
+/// Zapis `/etc/greetd/config.toml` wg wybranego sposobu logowania
+/// (autologin/prompt; greeter DE dostaje prompt jako fallback).
+fn write_greetd_config(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+    let path = plan.mountpoint.join("etc/greetd/config.toml");
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(
+        &path,
+        greetd_config(&plan.user.login, &plan.desktop, plan.login),
+    )?;
+    ctx.log(&format!(
+        "Logowanie: {} (greetd config: {})",
+        plan.login.label(),
+        path.display()
+    ));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Wybór greetera: greetd (autologin/prompt) albo display manager DE
+// ---------------------------------------------------------------------------
+
+fn base_service(target: &Path, name: &str) -> PathBuf {
+    target
+        .join("usr/lib/fern/services")
+        .join(format!("{name}.toml"))
+}
+
+fn override_service(target: &Path, name: &str) -> PathBuf {
+    target
+        .join("etc/fern/services")
+        .join(format!("{name}.toml"))
+}
+
+/// Wyłączenie greetd: plik bazowy i ewentualne nadpisanie tracą
+/// rozszerzenie `.toml` (trinit czyta tylko `*.toml`).
+fn disable_greetd(ctx: &Ctx, target: &Path) -> Result<()> {
+    for path in [
+        base_service(target, "greetd"),
+        override_service(target, "greetd"),
+    ] {
+        if path.exists() {
+            let disabled = path.with_extension("toml.disabled");
+            fs::rename(&path, &disabled)?;
+            ctx.log(&format!("greetd: wyłączony ({})", disabled.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Włączenie greetd: przywrócenie pliku bazowego, a gdy go brak (np. ISO
+/// nie instaluje greetd.toml) — nadpisanie w `/etc/fern/services`.
+fn enable_greetd(ctx: &Ctx, target: &Path) -> Result<()> {
+    let base = base_service(target, "greetd");
+    let base_disabled = base.with_extension("toml.disabled");
+    if !base.exists() && base_disabled.exists() {
+        fs::rename(&base_disabled, &base)?;
+        ctx.log("greetd: włączony (przywrócony plik bazowy)");
+    }
+    let over = override_service(target, "greetd");
+    let over_disabled = over.with_extension("toml.disabled");
+    if base.exists() {
+        // Plik bazowy wystarcza; nadpisania z poprzednich przebiegów precz.
+        for path in [&over, &over_disabled] {
+            if path.exists() {
+                fs::remove_file(path)?;
+            }
+        }
+        return Ok(());
+    }
+    if !over.exists() {
+        let text = if over_disabled.exists() {
+            fs::read_to_string(&over_disabled)?
+        } else {
+            GREETD_SERVICE.to_string()
+        };
+        if let Some(parent) = over.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&over, text)?;
+        if over_disabled.exists() {
+            fs::remove_file(&over_disabled)?;
+        }
+        ctx.log("greetd: włączony (nadpisanie /etc/fern/services/greetd.toml)");
+    }
+    Ok(())
+}
+
+/// Usługa trinit dla greetera środowiska (tty1, po seatd/dbus).
+fn dm_service(description: &str, binary: &str) -> String {
+    format!(
+        "# FE Installer: greeter środowiska ({description}) zamiast greetd.\n\
+         # tty1 należy do tego greetera (greetd i getty są wyłączone).\n\
+         [Unit]\n\
+         Description = \"{description}\"\n\
+         After = [\"dbus.service\", \"udev-trigger.service\", \"seatd.service\"]\n\
+         Requires = [\"seatd.service\"]\n\
+         \n\
+         [Service]\n\
+         Type = \"simple\"\n\
+         ExecStart = \"/usr/bin/{binary}\"\n\
+         Tty = \"/dev/tty1\"\n\
+         Restart = \"on-failure\"\n\
+         RestartSec = 1\n\
+         \n\
+         [Install]\n\
+         WantedBy = [\"multi-user.target\"]\n"
+    )
+}
+
+/// Domknięcie logowania po instalacji pakietów DE: dokładnie jeden
+/// greeter (greetd albo SDDM/GDM/LightDM) i tty1 tylko dla niego.
+/// Greeter środowiska tylko wtedy, gdy jego program jest realnie w celu;
+/// inaczej zostaje greetd + tuigreet (czytelne ostrzeżenie w logu).
+pub fn finalize_login(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+    let target = &plan.mountpoint;
+
+    if plan.desktop == "terminal" {
+        // Konsola tekstowa: getty z configure zostaje, greeters precz.
+        disable_greetd(ctx, target)?;
+        for name in ["sddm", "gdm", "lightdm"] {
+            let path = override_service(target, name);
+            if path.exists() {
+                fs::remove_file(&path)?;
+            }
+        }
+        return Ok(());
+    }
+
+    // Graficzne logowanie: tty1 nie może należeć do getty.
+    let getty = override_service(target, "getty-tty1");
+    if getty.exists() {
+        fs::remove_file(&getty)?;
+        ctx.log("getty-tty1: usunięty (tty1 dla greetera)");
+    }
+    // Najpierw usuwamy wszystkie usługi greeterów DE z poprzednich przebiegów.
+    for name in ["sddm", "gdm", "lightdm"] {
+        let path = override_service(target, name);
+        if path.exists() {
+            fs::remove_file(&path)?;
+            ctx.log(&format!("Usługa {name}: usunięta"));
+        }
+    }
+
+    let Some(binary) = plan.login.dm_binary() else {
+        enable_greetd(ctx, target)?;
+        return Ok(());
+    };
+
+    if target.join("usr/bin").join(binary).exists() {
+        disable_greetd(ctx, target)?;
+        let (name, description) = match plan.login {
+            LoginMode::Sddm => ("sddm", "SDDM (greeter KDE Plasma)"),
+            LoginMode::Gdm => ("gdm", "GDM (greeter GNOME)"),
+            _ => ("lightdm", "LightDM (greeter XFCE)"),
+        };
+        let path = override_service(target, name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, dm_service(description, binary))?;
+        ctx.log(&format!(
+            "Greeter środowiska: {name} na tty1 (greetd wyłączony)"
+        ));
+    } else {
+        ctx.log(&format!(
+            "UWAGA: brak /usr/bin/{binary} w profilu DE {} — zostawiam greetd + tuigreet",
+            plan.desktop
+        ));
+        enable_greetd(ctx, target)?;
+    }
     Ok(())
 }
 
@@ -273,5 +533,142 @@ mod tests {
         for group in ["wheel", "seat", "video", "input", "audio"] {
             assert!(USER_GROUPS.contains(&group));
         }
+    }
+
+    #[test]
+    fn autologin_config_starts_user_session_first() {
+        let text = greetd_config("jan", "labwc", LoginMode::Autologin);
+        assert!(text.contains("[initial_session]"));
+        assert!(text.contains("command = \"/usr/bin/trinit --user\""));
+        assert!(text.contains("user = \"jan\""));
+        // initial_session jest przed default_session: przy boocie nie ma promptu.
+        let initial = text.find("[initial_session]").unwrap();
+        let default = text.find("[default_session]").unwrap();
+        assert!(initial < default, "{text}");
+        // Zapas po wylogowaniu: greeter, ale nie przed sesją użytkownika.
+        assert!(text[default..].contains("tuigreet"), "{text}");
+    }
+
+    #[test]
+    fn prompt_config_uses_tuigreet_with_session() {
+        let text = greetd_config("jan", "labwc", LoginMode::Prompt);
+        assert!(text.contains("[default_session]"));
+        assert!(text.contains("tuigreet"));
+        // W TOML-u cudzysłowy wewnętrzne są escapowane.
+        assert!(text.contains("--cmd \\\"/usr/bin/trinit --user\\\""));
+        assert!(text.contains("user = \"greeter\""));
+        assert!(!text.contains("[initial_session]"), "{text}");
+    }
+
+    #[test]
+    fn session_commands_match_desktop() {
+        assert_eq!(session_command("labwc"), "/usr/bin/trinit --user");
+        assert_eq!(
+            session_command("gnome"),
+            "dbus-run-session /usr/bin/gnome-session"
+        );
+        assert_eq!(
+            session_command("kde"),
+            "dbus-run-session /usr/bin/startplasma-wayland"
+        );
+        assert_eq!(
+            session_command("xfce"),
+            "dbus-run-session /usr/bin/startxfce4"
+        );
+        let gnome = greetd_config("jan", "gnome", LoginMode::Prompt);
+        assert!(gnome.contains("/usr/bin/gnome-session"), "{gnome}");
+        let kde = greetd_config("jan", "kde", LoginMode::Autologin);
+        assert!(kde.contains("/usr/bin/startplasma-wayland"), "{kde}");
+    }
+
+    #[test]
+    fn display_manager_mode_falls_back_to_prompt_config() {
+        for mode in [LoginMode::Sddm, LoginMode::Gdm, LoginMode::Lightdm] {
+            let text = greetd_config("jan", "kde", mode);
+            assert!(text.contains("tuigreet"), "{text}");
+            assert!(!text.contains("[initial_session]"), "{text}");
+        }
+    }
+
+    #[test]
+    fn generated_configs_have_escaped_quotes() {
+        // Każda linia `command = "…"` musi być poprawnym stringiem TOML:
+        // bez nieescapowanych cudzysłowów wewnątrz.
+        for desktop in ["labwc", "gnome", "kde", "xfce", "niri"] {
+            for mode in LoginMode::ALL {
+                let text = greetd_config("jan", desktop, mode);
+                for line in text.lines().filter(|line| line.starts_with("command = ")) {
+                    let value = line.trim_start_matches("command = ");
+                    assert!(value.starts_with('"') && value.ends_with('"'), "{line}");
+                    let inner = &value[1..value.len() - 1];
+                    assert!(!inner.replace("\\\"", "").contains('"'), "{line}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn dm_service_takes_tty1() {
+        let text = dm_service("SDDM (greeter KDE Plasma)", "sddm");
+        assert!(text.contains("ExecStart = \"/usr/bin/sddm\""));
+        assert!(text.contains("Tty = \"/dev/tty1\""));
+        assert!(text.contains("WantedBy = [\"multi-user.target\"]"));
+    }
+
+    #[test]
+    fn finalize_login_keeps_single_greeter() {
+        let dir = crate::installer_backend::temp_dir_for_tests("finalize-login");
+        let target = dir.join("target");
+        fs::create_dir_all(target.join("usr/lib/fern/services")).unwrap();
+        fs::create_dir_all(target.join("etc/fern/services")).unwrap();
+        fs::create_dir_all(target.join("usr/bin")).unwrap();
+        fs::write(target.join("usr/lib/fern/services/greetd.toml"), "[Unit]\n").unwrap();
+        fs::write(target.join("etc/fern/services/getty-tty1.toml"), "[Unit]\n").unwrap();
+
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ctx = Ctx::new(None, cancel, None, false, true);
+        let mut plan = InstallPlan {
+            target_disk: std::path::PathBuf::from("/dev/vdb"),
+            bootloader: crate::installer_backend::Bootloader::Grub,
+            user: crate::installer_backend::UserPlan {
+                login: "jan".to_string(),
+                ..crate::installer_backend::UserPlan::default()
+            },
+            hostname: "fern-linux".to_string(),
+            locale: "pl_PL.UTF-8".to_string(),
+            keymap: "pl".to_string(),
+            timezone: "UTC".to_string(),
+            desktop: "kde".to_string(),
+            packages: Vec::new(),
+            login: LoginMode::Sddm,
+            additional_packages: Vec::new(),
+            source_squashfs: std::path::PathBuf::from("/srv/airootfs.sfs"),
+            mountpoint: target.clone(),
+            log_path: std::path::PathBuf::from("/tmp/fe.log"),
+            triboot_efi_source: std::path::PathBuf::from("/usr/share/triboot/tribootx64.efi"),
+            test_mode: true,
+            reboot_after: false,
+        };
+
+        // Brak SDDM w celu: zostaje greetd, getty z tty1 usunięty.
+        finalize_login(&ctx, &plan).unwrap();
+        assert!(target.join("usr/lib/fern/services/greetd.toml").exists());
+        assert!(!target.join("etc/fern/services/getty-tty1.toml").exists());
+        assert!(!target.join("etc/fern/services/sddm.toml").exists());
+
+        // SDDM jest: greetd wyłączony, SDDM przejmuje tty1.
+        fs::write(target.join("usr/bin/sddm"), "").unwrap();
+        finalize_login(&ctx, &plan).unwrap();
+        assert!(!target.join("usr/lib/fern/services/greetd.toml").exists());
+        let sddm = fs::read_to_string(target.join("etc/fern/services/sddm.toml")).unwrap();
+        assert!(sddm.contains("Tty = \"/dev/tty1\""));
+
+        // Powrót do autologinu: SDDM usunięty, greetd przywrócony.
+        plan.login = LoginMode::Autologin;
+        finalize_login(&ctx, &plan).unwrap();
+        assert!(target.join("usr/lib/fern/services/greetd.toml").exists());
+        assert!(!target.join("etc/fern/services/sddm.toml").exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

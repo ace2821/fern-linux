@@ -255,22 +255,9 @@ pub fn chroot_run_with_input(
     Ok(())
 }
 
-/// Instalacja pakietów DE w chroocie (prawdziwy chroot, nie pacman --root).
-/// Pusta lista = środowisko jest już w squashfs (labwc/terminal) → no-op.
-pub fn install_desktop_packages(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
-    if plan.packages.is_empty() {
-        ctx.log(&format!(
-            "Pakiety DE: brak dodatkowych dla profilu {} (jest w ISO)",
-            plan.desktop
-        ));
-        return Ok(());
-    }
-    let target = &plan.mountpoint;
-    ctx.log(&format!(
-        "Pakiety DE do instalacji w chroocie: {}",
-        plan.packages.join(" ")
-    ));
-
+/// Przygotowanie pacmana w chroocie: resolv.conf, mirrorlist, keyring
+/// i synchronizacja baz (`-Sy`). Wymaga sieci (preflight to sprawdza).
+fn prepare_pacman(ctx: &Ctx, target: &Path) -> Result<()> {
     // resolv.conf: w celu bywa wiszącym symlinkiem; NM nadpisze po starcie.
     let resolv = fs::read("/etc/resolv.conf").unwrap_or_default();
     let target_resolv = target.join("etc/resolv.conf");
@@ -295,9 +282,58 @@ pub fn install_desktop_packages(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     chroot_run(ctx, target, "pacman-key", &["--populate", "archlinux"])?;
     chroot_run(ctx, target, "pacman", &["-Sy", "--noconfirm"])
         .map_err(|error| error.into_reversible())?;
-    let mut args: Vec<&str> = vec!["-S", "--noconfirm", "--needed"];
-    args.extend(plan.packages.iter().map(String::as_str));
-    chroot_run(ctx, target, "pacman", &args).map_err(|error| error.into_reversible())?;
+    Ok(())
+}
+
+/// Instalacja pakietów DE i dodatkowych programów w chroocie (prawdziwy
+/// chroot, nie pacman --root). Puste obie listy = środowisko jest już
+/// w squashfs (labwc/terminal) → no-op.
+///
+/// Pakiety DE są wymagane (błąd odwracalny). Dodatkowe programy są
+/// opcjonalne: błąd (sieć/repozytorium/pakiet) trafia do logu z czytelnym
+/// komunikatem i NIE przerywa instalacji systemu bazowego.
+pub fn install_desktop_packages(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+    if plan.packages.is_empty() && plan.additional_packages.is_empty() {
+        ctx.log(&format!(
+            "Pakiety DE: brak dodatkowych dla profilu {} (jest w ISO)",
+            plan.desktop
+        ));
+        return Ok(());
+    }
+    let target = &plan.mountpoint;
+    prepare_pacman(ctx, target)?;
+
+    if !plan.packages.is_empty() {
+        ctx.log(&format!(
+            "Pakiety DE do instalacji w chroocie: {}",
+            plan.packages.join(" ")
+        ));
+        let mut args: Vec<&str> = vec!["-S", "--noconfirm", "--needed"];
+        args.extend(plan.packages.iter().map(String::as_str));
+        chroot_run(ctx, target, "pacman", &args).map_err(|error| error.into_reversible())?;
+    }
+
+    if !plan.additional_packages.is_empty() {
+        ctx.log(&format!(
+            "Dodatkowe programy do instalacji w chroocie: {}",
+            plan.additional_packages.join(" ")
+        ));
+        let mut args: Vec<&str> = vec!["-S", "--noconfirm", "--needed"];
+        args.extend(plan.additional_packages.iter().map(String::as_str));
+        match chroot_run(ctx, target, "pacman", &args) {
+            Ok(()) => ctx.log(&format!(
+                "Dodatkowe programy: zainstalowane ({})",
+                plan.additional_packages.join(" ")
+            )),
+            // Odwracalne: system bazowy jest gotowy, pakiety można doinstalować
+            // później (wymaga sieci). Nie przerywamy instalacji.
+            Err(error) => ctx.log(&format!(
+                "UWAGA: nie udało się zainstalować dodatkowych programów ({}): {error}. \
+                 System bazowy jest gotowy — doinstaluj je później poleceniem pacman -S.",
+                plan.additional_packages.join(" ")
+            )),
+        }
+    }
     Ok(())
 }
 

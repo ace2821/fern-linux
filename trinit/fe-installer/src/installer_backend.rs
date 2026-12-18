@@ -166,6 +166,167 @@ impl fmt::Debug for UserPlan {
     }
 }
 
+/// Sposób logowania do pulpitu po instalacji.
+///
+/// Domyślnie autologin: greetd uruchamia sesję użytkownika przez
+/// `[initial_session]`, bez ekranu logowania. Alternatywy to prompt
+/// greetd + tuigreet albo greeter środowiska (SDDM/GDM/LightDM), jeśli
+/// dany profil DE go dostarcza.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoginMode {
+    /// Autologin do pulpitu (greetd `[initial_session]`) — domyślnie.
+    #[default]
+    Autologin,
+    /// Ekran logowania greetd + tuigreet.
+    Prompt,
+    /// Greeter środowiska: SDDM (KDE Plasma).
+    Sddm,
+    /// Greeter środowiska: GDM (GNOME).
+    Gdm,
+    /// Greeter środowiska: LightDM (XFCE).
+    Lightdm,
+}
+
+impl LoginMode {
+    pub const ALL: [LoginMode; 5] = [
+        LoginMode::Autologin,
+        LoginMode::Prompt,
+        LoginMode::Sddm,
+        LoginMode::Gdm,
+        LoginMode::Lightdm,
+    ];
+
+    /// Wartość CLI (`--login …`) i zapis w dzienniku.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LoginMode::Autologin => "autologin",
+            LoginMode::Prompt => "prompt",
+            LoginMode::Sddm => "sddm",
+            LoginMode::Gdm => "gdm",
+            LoginMode::Lightdm => "lightdm",
+        }
+    }
+
+    /// Odczyt wartości `--login`; `None` dla nieznanej.
+    pub fn parse(value: &str) -> Option<LoginMode> {
+        LoginMode::ALL
+            .into_iter()
+            .find(|mode| mode.as_str() == value)
+    }
+
+    /// Czy to greeter środowiska (display manager) zamiast greetd.
+    pub fn is_display_manager(self) -> bool {
+        matches!(self, LoginMode::Sddm | LoginMode::Gdm | LoginMode::Lightdm)
+    }
+
+    /// Nazwa greetera do UI/podsumowania (`greetd`, `SDDM`, `GDM`, `LightDM`).
+    pub fn greeter_name(self) -> &'static str {
+        match self {
+            LoginMode::Autologin | LoginMode::Prompt => "greetd",
+            LoginMode::Sddm => "SDDM",
+            LoginMode::Gdm => "GDM",
+            LoginMode::Lightdm => "LightDM",
+        }
+    }
+
+    /// Program display managera w systemie docelowym (`None` dla greetd).
+    pub fn dm_binary(self) -> Option<&'static str> {
+        match self {
+            LoginMode::Sddm => Some("sddm"),
+            LoginMode::Gdm => Some("gdm"),
+            LoginMode::Lightdm => Some("lightdm"),
+            _ => None,
+        }
+    }
+
+    /// Krótki opis do dziennika instalacji.
+    pub fn label(self) -> &'static str {
+        match self {
+            LoginMode::Autologin => "autologin do pulpitu (greetd)",
+            LoginMode::Prompt => "prompt logowania (greetd + tuigreet)",
+            LoginMode::Sddm => "greeter środowiska: SDDM",
+            LoginMode::Gdm => "greeter środowiska: GDM",
+            LoginMode::Lightdm => "greeter środowiska: LightDM",
+        }
+    }
+}
+
+impl fmt::Display for LoginMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// Greeter dostarczany przez profil DE (tylko tam, gdzie pakiet jest
+/// realnie częścią środowiska): SDDM dla KDE, GDM dla GNOME, LightDM
+/// dla XFCE. Pozostałe profile nie mają własnego greetera.
+pub fn de_default_login(desktop: &str) -> Option<LoginMode> {
+    match desktop {
+        "kde" => Some(LoginMode::Sddm),
+        "gnome" => Some(LoginMode::Gdm),
+        "xfce" => Some(LoginMode::Lightdm),
+        _ => None,
+    }
+}
+
+/// Walidacja zgodności wyboru logowania z profilem DE: greeter środowiska
+/// tylko wtedy, gdy jego pakiet jest w profilu (mapowanie `de_default_login`).
+pub fn validate_login_choice(desktop: &str, login: LoginMode) -> std::result::Result<(), String> {
+    match de_default_login(desktop) {
+        Some(own) if login.is_display_manager() && login != own => Err(format!(
+            "{} nie jest greeterem profilu {desktop} (własny: {})",
+            login.greeter_name(),
+            own.greeter_name()
+        )),
+        None if login.is_display_manager() => Err(format!(
+            "profil {desktop} nie zawiera greetera {}",
+            login.greeter_name()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Nazwa pakietu Archa: małe litery, cyfry i `@ . _ + -`, zaczyna się od
+/// litery albo cyfry (odrzuca m.in. `-` na początku, spacje i `/`).
+pub fn validate_package_name(name: &str) -> std::result::Result<(), String> {
+    if name.is_empty() {
+        return Err("nazwa pakietu jest pusta".to_string());
+    }
+    if name.len() > 128 {
+        return Err(format!("nazwa pakietu {name:?} jest za długa"));
+    }
+    let mut chars = name.chars();
+    let first = chars.next().unwrap_or(' ');
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return Err(format!(
+            "nazwa pakietu {name:?} musi zaczynać się od małej litery albo cyfry"
+        ));
+    }
+    if !chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "@._+-".contains(c)) {
+        return Err(format!(
+            "nazwa pakietu {name:?} może zawierać tylko małe litery, cyfry, @ . _ + -"
+        ));
+    }
+    Ok(())
+}
+
+/// Lista pakietów z CLI (`--packages "firefox,git"`): po przecinku, trim,
+/// bez duplikatów; każda nazwa walidowana.
+pub fn parse_package_list(text: &str) -> std::result::Result<Vec<String>, String> {
+    let mut result: Vec<String> = Vec::new();
+    for raw in text.split(',') {
+        let name = raw.trim();
+        if name.is_empty() {
+            continue;
+        }
+        validate_package_name(name)?;
+        if !result.iter().any(|existing| existing == name) {
+            result.push(name.to_string());
+        }
+    }
+    Ok(result)
+}
+
 /// Bootloader wybrany w GUI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bootloader {
@@ -200,6 +361,11 @@ pub struct InstallPlan {
     pub desktop: String,
     /// Pakiety DE do doinstalowania w chroocie (puste = środowisko z ISO).
     pub packages: Vec<String>,
+    /// Sposób logowania do pulpitu (autologin/prompt greetd albo greeter DE).
+    pub login: LoginMode,
+    /// Dodatkowe programy wybrane w GUI/CLI (instalowane po pakietach DE,
+    /// błąd nie przerywa instalacji systemu bazowego).
+    pub additional_packages: Vec<String>,
     /// Źródło systemu: squashfs z nośnika live.
     pub source_squashfs: PathBuf,
     /// Punkt montowania celu.
@@ -247,6 +413,10 @@ impl InstallPlan {
         }
         if self.locale.trim().is_empty() {
             return Err(BackendError::new("brak locale"));
+        }
+        validate_login_choice(&self.desktop, self.login).map_err(BackendError::new)?;
+        for package in &self.additional_packages {
+            validate_package_name(package).map_err(BackendError::new)?;
         }
         if !self.source_squashfs.is_absolute() {
             return Err(BackendError::new(
@@ -1154,7 +1324,10 @@ pub fn run_install(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
     })?;
 
     run_step(ctx, InstallStep::Desktop, || {
-        crate::system_copy::install_desktop_packages(ctx, plan)
+        crate::system_copy::install_desktop_packages(ctx, plan)?;
+        // Po pakietach DE wiadomo, czy greeter środowiska faktycznie jest
+        // w celu; dopiero teraz domykamy greetd/DM (dokładnie jeden greeter).
+        crate::user_setup::finalize_login(ctx, plan)
     })?;
 
     run_step(ctx, InstallStep::Initramfs, || {
@@ -1206,6 +1379,15 @@ fn log_plan(plan: &InstallPlan, ctx: &Ctx) {
     ctx.log(&format!("Tryb testowy: {}", plan.test_mode));
     ctx.log(&format!("Bootloader: {}", plan.bootloader.label()));
     ctx.log(&format!("Środowisko: {}", plan.desktop));
+    ctx.log(&format!("Logowanie: {}", plan.login.label()));
+    if plan.additional_packages.is_empty() {
+        ctx.log("Dodatkowe programy: brak");
+    } else {
+        ctx.log(&format!(
+            "Dodatkowe programy: {}",
+            plan.additional_packages.join(" ")
+        ));
+    }
     ctx.log(&format!("Użytkownik: {}", plan.user.login));
     ctx.log(&format!("Hostname: {}", plan.hostname));
     ctx.log(&format!(
@@ -1268,11 +1450,11 @@ fn preflight(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
             }
         }
     }
-    if !plan.packages.is_empty() {
+    if !plan.packages.is_empty() || !plan.additional_packages.is_empty() {
         required.push("pacman");
         if !network_available() {
             return Err(BackendError::reversible(
-                "brak połączenia z siecią, a wybrane środowisko wymaga pobrania pakietów",
+                "brak połączenia z siecią, a wybrane środowisko/programy wymagają pobrania pakietów",
             ));
         }
     }
@@ -1460,6 +1642,8 @@ mod tests {
             timezone: "Europe/Warsaw".to_string(),
             desktop: "labwc".to_string(),
             packages: Vec::new(),
+            login: LoginMode::Autologin,
+            additional_packages: Vec::new(),
             source_squashfs: PathBuf::from("/run/archiso/bootmnt/fern/x86_64/airootfs.sfs"),
             mountpoint: PathBuf::from("/mnt/fe"),
             log_path: PathBuf::from("/var/log/fe-installer.log"),
@@ -1477,6 +1661,51 @@ mod tests {
         let mut bad = base;
         bad.hostname = "zła nazwa".to_string();
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn login_mode_parse_roundtrip() {
+        for mode in LoginMode::ALL {
+            assert_eq!(LoginMode::parse(mode.as_str()), Some(mode));
+        }
+        assert_eq!(LoginMode::parse("root"), None);
+        assert_eq!(LoginMode::parse(""), None);
+        assert_eq!(LoginMode::default(), LoginMode::Autologin);
+    }
+
+    #[test]
+    fn login_choice_matches_desktop_profile() {
+        // Greeter środowiska tylko tam, gdzie jest w profilu DE.
+        assert!(validate_login_choice("kde", LoginMode::Sddm).is_ok());
+        assert!(validate_login_choice("gnome", LoginMode::Gdm).is_ok());
+        assert!(validate_login_choice("xfce", LoginMode::Lightdm).is_ok());
+        assert!(validate_login_choice("kde", LoginMode::Gdm).is_err());
+        assert!(validate_login_choice("labwc", LoginMode::Sddm).is_err());
+        // Autologin i prompt działają wszędzie (terminal ignoruje je później).
+        for desktop in ["labwc", "kde", "gnome", "xfce", "terminal"] {
+            assert!(validate_login_choice(desktop, LoginMode::Autologin).is_ok());
+            assert!(validate_login_choice(desktop, LoginMode::Prompt).is_ok());
+        }
+        assert!(validate_login_choice("terminal", LoginMode::Lightdm).is_err());
+        assert_eq!(de_default_login("kde"), Some(LoginMode::Sddm));
+        assert_eq!(de_default_login("labwc"), None);
+    }
+
+    #[test]
+    fn package_list_parsing_and_validation() {
+        assert_eq!(
+            parse_package_list("firefox, git,htop").unwrap(),
+            vec!["firefox", "git", "htop"]
+        );
+        // Duplikaty i puste wpisy są pomijane.
+        assert_eq!(parse_package_list("git,git,, ").unwrap(), vec!["git"]);
+        assert_eq!(parse_package_list("").unwrap(), Vec::<String>::new());
+        assert!(parse_package_list("firefox, zły pakiet").is_err());
+        assert!(parse_package_list("-rf").is_err());
+        assert!(parse_package_list("a/b").is_err());
+        assert!(validate_package_name("libreoffice-fresh").is_ok());
+        assert!(validate_package_name("gtk4").is_ok());
+        assert!(validate_package_name("Firefox").is_err());
     }
 
     #[test]
