@@ -3001,6 +3001,14 @@ fn connectivity_state() -> Result<String, String> {
     }
 }
 
+/// Czy stan connectivity z nmcli oznacza działającą sieć. `full` to
+/// pełny internet; `portal` i `limited` znaczą, że połączenie JEST, ale
+/// check nie potwierdził pełnego dostępu (captive portal, brak serwera
+/// kontrolnego) — w QEMU NAT to normalne, więc nie pokazujemy ✗.
+fn connectivity_ok(state: &str) -> bool {
+    matches!(state, "full" | "portal" | "limited")
+}
+
 /// Linie `nmcli -t -f TYPE,DEVICE,STATE device status` (każda linia to
 /// jedno urządzenie, np. `ethernet:enp0s3:connected`).
 fn device_status_lines() -> Vec<String> {
@@ -3043,12 +3051,50 @@ fn network_summary_text(lang: Lang) -> String {
     }
 }
 
+/// Minimalny sensowny rozmiar dysku instalacyjnego (1 MiB): odsiewa
+/// floppy bez nośnika (`fd0` potrafi zgłosić 4K) i inne szczątki.
+const MIN_DISK_SIZE_BYTES: u64 = 1024 * 1024;
+
+/// Rozmiar z lsblk (`512G`, `4K`, `1.4M`, `0B`) w bajtach. `None`, gdy
+/// formatu nie znamy — wtedy nie odsiewamy urządzenia po rozmiarze.
+fn parse_lsblk_size(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(text.len());
+    let (number, suffix) = text.split_at(split);
+    let value: f64 = number.parse().ok()?;
+    let multiplier: f64 = match suffix.trim() {
+        "" | "B" => 1.0,
+        "K" | "k" => 1024.0,
+        "M" | "m" => 1024.0 * 1024.0,
+        "G" | "g" => 1024.0 * 1024.0 * 1024.0,
+        "T" | "t" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        "P" | "p" => 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((value * multiplier) as u64)
+}
+
+/// Czy urządzenie blokowe jest kandydatem na dysk instalacyjny: nie
+/// floppy (`fd*`) i ma sensowny rozmiar (nie zero/kilka KiB).
+fn is_installable_disk(name: &str, size: &str) -> bool {
+    if name.starts_with("fd") {
+        return false;
+    }
+    match parse_lsblk_size(size) {
+        Some(bytes) => bytes >= MIN_DISK_SIZE_BYTES,
+        None => true,
+    }
+}
+
 /// Lista dysków fizycznych z lsblk. Kolejność kolumn celowo
 /// NAME,SIZE,TYPE,MODEL (model na końcu — może zawierać spacje, np.
 /// „QEMU HARDDISK”, więc reszta linii po trzecim polu to model).
-/// Pomijamy urządzenia wirtualne zram/loop/ram — nie da się na nie
-/// zainstalować systemu. Dysk zawierający `/` lub `/run/archiso/bootmnt`
-/// oznaczamy jako niedostępny (heurystyka po mountpointach poniżej).
+/// Pomijamy urządzenia wirtualne zram/loop/ram i szczątki (floppy,
+/// rozmiar poniżej 1 MiB) — nie da się na nich zainstalować systemu.
+/// Dysk zawierający `/` lub `/run/archiso/bootmnt` oznaczamy jako
+/// niedostępny (heurystyka po mountpointach poniżej).
 fn list_disks() -> Vec<DiskInfo> {
     let Some((true, stdout, _)) =
         command_output("lsblk", &["-d", "-n", "-o", "NAME,SIZE,TYPE,MODEL"])
@@ -3063,6 +3109,9 @@ fn list_disks() -> Vec<DiskInfo> {
         }
         let name = tokens[0];
         if name.starts_with("zram") || name.starts_with("loop") || name.starts_with("ram") {
+            continue;
+        }
+        if !is_installable_disk(name, tokens[1]) {
             continue;
         }
         disks.push(DiskInfo {
@@ -3264,7 +3313,7 @@ fn probing_check(idx: usize, lang: Lang) -> (bool, String) {
             }
         }
         4 => match connectivity_state() {
-            Ok(state) if state == "full" => (true, state),
+            Ok(state) if connectivity_ok(&state) => (true, state),
             Ok(state) => (false, state),
             Err(error) => (false, error),
         },
@@ -3727,10 +3776,11 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .default_width(1280)
         .default_height(800)
         .build();
-    // Pod Cage kompozytor i tak maksymalizuje jedynego klienta —
-    // BEZ fullscreen(): żądanie fullscreen podejrzane o negocjację
-    // rozmiaru większego niż output (w gościu Cage alloc okna rósł
-    // do ~2300 px mimo naturalnej szerokości stacka ~758 px).
+    // Pod Cage kompozytor i tak maksymalizuje jedynego klienta, ale
+    // fullscreen() bez monitora rozciągał okno na WSZYSTKIE wyjścia
+    // (w QEMU dwa heads DRM: bochs 1280x800 + vkms 1024x768 dawało
+    // ~2304 px i ucinało treść z prawej). Dlatego po pokazaniu okna
+    // przypinamy je do PIERWSZEGO monitora (fullscreen_on_monitor).
     // Kluczowe zostaje wyłączenie dekoracji GTK (CSD).
     window.set_decorated(false);
     // Okno główne do transient popupu hasła Wi-Fi (ekran Internet).
@@ -4784,6 +4834,22 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     window.set_child(Some(&root));
     window.present();
 
+    // Kiosk na pierwszym monitorze: fullscreen_on_monitor bierze geometrię
+    // KONKRETNEGO wyjścia zamiast sumy wszystkich heads (drugi monitor
+    // wirtualny w QEMU rozciągał okno i ucinał treść). Bez monitorów
+    // (headless/self-test) zostaje zwykłe okno.
+    if !self_test {
+        if let Some(display) = gtk4::gdk::Display::default() {
+            if let Some(monitor) = display
+                .monitors()
+                .item(0)
+                .and_then(|object| object.downcast::<gtk4::gdk::Monitor>().ok())
+            {
+                window.fullscreen_on_monitor(&monitor);
+            }
+        }
+    }
+
     // Tryb --self-test: po zmapowaniu okna zmierz alokacje wszystkich
     // ekranów (1280×800, 1024×600, 800×600) i zakończ z kodem błędu,
     // gdy coś przekracza granice okna. Bez interakcji użytkownika.
@@ -5029,4 +5095,41 @@ fn main() -> glib::ExitCode {
         }
     }
     app.run_with_args(&gtk_args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rozmiar_lsblk_w_bajtach() {
+        assert_eq!(parse_lsblk_size("512G"), Some(512 * 1024 * 1024 * 1024));
+        assert_eq!(parse_lsblk_size("4K"), Some(4 * 1024));
+        assert_eq!(
+            parse_lsblk_size("1.4M"),
+            Some((1.4 * 1024.0 * 1024.0) as u64)
+        );
+        assert_eq!(parse_lsblk_size("0B"), Some(0));
+        assert_eq!(parse_lsblk_size(""), None);
+        assert_eq!(parse_lsblk_size("abc"), None);
+    }
+
+    #[test]
+    fn floppy_i_pusty_rozmiar_odsiwane() {
+        assert!(!is_installable_disk("fd0", "4K"));
+        assert!(!is_installable_disk("sda", "0B"));
+        assert!(is_installable_disk("sda", "20G"));
+        assert!(is_installable_disk("nvme0n1", "512G"));
+        // Nieznany format rozmiaru nie ukrywa prawdziwego dysku.
+        assert!(is_installable_disk("vdb", "??"));
+    }
+
+    #[test]
+    fn connectivity_limited_portal_jest_ok() {
+        assert!(connectivity_ok("full"));
+        assert!(connectivity_ok("portal"));
+        assert!(connectivity_ok("limited"));
+        assert!(!connectivity_ok("none"));
+        assert!(!connectivity_ok(""));
+    }
 }

@@ -9,6 +9,10 @@
 # `modprobe` bez dopasowania sprzętu kończy się cicho — lista jest
 # bezpieczna na prawdziwym sprzęcie i w QEMU (bochs, virtio, qxl).
 # Każdy błąd ignorujemy: brak GPU nie może zatrzymać bootu.
+#
+# UWAGA: nie dodawaj tu `vkms` (wirtualny sterownik KMS do testów).
+# W QEMU dawał DRUGI head DRM (bochs 1280x800 + vkms 1024x768), okno
+# instalatora rozciągało się na 2304 px i treść była ucinana z prawej.
 
 [Unit]
 Description = "Wczesne moduły grafiki (DRM)"
@@ -17,7 +21,7 @@ Before = ["seatd.service", "greetd.service"]
 
 [Service]
 Type = "oneshot"
-ExecStart = "/bin/bash -c 'for m in bochs virtio_gpu qxl vkms i915 amdgpu nouveau; do /usr/bin/modprobe $m 2>/dev/null || true; done'"
+ExecStart = "/bin/bash -c 'for m in bochs virtio_gpu qxl i915 amdgpu nouveau; do /usr/bin/modprobe $m 2>/dev/null || true; done'"
 RemainAfterExit = true
 
 [Install]
