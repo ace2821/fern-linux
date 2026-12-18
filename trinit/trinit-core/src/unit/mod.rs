@@ -9,6 +9,7 @@ pub mod ini;
 pub mod service;
 pub mod toml_unit;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -55,6 +56,46 @@ impl From<ini::LoadError> for UnitError {
 /// Ścieżki są sortowane, żeby wynik był powtarzalny. Używane przez menedżer
 /// i przez narzędzia diagnostyczne.
 pub fn load_units_in_dir(dir: &Path) -> Result<Vec<service::Unit>, UnitError> {
+    load_units_from_dir(dir)
+}
+
+/// Wczytuje usługi z katalogu bazowego i katalogów nadpisań.
+///
+/// Kolejność katalogów wyznacza priorytet: jednostka o tej samej nazwie
+/// (nazwie pliku) z późniejszego katalogu zastępuje wcześniejszą **w całości**
+/// — to nadpisanie pliku, nie scalanie pól. Jednostki bez odpowiednika
+/// zostają, a jednostki dodane tylko w katalogu nadpisań też są widoczne.
+///
+/// Katalog bazowy musi istnieć. Brak katalogu nadpisań **nie jest błędem**
+/// (administrator nie musi nic nadpisywać), podobnie jak brakujące
+/// podkatalogi.
+pub fn load_units_in_dirs<P: AsRef<Path>>(
+    base: &Path,
+    overrides: &[P],
+) -> Result<Vec<service::Unit>, UnitError> {
+    let mut by_name: BTreeMap<String, service::Unit> = BTreeMap::new();
+
+    // Katalog bazowy: przy duplikatach nazwy wygrywa pierwszy (jak dotąd).
+    for unit in load_units_from_dir(base)? {
+        by_name.entry(unit.name.clone()).or_insert(unit);
+    }
+
+    // Nadpisania po kolei: późniejszy katalog ma głos nad wcześniejszym.
+    for dir in overrides {
+        let dir = dir.as_ref();
+        if !dir.exists() {
+            continue;
+        }
+        for unit in load_units_from_dir(dir)? {
+            by_name.insert(unit.name.clone(), unit);
+        }
+    }
+
+    Ok(by_name.into_values().collect())
+}
+
+/// Wczytuje usługi z jednego katalogu (rekurencyjnie, posortowane ścieżki).
+fn load_units_from_dir(dir: &Path) -> Result<Vec<service::Unit>, UnitError> {
     let mut paths = Vec::new();
     collect_unit_paths(dir, &mut paths)?;
     paths.sort();

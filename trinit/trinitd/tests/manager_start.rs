@@ -19,11 +19,20 @@ fn write_service(dir: &std::path::Path, file: &str, body: &str) {
 }
 
 fn run_manager(dir: &std::path::Path) -> (bool, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_trinitd"))
-        .arg(dir)
-        .arg("--no-control-sock")
-        .output()
-        .expect("nie mogę uruchomić trinitd");
+    run_manager_with_overrides(dir, &[])
+}
+
+/// Uruchamia prawdziwy `trinitd` z dodatkowymi katalogami nadpisań.
+fn run_manager_with_overrides(
+    dir: &std::path::Path,
+    overrides: &[&std::path::Path],
+) -> (bool, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trinitd"));
+    command.arg(dir).arg("--no-control-sock");
+    for override_dir in overrides {
+        command.arg("--override-dir").arg(override_dir);
+    }
+    let output = command.output().expect("nie mogę uruchomić trinitd");
     (
         output.status.success(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -80,6 +89,43 @@ fn usluga_z_badanym_poleceniem_daje_fail() {
     assert!(!ok, "exit != 0 dla /bin/false: {output}");
     assert!(output.contains("[START ] bad.service"));
     assert!(output.contains("[ FAIL ] bad.service"));
+}
+
+#[test]
+fn nadpisanie_z_etc_wygrywa_przy_starcie() {
+    let base = test_dir("nadpisanie-baza");
+    let override_dir = test_dir("nadpisanie-etc");
+    // Wersja systemowa by padła; nadpisanie administratora ma wygrać.
+    write_service(
+        &base,
+        "getty-tty1.toml",
+        "[Unit]\nDescription = \"baza\"\n\n[Service]\nExecStart = \"/bin/false\"\n",
+    );
+    write_service(
+        &override_dir,
+        "getty-tty1.toml",
+        "[Unit]\nDescription = \"nadpisanie\"\n\n[Service]\nExecStart = \"/bin/true\"\n",
+    );
+
+    let (ok, output) = run_manager_with_overrides(&base, &[&override_dir]);
+    assert!(ok, "exit != 0: {output}");
+    assert!(output.contains("[START ] getty-tty1.service"), "{output}");
+    assert!(output.contains("[ KONIEC] getty-tty1.service"), "{output}");
+    assert!(
+        !output.contains("[ FAIL ] getty-tty1.service"),
+        "wersja z bazy nie może wystartować: {output}"
+    );
+}
+
+#[test]
+fn brak_katalogu_nadpisan_przy_starcie_nie_przeszkadza() {
+    let dir = test_dir("brak-nadpisania");
+    write_service(&dir, "a.toml", "[Service]\nExecStart = \"/bin/true\"\n");
+    let missing = dir.join("nie-ma-takiego-katalogu");
+
+    let (ok, output) = run_manager_with_overrides(&dir, &[&missing]);
+    assert!(ok, "exit != 0: {output}");
+    assert!(output.contains("[START ] a.service"), "{output}");
 }
 
 #[test]

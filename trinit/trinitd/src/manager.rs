@@ -127,6 +127,10 @@ impl From<std::io::Error> for ManagerError {
 /// Opcje uruchomienia menedżera.
 #[derive(Debug, Clone, Default)]
 pub struct Options {
+    /// Katalogi nadpisań wczytane po katalogu bazowym. Jednostka o tej samej
+    /// nazwie z późniejszego katalogu zastępuje wcześniejszą w całości.
+    /// Brak katalogu nie jest błędem.
+    pub override_dirs: Vec<PathBuf>,
     /// Gdzie zapisywać logi usług. `None` = katalog tymczasowy procesu.
     pub log_dir: Option<PathBuf>,
     /// Transakcja bootu: startuj tylko usługi podpięte pod ten target
@@ -1942,12 +1946,13 @@ fn format_duration(duration: Duration) -> String {
 
 // ---------------------------------------------------------------- run
 
-/// Uruchamia menedżer na katalogu usług. Blokuje, dopóki wszystkie
-/// uruchomione procesy się nie zakończą (albo nie przyjdzie sygnał).
+/// Uruchamia menedżer na katalogu usług (i katalogach nadpisań z opcji).
+/// Blokuje, dopóki wszystkie uruchomione procesy się nie zakończą
+/// (albo nie przyjdzie sygnał).
 pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
     let started_at = Instant::now();
 
-    let all_units = unit::load_units_in_dir(dir)?;
+    let all_units = unit::load_units_in_dirs(dir, &options.override_dirs)?;
     let units = match &options.target {
         Some(target) => {
             let selected = graph::units_for_target(&all_units, target);

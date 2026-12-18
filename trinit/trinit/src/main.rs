@@ -32,6 +32,9 @@ use signal_hook::iterator::Signals;
 
 /// Katalog usług Fern Linux w docelowym systemie.
 const SERVICES_DIR: &str = "/usr/lib/fern/services";
+/// Nadpisania administratora — mają priorytet nad `SERVICES_DIR`
+/// (jednostka o tej samej nazwie zastępuje wersję systemową w całości).
+const SERVICES_OVERRIDE_DIR: &str = "/etc/fern/services";
 const MANAGER_BIN: &str = "/usr/bin/trinitd";
 const LOG_DIR: &str = "/run/trinit/log";
 const CONTROL_SOCK: &str = "/run/trinit/control.sock";
@@ -212,6 +215,8 @@ fn spawn_manager() -> Result<u32, String> {
     command
         .args([
             SERVICES_DIR,
+            "--override-dir",
+            SERVICES_OVERRIDE_DIR,
             "--target",
             "multi-user.target",
             "--log-dir",

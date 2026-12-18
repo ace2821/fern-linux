@@ -4,7 +4,7 @@
 //! go użyć do testów:
 //!
 //! ```text
-//! trinitd <katalog z usługami> [--log-dir <katalog>] [--target <target>]
+//! trinitd <katalog z usługami> [--override-dir <katalog>]... [--log-dir <katalog>] [--target <target>]
 //! ```
 //!
 //! Menedżer startuje usługi według planu (fala po fali, w fali równolegle)
@@ -24,6 +24,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     let mut dir: Option<PathBuf> = None;
+    let mut override_dirs: Vec<PathBuf> = Vec::new();
     let mut log_dir: Option<PathBuf> = None;
     let mut target: Option<String> = None;
     let mut control_sock: Option<PathBuf> = None;
@@ -48,6 +49,14 @@ fn main() {
                     std::process::exit(2);
                 };
                 control_sock = Some(PathBuf::from(value));
+            }
+            "--override-dir" => {
+                index += 1;
+                let Some(value) = args.get(index) else {
+                    eprintln!("trinitd: `--override-dir` wymaga katalogu");
+                    std::process::exit(2);
+                };
+                override_dirs.push(PathBuf::from(value));
             }
             "--stay-alive" => {
                 stay_alive = true;
@@ -96,6 +105,7 @@ fn main() {
     match manager::run(
         &dir,
         manager::Options {
+            override_dirs,
             log_dir,
             target,
             control_sock,
@@ -122,11 +132,16 @@ fn print_help() {
     );
     println!();
     println!("użycie:");
-    println!("  trinitd <katalog z usługami> [--log-dir <katalog>] [--target <target>]");
+    println!(
+        "  trinitd <katalog z usługami> [--override-dir <katalog>]... [--log-dir <katalog>] [--target <target>]"
+    );
     println!();
     println!("opcje:");
     println!("  --target <target>    startuj tylko transakcję targetu, np.");
     println!("                       multi-user.target (WantedBy + Requires/Wants)");
+    println!("  --override-dir <katalog>  katalog nadpisań (można powtarzać): jednostka");
+    println!("                       o tej samej nazwie zastępuje wersję z wcześniejszego");
+    println!("                       katalogu w całości; brak katalogu nie jest błędem");
     println!(
         "  --control-sock <ścieżka>  gniazdo sterowania (domyślnie: /run/trinit/control.sock)"
     );
