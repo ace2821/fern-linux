@@ -301,8 +301,12 @@ nadzorca restartuje (sonda, `build/vm/iso-fe.png`).
 `system_copy.rs`, `user_setup.rs`, `bootloader.rs`, `reboot.rs`; ekran 7
 podpięty do prawdziwych kroków. Test w QEMU na pustym dysku 10 GiB:
 instalacja 7/7 OK (GRUB i Triboot), zainstalowany system bootuje z dysku
-przez UEFI → Trinit → greetd. Dalej: weryfikacja UI w Cage (12a) i pełny
-przebieg klikany.
+przez UEFI → Trinit → greetd.
+**UI domknięte 2026-12-18:** poprawki z `docs/fe-installer-ui-review.md`
+(responsywność <900 px, zawijanie etykiet, blokady „Dalej", dialog wymazania,
+fokus/fonty) + tryb `--self-test`: 0 przekroczeń na 24 pomiarach
+(1280×800 / 1024×600 / 800×600). Pakiet `fe-installer 0.1.0-11` w [fern].
+Dalej: integracja w profilu ISO i pełny przebieg klikany.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
