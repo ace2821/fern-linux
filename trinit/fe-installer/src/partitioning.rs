@@ -13,10 +13,20 @@ use crate::installer_backend::{
     self, assert_target_safe, command_exists, run, run_with_input, Ctx, InstallPlan, Result,
 };
 
-/// Rozmiar ESP. 512 MiB wystarcza na GRUB/Triboot; dla Triboota (kopie
-/// jądra per migawka) później trzeba będzie więcej — to osobna decyzja
-/// etapu migawek, nie 12b.
+/// Domyślny rozmiar ESP dla GRUB (GRUB czyta btrfs sam, kernel nie musi
+/// leżeć na ESP).
 pub const ESP_SIZE_MIB: u64 = 512;
+
+/// Rozmiar ESP zależny od bootloadera. Triboot (fork systemd-boot) nie ma
+/// sterownika btrfs w firmware, więc na ESP trzyma kopie jądra i initramfs
+/// per migawka — 512 MiB by się zapełniło. Decyzja: 1 GiB dla Triboota
+/// (`docs/decyzje.md`, 2026-12-16).
+pub fn esp_size_mib(bootloader: &installer_backend::Bootloader) -> u64 {
+    match bootloader {
+        installer_backend::Bootloader::Grub => ESP_SIZE_MIB,
+        installer_backend::Bootloader::Triboot => 1024,
+    }
+}
 
 /// Wynik partycjonowania: cały dysk + dwie partycje.
 #[derive(Clone, Debug)]
@@ -53,6 +63,7 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
         installer_backend::describe_disk(disk)
     ));
     let disk_str = path_str(disk)?;
+    let esp_mib = esp_size_mib(&plan.bootloader);
 
     // 1. Wyczyszczenie sygnatur (GPT, MBR, fs, raid...).
     // Obraz-plik w trybie testowym nie jest „całym dyskiem” dla wipefs,
@@ -70,7 +81,7 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
             "sgdisk",
             &[
                 "-n",
-                &format!("1:1MiB:+{ESP_SIZE_MIB}MiB"),
+                &format!("1:1MiB:+{esp_mib}MiB"),
                 "-t",
                 "1:ef00",
                 "-c",
@@ -84,7 +95,7 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
             &["-n", "2:0:0", "-t", "2:8300", "-c", "2:FERNROOT", disk_str],
         )?;
     } else if command_exists("sfdisk") {
-        let script = gpt_script(ESP_SIZE_MIB);
+        let script = gpt_script(esp_mib);
         run_with_input(
             ctx,
             "sfdisk",
@@ -238,5 +249,12 @@ mod tests {
         assert!(script.contains("FERNESP"));
         assert!(script.contains("FERNROOT"));
         assert!(script.contains("C12A7328-F81F-11D2-BA4B-00A0C93EC93B"));
+    }
+
+    #[test]
+    fn esp_wiekszy_dla_triboota() {
+        use crate::installer_backend::Bootloader;
+        assert_eq!(esp_size_mib(&Bootloader::Grub), 512);
+        assert_eq!(esp_size_mib(&Bootloader::Triboot), 1024);
     }
 }

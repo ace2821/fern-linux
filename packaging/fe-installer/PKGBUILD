@@ -5,12 +5,15 @@
 
 pkgname=fe-installer
 pkgver=0.1.0
-pkgrel=11
+pkgrel=12
 pkgdesc="Fern Linux installer (FE Installer, GTK4 + Cage kiosk)"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
 license=('MIT')
-depends=('gtk4' 'networkmanager')
+depends=('gtk4' 'networkmanager' 'btrfs-progs' 'dosfstools'
+         'grub' 'efibootmgr' 'squashfs-tools' 'arch-install-scripts'
+         'mkinitcpio' 'sudo')
+optdepends=('gptfdisk: preferowany sgdisk (fallback: sfdisk z util-linux)')
 makedepends=('cargo' 'rust')
 source=("trinit-$pkgver.tar.gz")
 sha256sums=('SKIP')
