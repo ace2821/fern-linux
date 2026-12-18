@@ -274,7 +274,12 @@ publikacja: `scripts/publish-pkgs.sh`. Poprawki coldplug/drm
 
 ---
 
-## 19. [ ] Klikalny test instalacji przez Calamares (etap 11 ciąg dalszy)
+## 19. [x] Klikalny test Calamares — nieaktualne (2026-12-18)
+
+Calamares usunięty z ISO: instalatorem jest FE Installer (Cage kiosk),
+a jego backend przeszedł test instalacji i bootu z dysku w QEMU.
+
+## 19a. [ ] Klikalny test FE Installera w live ISO (następca zad. 19)
 
 Przejść kreator na pusty `build/vm/install.img`: partycje (erase),
 użytkownik, instalacja, reboot do zainstalowanego systemu.
@@ -305,8 +310,13 @@ przez UEFI → Trinit → greetd.
 **UI domknięte 2026-12-18:** poprawki z `docs/fe-installer-ui-review.md`
 (responsywność <900 px, zawijanie etykiet, blokady „Dalej", dialog wymazania,
 fokus/fonty) + tryb `--self-test`: 0 przekroczeń na 24 pomiarach
-(1280×800 / 1024×600 / 800×600). Pakiet `fe-installer 0.1.0-11` w [fern].
-Dalej: integracja w profilu ISO i pełny przebieg klikany.
+(1280×800 / 1024×600 / 800×600). Pakiet `fe-installer 0.1.0-12` w [fern]
+(ESP 1 GiB dla Triboota + jawne zależności narzędzi).
+**Integracja ISO ZROBIONA 2026-12-18 (bez budowania):** live startuje
+Cage + FE, Calamares usunięty, zależności backendu w `packages.x86_64`,
+walidacja statyczna 160/160 pakietów i 60/60 binarnek ma dostawcę.
+Dalej: zbudować ISO i wykonać pełny przebieg klikany wg
+`docs/iso-integracja.md`.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
