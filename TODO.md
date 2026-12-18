@@ -168,7 +168,10 @@ Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
 8. [x] `stop` całego drzewa + kolejność odwrotna do startu — 5b,
 9. [x] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę — działają (5a),
 10. [x] nadpisania administratora z `/etc/fern/services` mają priorytet nad
-   `/usr/lib/fern/services` (2026-12-18, `--override-dir` w trinitd).
+   `/usr/lib/fern/services` (2026-12-18, `--override-dir` w trinitd),
+11. [x] kanoniczna usługa `mount-fstab` w `services/system/` — bez niej
+   `/home` i pozostałe subwoluminy nie były montowane w zainstalowanym
+   systemie (2026-12-18).
 
 **Jak sprawdzić:** 5 atrap startuje równolegle, jedna pada i wstaje
 ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
@@ -320,8 +323,9 @@ walidacja statyczna 160/160 pakietów i 60/60 binarnek ma dostawcę.
 ISO z FE zbudowane i zweryfikowane 2026-12-18
 (`build/vm/fern-linux-2026.12.18-x86_64.iso`, 1,63 GB): live Cage+FE działa,
 instalacja CLI na pusty dysk (GRUB i Triboot) + boot przez OVMF do greetd,
-ESP 1 GiB przy Triboot. Dalej: pełny przebieg klikany przez GUI wg
-`docs/iso-integracja.md`.
+ESP 1 GiB przy Triboot. Klikany przebieg GUI wykonany 2026-12-18: pełna instalacja przeszła,
+wykrył dwa błędy (brak montowania `/home` z fstab, restart z GUI) — oba
+naprawione; dalej: potwierdzenie na finalnym ISO.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
