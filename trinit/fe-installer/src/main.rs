@@ -19,6 +19,7 @@ mod fstab_generator;
 mod installer_backend;
 mod partitioning;
 mod reboot;
+mod self_test;
 mod system_copy;
 mod user_setup;
 
@@ -75,24 +76,20 @@ fn de_preview_bytes(value: &str) -> &'static [u8] {
     }
 }
 
-/// Obrazek z wbudowanych bajtów PNG (`gdk::Texture::from_bytes`) dla
-/// KWADRATOWYCH grafik (paproć sidebar/nagłówków): przy kwadracie
-/// semantyka `set_pixel_size` jest jednoznaczna (szer.=wys.).
-/// Szerokie obrazy (logo powitalne, previewy DE) idą przez
-/// `drawing_with_pixbuf_cell` (`GtkDrawingArea`), bo `GtkImage`
-/// z paintable o proporcjach 4:1 wychodził poza ekran (pomiar
-/// w gościu Cage: alloc stacka ≈2000, logo ucinane z prawej).
-fn embedded_image(bytes: &'static [u8], width: i32, height: i32) -> Option<gtk4::Image> {
-    let texture = gtk4::gdk::Texture::from_bytes(&glib::Bytes::from_static(bytes)).ok()?;
-    let image = gtk4::Image::from_paintable(Some(&texture));
-    image.set_pixel_size(height);
-    image.set_size_request(width, height);
-    Some(image)
-}
-
-/// Mała kwadratowa paproć Fern (sidebar 40 px, nagłówki stron 28 px).
+/// Mała KWADRATOWA paproć Fern (sidebar 40 px, nagłówki stron 28 px)
+/// z wbudowanych bajtów PNG (`gdk::Texture::from_bytes`).
+/// Tylko `set_pixel_size` (bez sztywnego `set_size_request`): przy
+/// kwadracie semantyka pixel_size jest jednoznaczna, a rozmiar nadal
+/// zależy od skali/DPI motywu. Szerokie obrazy (logo powitalne,
+/// previewy DE) NIGDY tędy — idą przez `drawing_with_pixbuf_cell`
+/// (`GtkDrawingArea`), bo `GtkImage` z paintable o proporcjach 4:1
+/// wychodził poza ekran (pomiar w gościu Cage: alloc stacka ≈2000,
+/// logo ucinane z prawej).
 fn fern_square_image(px: i32) -> Option<gtk4::Image> {
-    embedded_image(FERN_LOGO_PNG, px, px)
+    let texture = gtk4::gdk::Texture::from_bytes(&glib::Bytes::from_static(FERN_LOGO_PNG)).ok()?;
+    let image = gtk4::Image::from_paintable(Some(&texture));
+    image.set_pixel_size(px);
+    Some(image)
 }
 
 /// Dekodowanie PNG z bajtów do Pixbufa (PixbufLoader) — potrzebne,
@@ -811,6 +808,22 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "неизвестная модель",
             Lang::Tr => "bilinmeyen model",
         },
+        (_, "next_need_disk") => match lang {
+            Lang::Pl => "Wybierz dysk, aby przejść dalej.",
+            Lang::En => "Select a disk to continue.",
+            Lang::De => "Wähle einen Datenträger, um fortzufahren.",
+            Lang::Es => "Selecciona un disco para continuar.",
+            Lang::Ru => "Выберите диск, чтобы продолжить.",
+            Lang::Tr => "Devam etmek için bir disk seçin.",
+        },
+        (_, "erase_confirm_title") => match lang {
+            Lang::Pl => "Wymazać dysk «{}»?",
+            Lang::En => "Erase disk «{}»?",
+            Lang::De => "Datenträger «{}» löschen?",
+            Lang::Es => "¿Borrar el disco «{}»?",
+            Lang::Ru => "Стереть диск «{}»?",
+            Lang::Tr => "«{}» diski silinsin mi?",
+        },
         // --- użytkownik ---
         (_, "user_fullname") => match lang {
             Lang::Pl => "Imię i nazwisko",
@@ -827,6 +840,22 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Es => "Nombre de usuario",
             Lang::Ru => "Имя пользователя",
             Lang::Tr => "Kullanıcı adı",
+        },
+        (_, "user_fullname_required") => match lang {
+            Lang::Pl => "Podaj imię i nazwisko, aby przejść dalej.",
+            Lang::En => "Enter your full name to continue.",
+            Lang::De => "Gib deinen Vor- und Nachnamen ein, um fortzufahren.",
+            Lang::Es => "Introduce tu nombre completo para continuar.",
+            Lang::Ru => "Введите имя и фамилию, чтобы продолжить.",
+            Lang::Tr => "Devam etmek için ad ve soyadınızı girin.",
+        },
+        (_, "user_login_invalid") => match lang {
+            Lang::Pl => "Login: małe litery a–z, cyfry, _ i -, musi zaczynać się od litery lub _.",
+            Lang::En => "Username: lowercase a–z, digits, _ and -, must start with a letter or _.",
+            Lang::De => "Benutzername: kleine Buchstaben a–z, Ziffern, _ und -, muss mit Buchstabe oder _ beginnen.",
+            Lang::Es => "Usuario: minúsculas a–z, dígitos, _ y -, debe empezar por letra o _.",
+            Lang::Ru => "Логин: строчные a–z, цифры, _ и -, должен начинаться с буквы или _.",
+            Lang::Tr => "Kullanıcı adı: küçük a–z, rakam, _ ve -, harf veya _ ile başlamalı.",
         },
         (_, "user_password") => match lang {
             Lang::Pl => "Hasło",
@@ -1505,6 +1534,29 @@ struct AppState {
     /// na stronę) i zakończyła się sukcesem (przycisk reboot).
     install_started: Cell<bool>,
     install_succeeded: Cell<bool>,
+    /// Widgety układu globalnego potrzebne do responsywności (<900 px)
+    /// i do trybu `--self-test` (pomiar alokacji): pasek boczny,
+    /// kompaktowy pasek górny w trybie wąskim, stack w przewijanym
+    /// oknie, pasek nawigacji, kolumna główna, logo powitalne/paska
+    /// bocznego oraz ekran DE do przełączania orientacji.
+    sidebar: RefCell<Option<gtk4::Box>>,
+    sidebar_logo: RefCell<Option<gtk4::Image>>,
+    main_box: RefCell<Option<gtk4::Box>>,
+    nav: RefCell<Option<gtk4::Box>>,
+    stack_scroll: RefCell<Option<gtk4::ScrolledWindow>>,
+    narrow_bar: RefCell<Option<gtk4::Box>>,
+    narrow_label: RefCell<Option<Label>>,
+    narrow_progress: RefCell<Option<gtk4::ProgressBar>>,
+    welcome_logo: RefCell<Option<gtk4::DrawingArea>>,
+    de_box: RefCell<Option<gtk4::Box>>,
+    /// Komunikat pod przyciskami nawigacji: dlaczego „Dalej” jest nieaktywny
+    /// (pusty = brak blokady).
+    next_hint: RefCell<Option<Label>>,
+    /// Zatwierdzony dialog wymazania dla bieżącej kombinacji dysk:tryb
+    /// (`/dev/sda:erase`); zmiana dysku albo trybu zeruje potwierdzenie.
+    erase_confirmed: RefCell<Option<String>>,
+    /// Tryb `--self-test`: nie uruchamiać prawdziwej instalacji na ekranie 7.
+    self_test: Cell<bool>,
 }
 
 impl AppState {
@@ -1520,10 +1572,10 @@ impl AppState {
             button.set_label(t(lang, key));
         }
         for (check, key) in self.checks.borrow().iter() {
-            check.set_label(Some(t(lang, key)));
+            set_check_text(check, t(lang, key));
         }
         for (radio, key) in self.radios.borrow().iter() {
-            radio.set_label(Some(t(lang, key)));
+            set_check_text(radio, t(lang, key));
         }
         self.refresh_manual_mode_label();
         self.refresh_language_buttons();
@@ -1544,6 +1596,8 @@ impl AppState {
         } else {
             self.refresh_confirm_label();
         }
+        self.refresh_narrow_bar();
+        self.refresh_next_sensitivity();
     }
 
     /// Etykieta radia trybu ręcznego: nazwa + dopisek o kolejnym etapie.
@@ -1680,7 +1734,7 @@ impl AppState {
     fn refresh_disk_radios(&self) {
         let lang = self.lang.get();
         for (radio, info) in self.disk_options.borrow().iter() {
-            radio.set_label(Some(&disk_label_text(lang, info)));
+            set_check_text(radio, &disk_label_text(lang, info));
         }
     }
 
@@ -1740,6 +1794,7 @@ impl AppState {
         } else {
             label.set_text("");
         }
+        self.refresh_next_sensitivity();
     }
 
     /// Tekst wybranego dysku do podsumowania (odbudowany w bieżącym
@@ -1757,7 +1812,7 @@ impl AppState {
 
     /// Etykieta + wrażliwość checkboxa potwierdzenia wymazania na
     /// podsumowaniu (tylko przy trybie wymazywania; checkbox wyłącznie
-    /// informacyjny — Dalej zawsze aktywny wg specyfikacji zadania).
+    /// informacyjny — właściwym potwierdzeniem jest dialog przed startem).
     fn refresh_confirm_label(&self) {
         let Some(check) = self.confirm_erase_check.borrow().clone() else {
             return;
@@ -1770,6 +1825,144 @@ impl AppState {
             None => t(lang, "summary_confirm_none").to_string(),
         };
         check.set_label(Some(&text));
+    }
+
+    /// Klucz bieżącej kombinacji `dysk:tryb` dla potwierdzenia wymazania
+    /// (dialog na ekranie dysku waży tylko raz na tę kombinację).
+    fn erase_key(&self) -> String {
+        format!(
+            "{}:{}",
+            self.selected_disk.borrow().as_deref().unwrap_or(""),
+            self.partition_mode.borrow()
+        )
+    }
+
+    /// Czy bieżąca kombinacja dysk:tryb została już potwierdzona dialogiem.
+    fn erase_is_confirmed(&self) -> bool {
+        let key = self.erase_key();
+        self.erase_confirmed.borrow().as_deref() == Some(key.as_str())
+    }
+
+    /// Zerowanie potwierdzenia wymazania po zmianie dysku albo trybu.
+    fn reset_erase_confirmation(&self) {
+        *self.erase_confirmed.borrow_mut() = None;
+    }
+
+    /// Powód blokady „Dalej” na bieżącym ekranie (klucz i18n) albo `None`,
+    /// gdy przejście jest dozwolone. Zgodnie z mapą przejść specyfikacji:
+    /// dysk wymaga wybranego dysku, użytkownik poprawnych danych, a
+    /// podsumowanie kompletnego planu instalacji. Puste hasło NIE blokuje
+    /// (polityka właściciela) — ostrzega tylko etykieta walidacji.
+    fn next_block_reason(&self) -> Option<&'static str> {
+        match self.page.get() {
+            2 => {
+                if self.selected_disk.borrow().is_none() {
+                    Some("next_need_disk")
+                } else {
+                    None
+                }
+            }
+            4 => {
+                if self.user_fullname_val.borrow().trim().is_empty() {
+                    Some("user_fullname_required")
+                } else if installer_backend::validate_login(self.user_login_val.borrow().trim())
+                    .is_err()
+                {
+                    Some("user_login_invalid")
+                } else if *self.user_password_val.borrow()
+                    != *self.user_password_repeat_val.borrow()
+                {
+                    Some("user_passwords_mismatch")
+                } else if self.separate_root.get()
+                    && self.user_root_password_val.borrow().is_empty()
+                {
+                    Some("user_root_empty_warn")
+                } else {
+                    None
+                }
+            }
+            6 => {
+                if self.build_install_plan().is_none() {
+                    Some("install_no_plan")
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Włącz/wyłącz „Dalej” wg `next_block_reason` i pokaż powód pod
+    /// przyciskami (nigdy „aktywny po cichu” przy niepoprawnych danych).
+    fn refresh_next_sensitivity(&self) {
+        let page = self.page.get();
+        let reason = self.next_block_reason();
+        if let Some(next) = self.next_button.borrow().clone() {
+            let allowed = page != 7 && page + 1 < PAGES.len() && reason.is_none();
+            next.set_sensitive(allowed);
+        }
+        if let Some(hint) = self.next_hint.borrow().clone() {
+            if page == 7 {
+                hint.set_text("");
+                hint.set_visible(false);
+            } else if let Some(key) = reason {
+                hint.set_text(t(self.lang.get(), key));
+                hint.set_visible(true);
+            } else {
+                hint.set_text("");
+                hint.set_visible(false);
+            }
+        }
+    }
+
+    /// Responsywność (spec 1.1): przy szerokości < 900 px pasek boczny zwija
+    /// się do kompaktowego paska górnego; minimalna szerokość treści jest
+    /// dopasowana do faktycznej kolumny głównej (nigdy nie wymusza
+    /// przepełnienia), a ekran środowiska graficznego przechodzi na układ
+    /// pionowy, gdy podgląd nie mieści się obok listy.
+    fn apply_layout_for_width(&self, width: i32) {
+        if width <= 0 {
+            return;
+        }
+        let narrow = width < 900;
+        if let Some(sidebar) = self.sidebar.borrow().clone() {
+            sidebar.set_visible(!narrow);
+        }
+        if let Some(bar) = self.narrow_bar.borrow().clone() {
+            bar.set_visible(narrow);
+        }
+        // Zewnętrzna szerokość sidebara: width_request 260 + marginesy 16+16.
+        let sidebar_outer = if narrow { 0 } else { 292 };
+        let available = (width - sidebar_outer - 64).max(0);
+        if let Some(scroll) = self.stack_scroll.borrow().clone() {
+            scroll.set_min_content_width(available.clamp(320, 680));
+        }
+        if let Some(de_box) = self.de_box.borrow().clone() {
+            // Poniżej 700 px podgląd 320 px nie mieści się obok listy DE.
+            de_box.set_orientation(if available < 700 {
+                gtk4::Orientation::Vertical
+            } else {
+                gtk4::Orientation::Horizontal
+            });
+        }
+        self.refresh_narrow_bar();
+    }
+
+    /// Treść kompaktowego paska górnego w trybie wąskim (krok + postęp).
+    fn refresh_narrow_bar(&self) {
+        let lang = self.lang.get();
+        let page = self.page.get();
+        let title = if page == 0 {
+            t(lang, "welcome")
+        } else {
+            t(lang, PAGE_TITLE_KEYS[page])
+        };
+        if let Some(label) = self.narrow_label.borrow().clone() {
+            label.set_text(&format!("{} / {}: {title}", page + 1, PAGES.len()));
+        }
+        if let Some(progress) = self.narrow_progress.borrow().clone() {
+            progress.set_fraction((page + 1) as f64 / PAGES.len() as f64);
+        }
     }
 
     /// Budowa podsumowania z zebranych wyborów (prawdziwe dane: język,
@@ -2058,22 +2251,75 @@ impl AppState {
         }
     }
 
+    /// Opis wybranego dysku do dialogów wymazania: `/dev/sda (MODEL, 20G)`.
+    fn selected_disk_descriptor(&self) -> String {
+        let Some(device) = self.selected_disk.borrow().clone() else {
+            return "?".to_string();
+        };
+        for (_, info) in self.disk_options.borrow().iter() {
+            if info.device == device {
+                let model = if info.model.is_empty() {
+                    t(self.lang.get(), "disk_model_unknown").to_string()
+                } else {
+                    info.model.clone()
+                };
+                return format!("{device} ({model}, {})", info.size);
+            }
+        }
+        device
+    }
+
+    /// Modalny dialog potwierdzenia wymazania dysku: tytuł z nazwą dysku,
+    /// treść z modelem i rozmiarem, domyślny przycisk = Anuluj.
+    /// Akceptacja ustawia potwierdzenie dla bieżącej kombinacji dysk:tryb
+    /// i przechodzi do strony `target`.
+    fn confirm_erase_then(self: &Rc<Self>, target: usize) {
+        let lang = self.lang.get();
+        let device = self
+            .selected_disk
+            .borrow()
+            .clone()
+            .unwrap_or_else(|| "?".to_string());
+        let dialog = gtk4::AlertDialog::builder()
+            .message(fill1(t(lang, "erase_confirm_title"), &device))
+            .detail(fill1(
+                t(lang, "install_confirm_detail"),
+                &self.selected_disk_descriptor(),
+            ))
+            .buttons([t(lang, "cancel"), t(lang, "install_confirm_yes")])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+        let state = Rc::clone(self);
+        let parent = self.main_window.borrow().clone();
+        dialog.choose(
+            parent.as_ref(),
+            None::<&gtk4::gio::Cancellable>,
+            move |result| {
+                if let Ok(1) = result {
+                    *state.erase_confirmed.borrow_mut() = Some(state.erase_key());
+                    state.go_to(target);
+                }
+            },
+        );
+    }
+
     /// Dialog potwierdzenia przed instalacją (operacja destrukcyjna).
     /// Domyślny przycisk = Anuluj; instalacja startuje dopiero po potwierdzeniu.
+    /// Podsumowanie jest ostatnią szansą przeczytania, więc dialog jest tu
+    /// celowo powtórzony także po potwierdzeniu na ekranie dysku (spec 8).
     fn confirm_and_install(self: &Rc<Self>) {
         if self.build_install_plan().is_none() {
             self.refresh_summary();
             return;
         }
         let lang = self.lang.get();
-        let disk = self
-            .selected_disk
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| "?".to_string());
         let dialog = gtk4::AlertDialog::builder()
             .message(t(lang, "install_confirm_title"))
-            .detail(fill1(t(lang, "install_confirm_detail"), &disk))
+            .detail(fill1(
+                t(lang, "install_confirm_detail"),
+                &self.selected_disk_descriptor(),
+            ))
             .buttons([t(lang, "cancel"), t(lang, "install_confirm_yes")])
             .cancel_button(0)
             .default_button(0)
@@ -2255,8 +2501,16 @@ impl AppState {
             .spacing(12)
             .build();
         // Nazwa: połączona pogrubiona (markup + escape), z „●”.
-        let name = Label::builder().halign(gtk4::Align::Start).build();
+        // Zawijana i ograniczona, żeby długi SSID (do 32 znaków) nie
+        // wypychał przycisku „Połącz” poza kolumnę (hscrollbar Never).
+        let name = Label::builder()
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(28)
+            .build();
         name.set_hexpand(true);
+        name.set_tooltip_text(Some(&network.ssid));
         let escaped = glib::markup_escape_text(&network.ssid);
         if network.in_use {
             name.set_markup(&format!("● <b>{escaped}</b>"));
@@ -2470,23 +2724,32 @@ impl AppState {
         }
         // Ekran instalacji (7) blokuje nawigację: w trakcie i po instalacji
         // nie wolno wracać w połowie kroków dyskowych ani po błędzie.
+        // Spec 1.7: na ekranie instalacji pasek nawigacji jest pusty —
+        // Wstecz/Dalej ukryte (Pomoc/Przerwij zostają, Przerwij anuluje).
         let locked = idx == 7;
         if let Some(back) = self.back_button.borrow().clone() {
             back.set_sensitive(idx > 0 && !locked);
+            back.set_visible(!locked);
         }
         if let Some(next) = self.next_button.borrow().clone() {
-            let complete = idx != 6 || self.build_install_plan().is_some();
-            next.set_sensitive(!locked && idx + 1 < PAGES.len() && complete);
+            next.set_visible(!locked);
         }
         for (button, _) in self.sidebar_steps.borrow().iter() {
             button.set_sensitive(!locked);
         }
         self.refresh_sidebar();
+        self.refresh_narrow_bar();
+        self.refresh_next_sensitivity();
         match PAGES[idx] {
             "welcome" => self.start_probing(),
             "network" => self.refresh_network(),
             "summary" => self.refresh_summary(),
-            "install" => self.start_install(),
+            "install" => {
+                // W trybie --self-test nie wolno uruchomić prawdziwej instalacji.
+                if !self.self_test.get() {
+                    self.start_install();
+                }
+            }
             _ => {}
         }
     }
@@ -3093,8 +3356,8 @@ fn apply_styles() {
         button:focus-visible,
         .installer-main button:focus-visible {
             outline-color: #2e7d32;
-            outline-width: 2px;
-            outline-offset: 1px;
+            outline-width: 3px;
+            outline-offset: 2px;
         }
         entry,
         .installer-main entry {
@@ -3121,8 +3384,8 @@ fn apply_styles() {
         entry:focus-visible,
         .installer-main entry:focus-visible {
             outline-color: #2e7d32;
-            outline-width: 2px;
-            outline-offset: 1px;
+            outline-width: 3px;
+            outline-offset: 2px;
         }
         .installer-main checkbutton {
             background-color: transparent;
@@ -3238,18 +3501,34 @@ fn apply_styles() {
             letter-spacing: 2px;
         }
         .lang-button { min-width: 96px; min-height: 44px; padding: 6px 10px; }
+        /* Typografia wg spec 1.4: tekst podstawowy 15 px, etykiety pól
+           14 px, podpowiedzi min. 13 px (nigdy mniej). */
+        .installer-main { font-size: 15px; }
+        .installer-main entry,
+        .installer-main checkbutton,
+        .installer-main button { font-size: 15px; }
+        .installer-main .field-label { font-size: 14px; }
+        .installer-main .hint-text { font-size: 13px; }
+        checkbutton:focus-visible,
+        .installer-main checkbutton:focus-visible {
+            outline-color: #2e7d32;
+            outline-width: 3px;
+            outline-offset: 2px;
+        }
         .install-progress trough {
             background-color: #ffffff;
             background-image: none;
             border: 1px solid #2e7d32;
             border-radius: 6px;
             min-height: 12px;
+            min-width: 0;
         }
         .install-progress progress {
             background-color: #2e7d32;
             background-image: none;
             border: none;
             color: #ffffff;
+            min-width: 4px;
             animation: fern-progress-pulse 1.8s ease-in-out infinite;
         }
         @keyframes fern-progress-pulse {
@@ -3311,6 +3590,13 @@ fn make_translated_label(state: &Rc<AppState>, key: &'static str) -> Label {
     label
 }
 
+/// Etykieta pola formularza (14 px wg spec 1.4) zapisywana do retranslacji.
+fn make_field_label(state: &Rc<AppState>, key: &'static str) -> Label {
+    let label = make_translated_label(state, key);
+    label.add_css_class("field-label");
+    label
+}
+
 /// Nagłówek grupy kroków w pasku bocznym (zapisywany do retranslacji).
 fn make_sidebar_header(state: &Rc<AppState>, key: &'static str) -> Label {
     let label = Label::builder()
@@ -3320,6 +3606,19 @@ fn make_sidebar_header(state: &Rc<AppState>, key: &'static str) -> Label {
     label.add_css_class("sidebar-group");
     state.labels.borrow_mut().push((label.clone(), key));
     label
+}
+
+/// Ustawienie tekstu checkbuttona/radia zbudowanego z zawijanym dzieckiem
+/// (`GtkLabel`) albo z klasyczną etykietą wewnętrzną. Potrzebne, bo
+/// `set_label` nadpisałoby całe dziecko ustawione przez `set_child`.
+fn set_check_text(check: &CheckButton, text: &str) {
+    if let Some(child) = check.child() {
+        if let Some(label) = child.downcast_ref::<Label>() {
+            label.set_text(text);
+            return;
+        }
+    }
+    check.set_label(Some(text));
 }
 
 /// Krok paska bocznego: kliknięcie cofa tylko do kroku już ukończonego
@@ -3342,7 +3641,7 @@ fn make_step_button(state: &Rc<AppState>, idx: usize) -> Button {
     button
 }
 
-fn build_ui(app: &Application) {
+fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     apply_styles();
 
     let state = Rc::new(AppState {
@@ -3407,6 +3706,19 @@ fn build_ui(app: &Application) {
         install_cancel: RefCell::new(None),
         install_started: Cell::new(false),
         install_succeeded: Cell::new(false),
+        sidebar: RefCell::new(None),
+        sidebar_logo: RefCell::new(None),
+        main_box: RefCell::new(None),
+        nav: RefCell::new(None),
+        stack_scroll: RefCell::new(None),
+        narrow_bar: RefCell::new(None),
+        narrow_label: RefCell::new(None),
+        narrow_progress: RefCell::new(None),
+        welcome_logo: RefCell::new(None),
+        de_box: RefCell::new(None),
+        next_hint: RefCell::new(None),
+        erase_confirmed: RefCell::new(None),
+        self_test: Cell::new(self_test),
     });
 
     let window = ApplicationWindow::builder()
@@ -3441,6 +3753,11 @@ fn build_ui(app: &Application) {
         .margin_end(16)
         .build();
     sidebar.add_css_class("sidebar");
+    // Startowo ukryty: o widoczności decyduje szerokość okna (apply_layout_for_width).
+    // Dzięki temu okno może się zwęzić poniżej 900 px (sidebar nie podnosi
+    // minimalnej szerokości), a przy szerokim oknie wraca po pierwszym pomiarze.
+    sidebar.set_visible(false);
+    *state.sidebar.borrow_mut() = Some(sidebar.clone());
 
     // Mała paproć (40 px) u góry paska — z wbudowanych bajtów PNG;
     // fallback etykieta „Fern Linux”, gdyby dekodowanie się nie powiodło.
@@ -3449,14 +3766,16 @@ fn build_ui(app: &Application) {
         .spacing(0)
         .halign(gtk4::Align::Start)
         .build();
-    match fern_square_image(40) {
-        Some(logo) => logo_box.append(&logo),
+    let sidebar_logo = fern_square_image(40);
+    match &sidebar_logo {
+        Some(logo) => logo_box.append(logo),
         None => {
             let fallback = Label::builder().label("Fern Linux").build();
             fallback.add_css_class("sidebar-logo-text");
             logo_box.append(&fallback);
         }
     }
+    *state.sidebar_logo.borrow_mut() = sidebar_logo;
     sidebar.append(&logo_box);
 
     // Nagłówek „Instalacja”, potem goła lista kroków (bez pudełek):
@@ -3488,6 +3807,29 @@ fn build_ui(app: &Application) {
         .margin_end(32)
         .build();
     main_box.add_css_class("installer-main");
+    *state.main_box.borrow_mut() = Some(main_box.clone());
+
+    // Kompaktowy pasek górny trybu wąskiego (<900 px): zamiast paska
+    // bocznego pokazuje numer kroku, tytuł strony i pasek postępu
+    // (spec 1.1: sidebar zwija się w górny pasek postępu).
+    let narrow_bar = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Vertical)
+        .spacing(4)
+        .visible(false)
+        .build();
+    let narrow_label = Label::builder()
+        .halign(gtk4::Align::Start)
+        .wrap(true)
+        .build();
+    narrow_label.add_css_class("sidebar-group");
+    let narrow_progress = gtk4::ProgressBar::builder().show_text(false).build();
+    narrow_progress.add_css_class("install-progress");
+    narrow_bar.append(&narrow_label);
+    narrow_bar.append(&narrow_progress);
+    *state.narrow_bar.borrow_mut() = Some(narrow_bar.clone());
+    *state.narrow_label.borrow_mut() = Some(narrow_label);
+    *state.narrow_progress.borrow_mut() = Some(narrow_progress);
+    main_box.append(&narrow_bar);
 
     // Wiersz nagłówka: mała paproć (widoczna na Podsumowaniu i
     // Instalacji) + duży tytuł strony.
@@ -3515,6 +3857,13 @@ fn build_ui(app: &Application) {
         .transition_duration(350)
         .transition_type(gtk4::StackTransitionType::SlideLeftRight)
         .build();
+    // W self-teście bez animacji przejść: pomiar ma dotyczyć docelowego układu
+    // strony, a nie klatki pośredniej slajdu (bez klienta broadway/clock
+    // klatki w ogóle nie płyną i strona zostaje przesunięta poza viewport).
+    if self_test {
+        stack.set_transition_type(gtk4::StackTransitionType::None);
+        stack.set_transition_duration(0);
+    }
     stack.set_vexpand(true);
     // W viewport przewijanego okna (niżej) stack ma wypełniać szerokość.
     stack.set_hexpand(true);
@@ -3557,14 +3906,21 @@ fn build_ui(app: &Application) {
     // wysokości; wyśrodkowane poziomo w kolumnie powitalnej.
     if let Some(logo) = welcome_logo_drawing(480, 120) {
         logo.set_halign(gtk4::Align::Center);
+        *state.welcome_logo.borrow_mut() = Some(logo.clone());
         welcome_inner.append(&logo);
     }
-    // Bez wrap: krótka etykieta (najdłuższe tłumaczenie RU „ДОБРО
-    // ПОЖАЛОВАТЬ” ~480 px przy 44 px) mieści się w kolumnie; wrap z
-    // max_width_chars zwinął ją do „WITA-J” (widoczne na zrzucie).
+    // Zawijanie zamiast sztywnej jednej linii: długie tłumaczenia (RU
+    // „ДОБРО ПОЖАЛОВАТЬ”) przy 44 px mogą nie zmieścić się w kolumnie
+    // na 1024×600. `max_width_chars` ogranicza naturalną szerokość,
+    // a WordChar łamie tylko na granicy słowa (nie „WITA-J”).
     let welcome_label = Label::builder()
         .label(t(Lang::Pl, "welcome"))
-        .halign(gtk4::Align::Center)
+        .halign(gtk4::Align::Fill)
+        .hexpand(true)
+        .justify(gtk4::Justification::Center)
+        .wrap(true)
+        .wrap_mode(gtk4::pango::WrapMode::WordChar)
+        .max_width_chars(20)
         .margin_top(8)
         .build();
     welcome_label.add_css_class("welcome-title");
@@ -3576,24 +3932,36 @@ fn build_ui(app: &Application) {
 
     let revealer = gtk4::Revealer::builder()
         .transition_type(gtk4::RevealerTransitionType::SlideUp)
-        .transition_duration(500)
+        .transition_duration(if self_test { 0 } else { 500 })
         .reveal_child(false)
         .build();
     revealer.set_child(Some(&welcome_inner));
     welcome_box.append(&revealer);
-    // Animację odsłaniania odpalamy w idle, po pierwszym pokazaniu
-    // okna — inaczej ruszyłaby, zanim widget zdąży się narysować.
-    glib::idle_add_local_once({
-        let revealer = revealer.clone();
-        move || revealer.set_reveal_child(true)
-    });
+    if self_test {
+        // Pomiar od razu w stanie końcowym (bez klatek animacji).
+        revealer.set_reveal_child(true);
+    } else {
+        // Animację odsłaniania odpalamy w idle, po pierwszym pokazaniu
+        // okna — inaczej ruszyłaby, zanim widget zdąży się narysować.
+        glib::idle_add_local_once({
+            let revealer = revealer.clone();
+            move || revealer.set_reveal_child(true)
+        });
+    }
 
     // Rząd przycisków języka (6 języków); wybrany jest zielony
     // (`suggested-action`, obsłużone w `refresh_language_buttons`).
-    let lang_row = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(10)
+    // GtkFlowBox zamiast GtkBox: na szerokim ekranie 6 w jednej linii,
+    // a na 1024×600 (kolumna ~668 px) zawija się do dwóch linii zamiast
+    // rozpychać stack do 758 px (zmierzone w self-teście).
+    let lang_row = gtk4::FlowBox::builder()
+        .selection_mode(gtk4::SelectionMode::None)
+        .max_children_per_line(6)
+        .min_children_per_line(1)
+        .row_spacing(10)
+        .column_spacing(10)
         .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Start)
         .build();
     for lang in Lang::ALL {
         let btn = Button::with_label(lang.label());
@@ -3604,7 +3972,7 @@ fn build_ui(app: &Application) {
             st.retranslate();
         });
         state.lang_buttons.borrow_mut().push((btn.clone(), lang));
-        lang_row.append(&btn);
+        lang_row.insert(&btn, -1);
     }
     state.refresh_language_buttons();
     welcome_box.append(&lang_row);
@@ -3719,8 +4087,17 @@ fn build_ui(app: &Application) {
         ("extra_vlc", false),
         ("extra_gimp", false),
     ] {
-        let check = CheckButton::builder()
+        // Zawijana etykieta: „LibreOffice (pakiet biurowy)” itd. nie mogą
+        // podnosić minimalnej szerokości stosu powyżej kolumny głównej.
+        let text = Label::builder()
             .label(t(Lang::Pl, key))
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(60)
+            .build();
+        let check = CheckButton::builder()
+            .child(&text)
             .active(active)
             .halign(gtk4::Align::Start)
             .build();
@@ -3749,8 +4126,18 @@ fn build_ui(app: &Application) {
         let first_available = disks.iter().position(|d| !d.unavailable);
         let mut group_leader: Option<CheckButton> = None;
         for (idx, info) in disks.iter().enumerate() {
-            let radio = CheckButton::builder()
+            // Etykieta jako zawijane dziecko checkbuttona: tekst
+            // „/dev/nvme0n1 — 512G — MODEL [dysk startowy ISO…]” bez
+            // zawijania wychodził poza kolumnę główną na 1024×600.
+            let disk_text = Label::builder()
                 .label(disk_label_text(Lang::Pl, info))
+                .halign(gtk4::Align::Start)
+                .wrap(true)
+                .wrap_mode(gtk4::pango::WrapMode::WordChar)
+                .max_width_chars(60)
+                .build();
+            let radio = CheckButton::builder()
+                .child(&disk_text)
                 .active(Some(idx) == first_available)
                 .sensitive(!info.unavailable)
                 .halign(gtk4::Align::Start)
@@ -3765,7 +4152,9 @@ fn build_ui(app: &Application) {
                 radio.connect_toggled(move |btn| {
                     if btn.is_active() {
                         *st.selected_disk.borrow_mut() = Some(info_clone.device.clone());
+                        st.reset_erase_confirmation();
                         st.refresh_confirm_label();
+                        st.refresh_next_sensitivity();
                     }
                 });
             }
@@ -3799,7 +4188,9 @@ fn build_ui(app: &Application) {
         erase_radio.connect_toggled(move |btn| {
             if btn.is_active() {
                 *st.partition_mode.borrow_mut() = "erase".to_string();
+                st.reset_erase_confirmation();
                 st.refresh_confirm_label();
+                st.refresh_next_sensitivity();
             }
         });
     }
@@ -3821,7 +4212,9 @@ fn build_ui(app: &Application) {
         manual_radio.connect_toggled(move |btn| {
             if btn.is_active() {
                 *st.partition_mode.borrow_mut() = "manual".to_string();
+                st.reset_erase_confirmation();
                 st.refresh_confirm_label();
+                st.refresh_next_sensitivity();
             }
         });
     }
@@ -3851,6 +4244,7 @@ fn build_ui(app: &Application) {
         .orientation(gtk4::Orientation::Horizontal)
         .spacing(24)
         .build();
+    *state.de_box.borrow_mut() = Some(de_box.clone());
     let de_radios_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(8)
@@ -3868,8 +4262,18 @@ fn build_ui(app: &Application) {
     ];
     let mut de_leader: Option<CheckButton> = None;
     for (idx, (value, key)) in de_options.into_iter().enumerate() {
-        let radio = CheckButton::builder()
+        // Zawijana etykieta (długie opisy DE + większy font hosta nie
+        // mogą rozpychać kolumny; limit ~40 znaków mieści się obok
+        // podglądu 320 px na 1024×600).
+        let de_text = Label::builder()
             .label(t(Lang::Pl, key))
+            .halign(gtk4::Align::Start)
+            .wrap(true)
+            .wrap_mode(gtk4::pango::WrapMode::WordChar)
+            .max_width_chars(40)
+            .build();
+        let radio = CheckButton::builder()
+            .child(&de_text)
             .active(idx == 0)
             .halign(gtk4::Align::Start)
             .build();
@@ -3945,7 +4349,7 @@ fn build_ui(app: &Application) {
         .row_spacing(10)
         .build();
 
-    let fullname_label = make_translated_label(&state, "user_fullname");
+    let fullname_label = make_field_label(&state, "user_fullname");
     grid.attach(&fullname_label, 0, 0, 1, 1);
     let fullname_entry = gtk4::Entry::builder().hexpand(true).build();
     {
@@ -3957,7 +4361,7 @@ fn build_ui(app: &Application) {
     }
     grid.attach(&fullname_entry, 1, 0, 1, 1);
 
-    let login_label = make_translated_label(&state, "user_login");
+    let login_label = make_field_label(&state, "user_login");
     grid.attach(&login_label, 0, 1, 1, 1);
     let login_entry = gtk4::Entry::builder().hexpand(true).build();
     {
@@ -3969,7 +4373,7 @@ fn build_ui(app: &Application) {
     }
     grid.attach(&login_entry, 1, 1, 1, 1);
 
-    let password_label = make_translated_label(&state, "user_password");
+    let password_label = make_field_label(&state, "user_password");
     grid.attach(&password_label, 0, 2, 1, 1);
     let password_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Horizontal)
@@ -4013,7 +4417,7 @@ fn build_ui(app: &Application) {
     password_box.append(&show_button);
     grid.attach(&password_box, 1, 2, 1, 1);
 
-    let repeat_label = make_translated_label(&state, "user_password_repeat");
+    let repeat_label = make_field_label(&state, "user_password_repeat");
     grid.attach(&repeat_label, 0, 3, 1, 1);
     let repeat_entry = gtk4::Entry::builder()
         .visibility(false)
@@ -4055,7 +4459,7 @@ fn build_ui(app: &Application) {
     }
     grid.attach(&separate_check, 0, 4, 2, 1);
 
-    let root_label = make_translated_label(&state, "user_root_password");
+    let root_label = make_field_label(&state, "user_root_password");
     root_label.set_sensitive(false);
     grid.attach(&root_label, 0, 5, 1, 1);
     *state.root_password_label.borrow_mut() = Some(root_label);
@@ -4244,11 +4648,14 @@ fn build_ui(app: &Application) {
         .propagate_natural_width(false)
         .hscrollbar_policy(gtk4::PolicyType::Never)
         .vscrollbar_policy(gtk4::PolicyType::Automatic)
-        .min_content_width(680)
+        // Startowo nisko (okno może się zwęzić); apply_layout_for_width
+        // podnosi do 680, gdy kolumna główna ma miejsce.
+        .min_content_width(420)
         .hexpand(true)
         .build();
     stack_scroll.set_vexpand(true);
     stack_scroll.set_child(Some(&stack));
+    *state.stack_scroll.borrow_mut() = Some(stack_scroll.clone());
     main_box.append(&stack_scroll);
 
     // --- pasek postępu (zielony, ułamek (page+1)/liczba stron) ---
@@ -4265,6 +4672,7 @@ fn build_ui(app: &Application) {
         .spacing(12)
         .halign(gtk4::Align::Fill)
         .build();
+    *state.nav.borrow_mut() = Some(nav.clone());
 
     let help = Button::with_label(t(Lang::Pl, "help"));
     {
@@ -4317,8 +4725,16 @@ fn build_ui(app: &Application) {
         let st = Rc::clone(&state);
         next.connect_clicked(move |_| {
             let p = st.page.get();
-            if p == 6 {
-                // Podsumowanie → jednorazowe potwierdzenie wymazania dysku.
+            let needs_erase_confirm = p == 2
+                && st.selected_disk.borrow().is_some()
+                && st.partition_mode.borrow().as_str() == "erase"
+                && !st.erase_is_confirmed();
+            if needs_erase_confirm {
+                // Ekran dysku: modalne potwierdzenie wymazania przed
+                // przejściem dalej (spec 5; powtarzane na Podsumowaniu).
+                st.confirm_erase_then(3);
+            } else if p == 6 {
+                // Podsumowanie → potwierdzenie wymazania i start instalacji.
                 st.confirm_and_install();
             } else if p + 1 < PAGES.len() {
                 st.go_to(p + 1);
@@ -4335,8 +4751,31 @@ fn build_ui(app: &Application) {
     *state.next_button.borrow_mut() = Some(next);
     main_box.append(&nav);
 
+    // Powód blokady „Dalej” pod przyciskami (pusty = brak blokady).
+    let next_hint = Label::builder()
+        .halign(gtk4::Align::End)
+        .wrap(true)
+        .max_width_chars(85)
+        .visible(false)
+        .build();
+    next_hint.add_css_class("warn-text");
+    next_hint.add_css_class("hint-text");
+    *state.next_hint.borrow_mut() = Some(next_hint.clone());
+    main_box.append(&next_hint);
+
     root.append(&sidebar);
     root.append(&main_box);
+
+    // Responsywność: reagujemy na szerokość okna (GTK4 nie ma sygnału
+    // size-allocate, więc lekki poll 4×/s; tylko porównanie progu).
+    {
+        let st = Rc::clone(&state);
+        let root_for_size = root.clone();
+        glib::timeout_add_local(Duration::from_millis(250), move || {
+            st.apply_layout_for_width(root_for_size.width());
+            glib::ControlFlow::Continue
+        });
+    }
 
     // Stan początkowy: ekran powitalny (strona 0), wszystko jak po `go_to(0)`
     // — tytuł ukryty, kroki sidebara przygaszone, Wstecz wyłączony.
@@ -4344,6 +4783,18 @@ fn build_ui(app: &Application) {
 
     window.set_child(Some(&root));
     window.present();
+
+    // Tryb --self-test: po zmapowaniu okna zmierz alokacje wszystkich
+    // ekranów (1280×800, 1024×600, 800×600) i zakończ z kodem błędu,
+    // gdy coś przekracza granice okna. Bez interakcji użytkownika.
+    if self_test {
+        let st = Rc::clone(&state);
+        let win = window.clone();
+        glib::idle_add_local_once(move || {
+            let code = self_test::run(&st, &win, hold_seconds);
+            std::process::exit(code);
+        });
+    }
 }
 
 /// Opcje backendu CLI (`fe-installer --install-to …`, bez GUI).
@@ -4371,9 +4822,12 @@ fn print_cli_help() {
     let text = format!(
         "FE Installer {}\n\
          Użycie: fe-installer --install-to <dysk|obraz> [opcje]\n\
+         albo:   fe-installer --self-test [--self-test-hold <sekundy>]\n\
          Bez --install-to startuje GUI (GTK4).\n\
          \n\
          Opcje:\n\
+           --self-test              sprawdź układ UI (alokacje ekranów) bez instalacji\n\
+           --self-test-hold <sek>   po teście trzymaj okno na ekranie (zrzut)\n\
            --install-to <ścieżka>   dysk (np. /dev/vdb) albo obraz-plik (tryb testowy)\n\
            --bootloader <grub|triboot>  (domyślnie grub)\n\
            --user <login>          (domyślnie fern)\n\
@@ -4516,16 +4970,63 @@ fn run_cli(args: &[String]) -> i32 {
 
 fn main() -> glib::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let self_test = args.iter().any(|arg| arg == "--self-test");
     if args.iter().any(|arg| arg == "--install-to") {
+        if self_test {
+            eprintln!("fe-installer: --install-to i --self-test wykluczają się");
+            std::process::exit(2);
+        }
         std::process::exit(run_cli(&args));
     }
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         print_cli_help();
         std::process::exit(0);
     }
+    let mut hold_seconds = 0u64;
+    if self_test {
+        // Wymagane środowisko graficzne (GTK4) — czytelny błąd zamiast
+        // surowego komunikatu GDK. Jawnie wskazane środowisko (DISPLAY,
+        // WAYLAND_DISPLAY, GDK_BACKEND) zostawiamy GTK do sprawdzenia.
+        let display_env = std::env::var_os("WAYLAND_DISPLAY").is_some()
+            || std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("GDK_BACKEND").is_some();
+        if gtk4::gdk::Display::default().is_none() && !display_env {
+            eprintln!(
+                "fe-installer: --self-test wymaga środowiska graficznego \
+                 (Wayland/X11); brak DISPLAY/WAYLAND_DISPLAY"
+            );
+            std::process::exit(2);
+        }
+        let mut iter = args.iter();
+        while let Some(arg) = iter.next() {
+            if arg == "--self-test-hold" {
+                hold_seconds = iter
+                    .next()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0);
+            }
+        }
+    }
     let app = Application::builder()
         .application_id("linux.fern.FeInstaller")
         .build();
-    app.connect_activate(build_ui);
-    app.run()
+    app.connect_activate(move |app| build_ui(app, self_test, hold_seconds));
+    // GTK odrzuca nieznane opcje, więc do `app.run` przekazujemy argv
+    // bez naszych flag --self-test / --self-test-hold.
+    let mut gtk_args = vec![std::env::args()
+        .next()
+        .unwrap_or_else(|| "fe-installer".to_string())];
+    let mut skip_value = false;
+    for arg in &args {
+        if skip_value {
+            skip_value = false;
+            continue;
+        }
+        match arg.as_str() {
+            "--self-test" => {}
+            "--self-test-hold" => skip_value = true,
+            _ => gtk_args.push(arg.clone()),
+        }
+    }
+    app.run_with_args(&gtk_args)
 }
