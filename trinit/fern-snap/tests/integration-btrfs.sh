@@ -155,11 +155,11 @@ ID1="$(printf '%s' "$OUT" | extract_id)"
 echo "ID1=$ID1"
 assert_exists "$MNT/@snapshots/$ID1"
 assert_exists "$MNT/@snapshots/.meta/$ID1.toml"
-assert_exists "$ESP/EFI/fern/entries/$ID1.conf"
+assert_exists "$ESP/loader/entries/$ID1.conf"
 assert_exists "$ESP/EFI/fern/kernels/$ID1/vmlinuz-linux-zen"
 assert_exists "$ESP/EFI/fern/kernels/$ID1/initramfs-linux-zen.img"
 assert_exists "$ROOTFS/boot/grub.d/40_fern-snapshots"
-grep -q "rootflags=subvol=@snapshots/$ID1" "$ESP/EFI/fern/entries/$ID1.conf" \
+grep -q "rootflags=subvol=@snapshots/$ID1" "$ESP/loader/entries/$ID1.conf" \
     || die "wpis Triboota $ID1 bez rootflags do migawki"
 grep -q "rootflags=subvol=@snapshots/$ID1" "$ROOTFS/boot/grub.d/40_fern-snapshots" \
     || die "fragment GRUB bez wpisu migawki $ID1"
@@ -203,7 +203,7 @@ echo "$OUT"
 printf '%s' "$OUT" | grep -q "Usuwam migawkę $ID1" || die "prune nie zgłosił usunięcia $ID1"
 assert_not_exists "$MNT/@snapshots/$ID1"
 assert_not_exists "$MNT/@snapshots/.meta/$ID1.toml"
-assert_not_exists "$ESP/EFI/fern/entries/$ID1.conf"
+assert_not_exists "$ESP/loader/entries/$ID1.conf"
 assert_exists "$MNT/@snapshots/$ID2"
 echo "OK: prune (max_count=1) usunął $ID1, zachował $ID2"
 
@@ -225,13 +225,13 @@ assert_not_exists "$MNT/@/var/lib/pacman/db.lck"
 assert_eq_file "$MNT/@/plik-test.txt" "wersja v1"
 assert_eq_file "$MNT/@home/plik-home.txt" "home po migawkach"
 assert_not_exists "$MNT/@snapshots/$ID2"
-assert_not_exists "$ESP/EFI/fern/entries/$ID2.conf"
+assert_not_exists "$ESP/loader/entries/$ID2.conf"
 FAILED_DIR="$("${SUDO[@]}" ls -d "$MNT"/@failed-* 2>/dev/null | head -n 1)"
 [ -n "$FAILED_DIR" ] || die "brak katalogu @failed-* po promocji"
 FAILED_TS="$(basename "$FAILED_DIR" | sed 's/^@failed-//')"
 assert_exists "$MNT/@snapshots/$FAILED_TS-failed"
 assert_exists "$MNT/@snapshots/.meta/$FAILED_TS-failed.toml"
-assert_exists "$ESP/EFI/fern/entries/$FAILED_TS-failed.conf"
+assert_exists "$ESP/loader/entries/$FAILED_TS-failed.conf"
 # Treści @failed nie ruszamy (wymaganie: blokadę usuwamy tylko z nowego @) -
 # zarejestrowana migawka @failed wciąż ma przechwycony var/lib/pacman/db.lck.
 assert_exists "$MNT/@snapshots/$FAILED_TS-failed/var/lib/pacman/db.lck"
@@ -245,8 +245,8 @@ fi
 echo "OK: fragment GRUB po promocji wskazuje @ i nie zawiera $ID2"
 
 # K-3: domyślny wpis Triboota dla @ + kopie kernela bieżącego @ na ESP.
-assert_exists "$ESP/EFI/fern/entries/fern.conf"
-grep -q "rootflags=subvol=@ " "$ESP/EFI/fern/entries/fern.conf" \
+assert_exists "$ESP/loader/entries/fern.conf"
+grep -q "rootflags=subvol=@ " "$ESP/loader/entries/fern.conf" \
     || die "domyślny wpis Triboota nie wskazuje subvol=@"
 assert_exists "$ESP/EFI/fern/boot/vmlinuz-linux-zen"
 echo "OK: domyślny wpis Triboota dla @ i kopie kernela @ na ESP"
@@ -336,7 +336,7 @@ echo "OK: stan przywrócony, dziennik usunięty"
 # TODO: fault-injection power-off na FAT w QEMU.
 "${SUDO[@]}" umount "$ESP"
 "${SUDO[@]}" mount -t vfat "$ESP_LOOP" "$ESP"
-assert_exists "$ESP/EFI/fern/entries/fern.conf"
+assert_exists "$ESP/loader/entries/fern.conf"
 assert_exists "$ESP/EFI/fern/boot/vmlinuz-linux-zen"
 echo "OK: wpisy i kopie kernela przetrwały remount FAT32 (syncfs zadziałał)"
 

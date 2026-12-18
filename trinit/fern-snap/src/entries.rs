@@ -2,7 +2,7 @@
 //! (`trinit-core::snapshot::entries`) zapisujemy na ESP / do katalogu GRUBa.
 //!
 //! K-3: domyślny wpis Triboota dla bieżącego `@` (kernel+initramfs na ESP
-//! w `EFI/fern/boot/`, wpis `EFI/fern/entries/fern.conf` z `subvol=@`) jest
+//! w `EFI/fern/boot/`, wpis `loader/entries/fern.conf` z `subvol=@`) jest
 //! regenerowany przy promocji, żeby po aktualizacji kernela nie bootować
 //! starych plików z ESP przy nowych modułach.
 //!
@@ -26,6 +26,14 @@ pub const GRUB_FRAGMENT_NAME: &str = "40_fern-snapshots";
 
 /// Katalog na kopie kernela bieżącego `@` na ESP (ścieżka względem ESP).
 pub const ESP_CURRENT_BOOT_DIR: &str = "EFI/fern/boot";
+
+/// Katalog wpisów Triboota na ESP (ścieżka względem ESP).
+///
+/// Triboot czyta `\loader\loader.conf` i `\loader\entries\*.conf`
+/// z KORZENIA ESP (`src/boot/boot.c:1664` i `:1758`), niezależnie od
+/// katalogu binarki — nie z `EFI/fern/`. Kopie kerneli zostają
+/// w `EFI/fern/...`; wpisy wskazują je ścieżkami ESP-absolutnymi.
+pub const ESP_ENTRIES_DIR: &str = "loader/entries";
 
 /// Znajduje parę kernel/initramfs w katalogu `boot_dir` subwoluminu.
 ///
@@ -179,7 +187,7 @@ pub fn resolve_root_uuid(opts: &GlobalOpts, top: &Path) -> ExecResult<String> {
 }
 
 /// Zapisuje wpis Triboota dla jednej migawki na ESP
-/// (`EFI/fern/entries/<id>.conf`; ścieżki ESP-absolutne, patrz README).
+/// (`loader/entries/<id>.conf`; ścieżki ESP-absolutne, patrz README).
 pub fn write_triboot_entry(
     opts: &GlobalOpts,
     meta: &SnapshotMeta,
@@ -192,7 +200,7 @@ pub fn write_triboot_entry(
     let esp_initrd_path = format!("/EFI/fern/kernels/{}/{}", meta.id, initrd_file);
     let content = triboot_entry(meta, root_uuid, &esp_kernel_path, &esp_initrd_path)
         .map_err(|error| ExecError::new(stage, error.to_string()))?;
-    let entry_dir = opts.esp.join("EFI/fern/entries");
+    let entry_dir = opts.esp.join(ESP_ENTRIES_DIR);
     std::fs::create_dir_all(&entry_dir)
         .map_err(|error| ExecError::new(stage, format!("{}: {error}", entry_dir.display())))?;
     let entry_file = entry_dir.join(format!("{}.conf", meta.id));
@@ -254,7 +262,7 @@ pub fn regenerate_default_entry(
         }
     }
 
-    let entry_dir = opts.esp.join("EFI/fern/entries");
+    let entry_dir = opts.esp.join(ESP_ENTRIES_DIR);
     std::fs::create_dir_all(&entry_dir)
         .map_err(|error| ExecError::new(stage, format!("{}: {error}", entry_dir.display())))?;
     let content = format!(
@@ -333,7 +341,7 @@ pub fn regenerate_grub_fragment(
 /// (nic po cichu, także kasowania). Brak plików to nie błąd.
 pub fn remove_snapshot_esp_files(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
     let mut removed = false;
-    let entry = opts.esp.join("EFI/fern/entries").join(format!("{id}.conf"));
+    let entry = opts.esp.join(ESP_ENTRIES_DIR).join(format!("{id}.conf"));
     if entry.exists() {
         println!("    usuwam wpis Triboota {}", entry.display());
         std::fs::remove_file(&entry).map_err(|error| {

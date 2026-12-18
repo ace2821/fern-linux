@@ -35,7 +35,7 @@ use super::btrfs::{
 };
 use super::entries::{
     copy_snapshot_esp_files, find_kernel_files, regenerate_default_entry, regenerate_grub_fragment,
-    remove_snapshot_esp_files, resolve_root_uuid, write_triboot_entry,
+    remove_snapshot_esp_files, resolve_root_uuid, write_triboot_entry, ESP_ENTRIES_DIR,
 };
 use super::journal::{PromoteStage, PromotionJournal, PromotionState};
 use super::lock;
@@ -1015,7 +1015,7 @@ pub fn cmd_delete(opts: &GlobalOpts, id: &str) -> ExecResult<()> {
         && !meta_path(&top, id).exists()
         && !opts
             .esp
-            .join("EFI/fern/entries")
+            .join(ESP_ENTRIES_DIR)
             .join(format!("{id}.conf"))
             .exists()
     {

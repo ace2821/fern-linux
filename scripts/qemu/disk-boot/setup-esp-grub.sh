@@ -50,8 +50,8 @@ if [ ! -e "$MNT/boot/grub.d/40_fern-snapshots" ]; then
     printf '# Fragment GRUBa migawek Triboot (generuje fern-snap).\n' \
         | sudo tee "$MNT/boot/grub.d/40_fern-snapshots" >/dev/null
 fi
-if ! sudo grep -q '^source /boot/grub.d/40_fern-snapshots' "$MNT/etc/grub.d/40_custom"; then
-    printf 'search --no-floppy --fs-uuid --set=root %s\nsource /boot/grub.d/40_fern-snapshots\n' \
+if ! sudo grep -q '^source /@/boot/grub.d/40_fern-snapshots' "$MNT/etc/grub.d/40_custom"; then
+    printf 'search --no-floppy --fs-uuid --set=root %s\nsource /@/boot/grub.d/40_fern-snapshots\n' \
         "$BTRFS_UUID" | sudo tee -a "$MNT/etc/grub.d/40_custom" >/dev/null
 fi
 

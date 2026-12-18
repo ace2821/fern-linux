@@ -27,11 +27,14 @@ prawdziwym obrazie btrfs: `trinit/fern-snap/tests/integration-btrfs.sh`.
   `/etc/grub.d/40_custom` i uruchamiając `grub-mkconfig -o /boot/grub/grub.cfg`
   (albo wpis `source` w `grub.cfg`). Katalog docelowy zmienia flaga
   `--grub-dir` (testy: `--target-root`).
-- **Triboot:** wpisy migawki leżą w `<ESP>/EFI/fern/entries/<id>.conf`,
+- **Triboot:** wpisy migawki leżą w `<ESP>/loader/entries/<id>.conf`,
   kopie kernela/initramfs w `<ESP>/EFI/fern/kernels/<id>/`, a domyślny wpis
-  bieżącego systemu w `<ESP>/EFI/fern/entries/fern.conf` (kopie w
+  bieżącego systemu w `<ESP>/loader/entries/fern.conf` (kopie w
   `<ESP>/EFI/fern/boot/`, regenerowane przy promocji). Ścieżki `linux`
   i `initrd` w `.conf` są absolutne na ESP (`/EFI/fern/...`).
+  `loader.conf` (`default`, `timeout`) dostarcza instalator w
+  `<ESP>/loader/loader.conf` — Triboot czyta wyłącznie ten katalog
+  (potwierdzone bootem z dysku; `EFI/fern/entries` jest ignorowany).
 - **Układ:** `@` (system), `@home`, `@snapshots`, `@var_cache`, `@var_log`,
   `@tmp` jako subwoluminy top-level; `@home` i pozostałe muszą być wpisane
   w `fstab` przez `subvol=` (create/promote sprawdzają to preflightem).
