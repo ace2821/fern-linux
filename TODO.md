@@ -166,7 +166,9 @@ Największy kawałek przed PID 1. Rozbity na mniejsze kroki:
    (SIGUSR1), `Type=dbus` (czekanie przez busctl) — 5b,
 7. [x] `Restart` + `RestartSec` + limit restartów (bez pętli) — 5b,
 8. [x] `stop` całego drzewa + kolejność odwrotna do startu — 5b,
-9. [x] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę — działają (5a).
+9. [x] logi `[  OK  ]` / `[ FAIL ]` + plik na usługę — działają (5a),
+10. [x] nadpisania administratora z `/etc/fern/services` mają priorytet nad
+   `/usr/lib/fern/services` (2026-12-18, `--override-dir` w trinitd).
 
 **Jak sprawdzić:** 5 atrap startuje równolegle, jedna pada i wstaje
 ponownie, `trictl stop` zatrzymuje wszystko w < 2 s.
@@ -315,7 +317,10 @@ fokus/fonty) + tryb `--self-test`: 0 przekroczeń na 24 pomiarach
 **Integracja ISO ZROBIONA 2026-12-18 (bez budowania):** live startuje
 Cage + FE, Calamares usunięty, zależności backendu w `packages.x86_64`,
 walidacja statyczna 160/160 pakietów i 60/60 binarnek ma dostawcę.
-Dalej: zbudować ISO i wykonać pełny przebieg klikany wg
+ISO z FE zbudowane i zweryfikowane 2026-12-18
+(`build/vm/fern-linux-2026.12.18-x86_64.iso`, 1,63 GB): live Cage+FE działa,
+instalacja CLI na pusty dysk (GRUB i Triboot) + boot przez OVMF do greetd,
+ESP 1 GiB przy Triboot. Dalej: pełny przebieg klikany przez GUI wg
 `docs/iso-integracja.md`.
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
