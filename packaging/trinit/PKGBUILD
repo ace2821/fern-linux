@@ -8,7 +8,7 @@
 
 pkgname=trinit
 pkgver=0.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc="Fern Linux init: PID 1, service manager (trinitd), trictl, trinit-parse"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
