@@ -32,7 +32,7 @@
 #     mountpointów w @), więc pacstrap instaluje do @, a katalogi
 #     /home itd. są tylko mountpointami — pakiety ich nie nadpisują.
 #   * /etc/fstab z wpisami `subvol=` po UUID partycji btrfs (+ ESP).
-#   * usługa Fern `mount-fstab` (generowana poniżej): Trinit (PID 1) nie
+#   * usługa Fern `mount-fstab` (z services/system/mount-fstab.toml): Trinit (PID 1) nie
 #     czyta fstab (montuje tylko systemy wirtualne), więc bez niej po
 #     switch-roocie nikt nie zamontowałby @home itd. Usługa montuje
 #     wpisy z fstab spoza `/` (sam `/` montuje initramfs przed switch-rootem).
@@ -248,31 +248,10 @@ UUID=$BTRFS_UUID /tmp btrfs rw,noatime,subvol=@tmp 0 0
 UUID=$BTRFS_UUID /.snapshots btrfs rw,noatime,subvol=@snapshots 0 0
 UUID=$ESP_UUID /boot/efi vfat rw,umask=0077 0 0
 EOF
-sudo tee "$TARGET/usr/lib/fern/services/mount-fstab.toml" >/dev/null <<'EOF'
-# Usługa systemowa (TYLKO obraz testowy btrfs z build-rootfs-btrfs.sh):
-# montowanie podwoluminów btrfs wg /etc/fstab.
-#
-# Po co: PID 1 (Trinit) montuje tylko systemy wirtualne i NIE czyta fstab
-# (docs/triboot-rekon-oracle.md §1.1). Sam `/` montuje initramfs przed
-# switch-rootem (root= + rootflags=subvol= z cmdline); pozostałe wpisy
-# fstab (poza `/`) montujemy tutaj, raz, przed greetd. Wpisy już
-# zamontowane pomijamy przez findmnt; błąd montowania kończy usługę
-# błędem (widoczne w statusie), ale nie blokuje reszty bootu publicznego
-# (trinitd nie ma twardych zależności poza opisanymi w TOML-ach).
-
-[Unit]
-Description = "Montowanie podwoluminów btrfs z fstab"
-After = ["udev-trigger.service"]
-Before = ["greetd.service"]
-
-[Service]
-Type = "oneshot"
-ExecStart = "/bin/bash -c 'for mp in /home /var/cache /var/log /tmp /.snapshots /boot/efi; do findmnt -M $mp >/dev/null 2>&1 || mount $mp || exit 1; done'"
-RemainAfterExit = true
-
-[Install]
-WantedBy = ["multi-user.target"]
-EOF
+# Jedno źródło prawdy: services/system/mount-fstab.toml (ten sam plik trafia
+# do ISO i do zainstalowanego systemu).
+sudo install -Dm644 services/system/mount-fstab.toml \
+    "$TARGET/usr/lib/fern/services/mount-fstab.toml"
 
 # --- rebranding + hostname + machine-id (przed migawką!) ---
 if [ -f "$TARGET/usr/lib/os-release" ]; then

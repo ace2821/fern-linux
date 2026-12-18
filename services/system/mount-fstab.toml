@@ -1,0 +1,25 @@
+# Usługa systemowa: montowanie systemów plików z /etc/fstab.
+#
+# Po co: Trinit (PID 1) montuje tylko systemy wirtualne (/proc, /sys, /dev,
+# /run), a `/` montuje initramfs przed switch-rootem. Bez tej usługi nikt
+# nie zamontuje pozostałych wpisów fstab (/home, /var/cache, /var/log,
+# /tmp, /.snapshots, ESP) i np. /home użytkownika zostaje zasłonięte przez
+# pusty katalog z subwoluminu @.
+#
+# `mount -a` sam pomija `/` (już zamontowany) i wpisy `noauto`; błąd
+# jednego wpisu nie przerywa pozostałych (kod wyjścia mówi tylko, że coś
+# się nie udało). W ISO live /etc/fstab jest pusty, ale dla bezpieczeństwa
+# nie ruszamy niczego, gdy trwa sesja archiso (/run/archiso).
+
+[Unit]
+Description = "Montowanie systemów plików z fstab"
+After = ["udev-trigger.service"]
+Before = ["greetd.service", "getty.service", "getty-tty1.service", "getty-tty2.service"]
+
+[Service]
+Type = "oneshot"
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; [ -r /etc/fstab ] || exit 0; exec /usr/bin/mount -a'"
+RemainAfterExit = true
+
+[Install]
+WantedBy = ["multi-user.target"]
