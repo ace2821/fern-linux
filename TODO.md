@@ -402,7 +402,9 @@ Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
   mirrorlist, swap, kernel/bootloader, hostname), bez usera/DE/aplikacji → reboot
 - [ ] setup pierwszego bootu (GUI): konto, logowanie, pakiety (pacman+paru),
   aktualizacja z migawką Triboot, wejście do pulpitu bez reboota
-- [ ] spike SDDM + seat (seatd vs elogind) w QEMU
+- [x] spike SDDM + seat w QEMU (2026-12-19): greeter działa bez logind,
+  ale handoff sesji SDDM nieudowodniony → greetd domyślny dla labwc
+  (`docs/sddm-seat-spike.md`); elogind nie istnieje w repo ani AUR
 - [ ] fork labwc (`fern-wm`) i integracja DE w ISO
 
 **Blokada:** publikacja nowych pakietów (`fe-installer 0.1.0-16`,

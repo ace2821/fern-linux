@@ -851,6 +851,11 @@ Pełna analiza ryzyk: `docs/ryzyka-nowy-etap.md`; plany: `docs/de-plan.md`,
 - **SDDM jako greeter** to decyzja właściciela, ale **wymaga spike'a seatu**:
   SDDM z Archa jest budowany pod logind; sprawdzamy seatd vs elogind (4 warianty)
   w QEMU, zanim zostanie domyślnym. Do wyniku greetd zostaje fallbackiem.
+  **Wynik spike'a (2026-12-19, `docs/sddm-seat-spike.md`):** SDDM i greeter
+  Xorg startują bez logind, ale autologin/handoff sesji SDDM nie zadziałał;
+  sesja użytkownika (labwc+waybar) startuje ręcznie przez seatd. Elogind nie
+  istnieje w repo Archa ani AUR. Dlatego **greetd pozostaje domyślny dla
+  labwc**, a SDDM jest opcjonalny do dalszej pracy (motyw Fern gotowy).
 - **Fork labwc** (`fern-wm`) jest docelowy, ale **DE v1 robimy najpierw bez forka**
   (konfiguracja, panel, motyw); fork tylko po uzasadnionej zmianie w kodzie.
 - **Handoff setup → sesja**: setup jako `Type=oneshot` + marker atomowy,
