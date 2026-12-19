@@ -383,3 +383,20 @@ migawka „cofnij cofnięcie”.
 `bash trinit/fern-snap/tests/integration-btrfs.sh` (exit 0);
 w QEMU: `fpkg snapshot "opis"` → `fpkg snapshots` → `fpkg rollback <id>`
 → reboot (test e2e na obrazie btrfs w `/tmp/opencode/e2e/`).
+
+---
+
+## 23. [ ] Nowe DE Fern + instalator v2 + setup pierwszego bootu 🚧
+
+Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
+`docs/de-plan.md` (DE) i `docs/instalator-v2-plan.md` (instalator + setup).
+
+- [ ] rekonesans archinstall (dokładne moduły/ekrany) i specyfikacja UI DE
+- [ ] instalator v2: konfiguracja systemu bez usera/DE/aplikacji → reboot
+- [ ] setup pierwszego bootu: konto, logowanie, pakiety (pacman+paru),
+  aktualizacja z migawką Triboot, wejście do pulpitu bez reboota
+- [ ] DE: fork labwc (`fern-wm`), własny panel Rust/GTK4, menu Whisker-like,
+  centrum ustawień, motyw SDDM Fern
+
+**Jak sprawdzić:** po każdym kamieniu milowym test w QEMU (instalacja →
+reboot → setup → pulpit) oraz `cargo test --workspace`.
