@@ -842,3 +842,25 @@ a nie mechanizm migawek. Raporty: `docs/triboot-rekon-{repo,librarian,oracle}.md
   20 pakietów: po ISO (opisane w dokumentacji użytkownika).
 - **Brama „przed ISO”:** faza 4 zielona dla GRUB i Triboota (w tym boot `@failed`
   i power-off na FAT32), pełny `-Syu` e2e zielony, FE 12c instaluje i bootuje z dysku.
+
+## 2026-12-19: nowe DE, instalator v2 i setup 1. bootu (po wywiadzie)
+
+Pełna analiza ryzyk: `docs/ryzyka-nowy-etap.md`; plany: `docs/de-plan.md`,
+`docs/instalator-v2-plan.md`, UI: `docs/de-ui-spec.md`.
+
+- **SDDM jako greeter** to decyzja właściciela, ale **wymaga spike'a seatu**:
+  SDDM z Archa jest budowany pod logind; sprawdzamy seatd vs elogind (4 warianty)
+  w QEMU, zanim zostanie domyślnym. Do wyniku greetd zostaje fallbackiem.
+- **Fork labwc** (`fern-wm`) jest docelowy, ale **DE v1 robimy najpierw bez forka**
+  (konfiguracja, panel, motyw); fork tylko po uzasadnionej zmianie w kodzie.
+- **Handoff setup → sesja**: setup jako `Type=oneshot` + marker atomowy,
+  SDDM `After=firstboot-setup.service`, wrapper `fern-session` ustawia
+  `XDG_RUNTIME_DIR`. Sesję startujemy po aktualizacji, nie w trakcie.
+- **`paru`/AUR**: nigdy jako root; build jako użytkownik, instalacja
+  `pacman -U`, podgląd PKGBUILD bez `--noconfirm`. `paru` trzeba dostarczyć
+  w `[fern]` albo odłożyć AUR.
+- **Kolejność:** spike seatu → handoff minimum → setup z pakietami/update
+  → instalator v2 (btrfs+quota+bootloader+verify) → AUR → DE.
+- **Instalator**: user, DE, login manager i pakiety aplikacji NIE są w instalatorze;
+  po instalacji reboot, potem setup 1. bootu (konto, logowanie, pakiety, update
+  z migawką Triboot, wejście do pulpitu bez reboota).
