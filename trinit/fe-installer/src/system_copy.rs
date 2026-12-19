@@ -255,11 +255,66 @@ pub fn chroot_run_with_input(
     Ok(())
 }
 
+/// Czy zawartość resolv.conf wskazuje działający (nie-loopback) DNS?
+///
+/// W live `/etc/resolv.conf` bywa symlinkiem do stubu systemd-resolved
+/// (`127.0.0.53`), którego w chrootcie nikt nie obsługuje - pacman nie
+/// rozwiąże wtedy nazw mirrorów. Loopback odrzucamy, chyba że nie ma
+/// żadnego innego wpisu (wtedy i tak lepiej niż nic).
+fn resolv_conf_usable(content: &str) -> bool {
+    content.lines().any(|line| {
+        let Some(rest) = line.trim_start().strip_prefix("nameserver") else {
+            return false;
+        };
+        let Ok(server) = rest.trim().parse::<std::net::IpAddr>() else {
+            return false;
+        };
+        !server.is_loopback()
+    })
+}
+
+/// Wybiera działający resolv.conf: /etc/resolv.conf, potem pliki generowane
+/// przez NetworkManager/systemd-resolved, na końcu DNS z `nmcli`.
+fn working_resolv_conf(ctx: &Ctx) -> Vec<u8> {
+    let candidates = [
+        "/etc/resolv.conf",
+        "/run/NetworkManager/resolv.conf",
+        "/run/systemd/resolve/resolv.conf",
+    ];
+    for path in candidates {
+        let Ok(content) = fs::read(path) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&content);
+        if resolv_conf_usable(&text) {
+            ctx.log(&format!("resolv.conf: używam {path}"));
+            return content;
+        }
+    }
+    if let Ok(output) = capture(ctx, "nmcli", &["-g", "IP4.DNS", "device", "show"]) {
+        let mut text = String::new();
+        for token in output.stdout.split(|c: char| c.is_whitespace() || c == '|') {
+            let token = token.trim();
+            if let Ok(server) = token.parse::<std::net::IpAddr>() {
+                if !server.is_loopback() {
+                    text.push_str(&format!("nameserver {server}\n"));
+                }
+            }
+        }
+        if !text.is_empty() {
+            ctx.log("resolv.conf: zbudowany z DNS NetworkManagera");
+            return text.into_bytes();
+        }
+    }
+    ctx.log("[ UWAGA] resolv.conf: nie znaleziono działającego DNS - zostawiam oryginał");
+    fs::read("/etc/resolv.conf").unwrap_or_default()
+}
+
 /// Przygotowanie pacmana w chroocie: resolv.conf, mirrorlist, keyring
 /// i synchronizacja baz (`-Sy`). Wymaga sieci (preflight to sprawdza).
 fn prepare_pacman(ctx: &Ctx, target: &Path) -> Result<()> {
     // resolv.conf: w celu bywa wiszącym symlinkiem; NM nadpisze po starcie.
-    let resolv = fs::read("/etc/resolv.conf").unwrap_or_default();
+    let resolv = working_resolv_conf(ctx);
     let target_resolv = target.join("etc/resolv.conf");
     if target_resolv.symlink_metadata().is_ok() {
         remove_file_if_exists(&target_resolv);
@@ -489,6 +544,19 @@ mod tests {
         assert!(stripped.contains("[terminal]"));
         assert!(stripped.contains("[default_session]"));
         assert!(stripped.contains("tuigreet"));
+    }
+
+    #[test]
+    fn resolv_conf_stub_loopback_nie_jest_uzywalny() {
+        assert!(!resolv_conf_usable(
+            "nameserver 127.0.0.53\noptions edns0\n"
+        ));
+        assert!(!resolv_conf_usable("nameserver ::1\n"));
+        assert!(!resolv_conf_usable(""));
+        assert!(resolv_conf_usable("nameserver 10.0.2.3\n"));
+        assert!(resolv_conf_usable(
+            "nameserver 127.0.0.53\nnameserver 192.168.1.1\n"
+        ));
     }
 
     #[test]
