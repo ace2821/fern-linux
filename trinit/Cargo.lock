@@ -90,6 +90,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fern-setup"
+version = "0.1.0"
+
+[[package]]
 name = "fern-snap"
 version = "0.1.0"
 dependencies = [

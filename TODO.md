@@ -400,8 +400,11 @@ Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
   (2026-12-19, commit `b4cfc82`)
 - [ ] instalator v2: ekrany konfiguracji systemu (locale, klawiatura, strefa,
   mirrorlist, swap, kernel/bootloader, hostname), bez usera/DE/aplikacji → reboot
-- [ ] setup pierwszego bootu (GUI): konto, logowanie, pakiety (pacman+paru),
-  aktualizacja z migawką Triboot, wejście do pulpitu bez reboota
+- [x] `fern-setup` CLI (2026-12-19): konto użytkownika, logowanie
+  (SDDM/greetd/autologin), pakiety repo + AUR przez paru jako user,
+  aktualizacja `fpkg -Syu` z migawką, atomowy marker, `--dry-run` (9 testów)
+- [ ] setup pierwszego bootu (GUI): ekrany nad `fern-setup`, podpięcie pod
+  usługę oneshot przed greeterem, wejście do pulpitu bez reboota
 - [x] spike SDDM + seat w QEMU (2026-12-19): greeter działa bez logind,
   ale handoff sesji SDDM nieudowodniony → greetd domyślny dla labwc
   (`docs/sddm-seat-spike.md`); elogind nie istnieje w repo ani AUR

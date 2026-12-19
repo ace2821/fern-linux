@@ -20,6 +20,7 @@ members = [
     "fe-installer",
     "fern-snap",
     "fern-panel",
+    "fern-setup",
 ]
 
 [workspace.package]
