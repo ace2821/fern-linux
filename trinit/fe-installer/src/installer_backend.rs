@@ -661,11 +661,31 @@ impl Ctx {
     }
 
     /// Rekurencyjne odmontowanie drzewa (`umount -R`) dla bind-mountów
-    /// z zagnieżdżonymi montowaniami (/dev, /run).
+    /// z zagnieżdżonymi montowaniami (/dev, /run). Gdy coś trzyma montowanie,
+    /// próbujemy leniwie (`umount -R -l`): instalacja jest już zakończona
+    /// i zsynchronizowana, a odpina drzewo z przestrzeni nazw.
     pub fn umount_recursive(&self, target: &Path) -> Result<()> {
-        let result = run(self, "umount", &["-R", &target.display().to_string()]);
-        self.mounts.borrow_mut().retain(|path| path != target);
-        result.map(|_| ())
+        let target_str = target.display().to_string();
+        match run(self, "umount", &["-R", &target_str]) {
+            Ok(_) => {
+                self.mounts.borrow_mut().retain(|path| path != target);
+                Ok(())
+            }
+            Err(error) => {
+                self.log(&format!(
+                    "UWAGA: umount -R {target_str} nie powiódł się ({error}); próbuję leniwie"
+                ));
+                match run(self, "umount", &["-R", "-l", &target_str]) {
+                    Ok(_) => {
+                        self.mounts.borrow_mut().retain(|path| path != target);
+                        Ok(())
+                    }
+                    Err(lazy_error) => Err(BackendError::new(format!(
+                        "{error}; leniwie też nie: {lazy_error}"
+                    ))),
+                }
+            }
+        }
     }
 
     /// Odmontowanie konkretnej ścieżki (usuwa ją z listy po sukcesie).
@@ -696,11 +716,21 @@ impl Ctx {
                         target.display()
                     ));
                     // Lazy unmount jako ostatnia deska ratunku (cel nie będzie używany).
-                    let _ = run(self, "umount", &["-l", &target.display().to_string()]);
-                    self.mounts.borrow_mut().pop();
-                    if first_error.is_none() {
-                        first_error = Some(error);
+                    match run(self, "umount", &["-l", &target.display().to_string()]) {
+                        Ok(_) => {
+                            self.log(&format!("UWAGA: {} odpięty leniwie", target.display()));
+                        }
+                        Err(lazy_error) => {
+                            self.log(&format!(
+                                "BŁĄD: leniwe odpięcie {} też się nie udało: {lazy_error}",
+                                target.display()
+                            ));
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                        }
                     }
+                    self.mounts.borrow_mut().pop();
                 }
             }
         }
