@@ -56,6 +56,9 @@ sudo install -Dm644 desktop/waybar/style.css "$FF/desktop/waybar/style.css"
 sudo install -Dm644 desktop/fuzzel/fuzzel.ini "$FF/desktop/fuzzel/fuzzel.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini "$FF/desktop/gtk3-settings.ini"
 sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$FF/branding/wallpaper.jpg"
+# Motyw SDDM Fern: dostępny w systemie (używany dopiero, gdy SDDM jest greeterem).
+sudo install -d "$AIROOTFS/usr/share/sddm/themes"
+sudo cp -a desktop/sddm/fern "$AIROOTFS/usr/share/sddm/themes/fern"
 
 # Szkielet domu użytkownika docelowego: customize_airootfs.sh kopiuje to
 # drzewo do /etc/skel squashfs, a FE Installer zakłada konto poleceniem

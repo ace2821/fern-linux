@@ -16,7 +16,9 @@ Wants = ["seatd.service"]
 
 [Service]
 Type = "simple"
-ExecStart = "/usr/bin/sddm"
+# Guard: w live ISO tty1 należy do kiosku FE, a bez zainstalowanego
+# /usr/bin/sddm usługa nie ma czego uruchamiać.
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; [ -x /usr/bin/sddm ] || exit 0; exec /usr/bin/sddm'"
 Tty = "/dev/tty1"
 Restart = "always"
 RestartSec = 1
