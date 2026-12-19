@@ -1,0 +1,25 @@
+# Usługa systemowa: SDDM — ekran logowania z motywem Fern.
+# SDDM rysuje greeter na VT1 (Tty) i po zalogowaniu uruchamia sesję
+# użytkownika (np. `trinit --user` + labwc). Motyw: desktop/sddm/fern.
+#
+# Uwaga: SDDM bez systemd-logind może wymagać seatd albo elogind do
+# zarządzania seatem i sesją (do weryfikacji w QEMU). Dlatego seatd jest
+# tylko Wants (miękko), nie Requires.
+#
+# Uwaga: greetd też zajmuje tty1, a na live ISO tty1 zajmuje kiosk
+# FE Installera — włączaj tylko jednego menedżera logowania naraz.
+
+[Unit]
+Description = "Ekran logowania SDDM (motyw Fern)"
+After = ["dbus.service", "udev-trigger.service", "seatd.service"]
+Wants = ["seatd.service"]
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/sddm"
+Tty = "/dev/tty1"
+Restart = "always"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]

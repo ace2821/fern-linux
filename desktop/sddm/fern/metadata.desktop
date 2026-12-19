@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Fern
+Description=Fern Linux login theme (green)
+Author=Fern Linux
+Copyright=2026 Fern Linux
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=fern
+Theme-API=2.0
