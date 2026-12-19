@@ -57,6 +57,19 @@ if [ -d /root/fern-files ]; then
     cp -a /root/fern-files/desktop/gtk3-settings.ini /home/live/.config/gtk-3.0/settings.ini
     cp -a /root/fern-files/desktop/gtk3-settings.ini /home/live/.config/gtk-4.0/settings.ini
     chown -R live:live /home/live
+    # Szkielet konta docelowego: instalator zakłada użytkownika poleceniem
+    # `useradd -m`, więc komplet .config (usługi sesji, labwc, waybar)
+    # musi już leżeć w /etc/skel squashfs — bez ~/.config/fern/services
+    # sesja greetd (`trinit --user`) pada przy wczytywaniu usług (ENOENT).
+    if [ -d /root/fern-files/skel ]; then
+        cp -a /root/fern-files/skel/. /etc/skel/
+    fi
+    # PAM sesji greeterze greetd (tuigreet): bez tego pliku PAM wpada
+    # w /etc/pam.d/other (pam_deny) i logowanie promptem nie działa.
+    if [ -f /root/fern-files/desktop/greetd/pam.d-greetd-greeter ]; then
+        install -Dm644 /root/fern-files/desktop/greetd/pam.d-greetd-greeter \
+            /etc/pam.d/greetd-greeter
+    fi
     # Profil logowania live (tty1): kiosk FE Installera od razu po autologin.
     # Czekamy na coldplug udev (GPU + klawiatura/mysz) i socket seatd. Bez
     # tego Cage startuje bez /dev/dri, bez urządzeń wejściowych albo bez

@@ -40,7 +40,8 @@ sudo install -Dm644 scripts/qemu/services/getty-tty2.toml "$AIROOTFS/usr/lib/fer
 # Pliki dla customize_airootfs.sh (użytkownik live, konfiguracje pulpitu).
 FF="$AIROOTFS/root/fern-files"
 sudo install -d "$FF/services-system" "$FF/services-user" \
-    "$FF/desktop/labwc" "$FF/desktop/waybar" "$FF/desktop/fuzzel" "$FF/branding"
+    "$FF/desktop/labwc" "$FF/desktop/waybar" "$FF/desktop/fuzzel" \
+    "$FF/desktop/greetd" "$FF/branding"
 sudo cp -a services/system/. "$FF/services-system/"
 # Sesja live (12a): Cage+FE Installer zamiast labwc — pomijamy labwc.toml.
 # (waybar/swaybg jechały z autostartu labwc, więc też znikają z live.)
@@ -55,6 +56,33 @@ sudo install -Dm644 desktop/waybar/style.css "$FF/desktop/waybar/style.css"
 sudo install -Dm644 desktop/fuzzel/fuzzel.ini "$FF/desktop/fuzzel/fuzzel.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini "$FF/desktop/gtk3-settings.ini"
 sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$FF/branding/wallpaper.jpg"
+
+# Szkielet domu użytkownika docelowego: customize_airootfs.sh kopiuje to
+# drzewo do /etc/skel squashfs, a FE Installer zakłada konto poleceniem
+# `useradd -m` — bez ~/.config/fern/services sesja greetd (`trinit --user`)
+# pada przy wczytywaniu usług użytkownika (ENOENT, zweryfikowane w QEMU).
+# Kiosk live (fe-installer.toml) NIE jedzie na cel — jest tylko w live home.
+sudo install -d "$FF/skel/.config/fern/services" \
+    "$FF/skel/.config/labwc" "$FF/skel/.config/waybar" \
+    "$FF/skel/.config/fuzzel" "$FF/skel/.config/gtk-3.0" \
+    "$FF/skel/.config/gtk-4.0" "$FF/skel/.config/fastfetch"
+for f in services/user/*.toml; do
+    [ "$(basename "$f")" = "fe-installer.toml" ] && continue
+    sudo install -Dm644 "$f" "$FF/skel/.config/fern/services/$(basename "$f")"
+done
+sudo install -Dm644 desktop/labwc/rc.xml "$FF/skel/.config/labwc/rc.xml"
+sudo install -Dm644 desktop/labwc/autostart "$FF/skel/.config/labwc/autostart"
+sudo install -Dm644 desktop/waybar/config.jsonc "$FF/skel/.config/waybar/config.jsonc"
+sudo install -Dm644 desktop/waybar/style.css "$FF/skel/.config/waybar/style.css"
+sudo install -Dm644 desktop/fuzzel/fuzzel.ini "$FF/skel/.config/fuzzel/fuzzel.ini"
+sudo install -Dm644 desktop/gtk3-settings.ini "$FF/skel/.config/gtk-3.0/settings.ini"
+sudo install -Dm644 desktop/gtk3-settings.ini "$FF/skel/.config/gtk-4.0/settings.ini"
+sudo install -Dm644 desktop/fastfetch/config.jsonc "$FF/skel/.config/fastfetch/config.jsonc"
+sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$FF/skel/.config/fern/wallpaper.jpg"
+# PAM sesji greeterze greetd: bez /etc/pam.d/greetd-greeter PAM wpada
+# w /etc/pam.d/other (pam_deny) — patrz pułapka 18 w AGENTS.md. Obrazy
+# testowe (build-rootfs*.sh) ten plik instalują; cel ISO go nie miał.
+sudo install -Dm644 desktop/greetd/pam.d-greetd-greeter "$FF/desktop/greetd/pam.d-greetd-greeter"
 
 # Pakiet Calamares (build z AUR w build/calamares-root — patrz decyzje).
 sudo install -d "$AIROOTFS/root/packages"
