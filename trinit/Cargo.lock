@@ -83,6 +83,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fern-panel"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
+
+[[package]]
 name = "fern-snap"
 version = "0.1.0"
 dependencies = [

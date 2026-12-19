@@ -1,0 +1,14 @@
+# Panel DE Fern: dolny pasek z menu w stylu Whiskera.
+# Uruchamiany w sesji użytkownika (trinit --user), obok labwc.
+
+[Unit]
+Description = "Panel DE Fern"
+
+[Service]
+Type = "simple"
+ExecStart = "/usr/bin/fern-panel"
+Restart = "always"
+RestartSec = 1
+
+[Install]
+WantedBy = ["multi-user.target"]

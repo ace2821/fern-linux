@@ -19,6 +19,7 @@ members = [
     "trinit-parse",
     "fe-installer",
     "fern-snap",
+    "fern-panel",
 ]
 
 [workspace.package]
