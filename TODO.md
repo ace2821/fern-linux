@@ -391,12 +391,22 @@ w QEMU: `fpkg snapshot "opis"` → `fpkg snapshots` → `fpkg rollback <id>`
 Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
 `docs/de-plan.md` (DE) i `docs/instalator-v2-plan.md` (instalator + setup).
 
-- [ ] rekonesans archinstall (dokładne moduły/ekrany) i specyfikacja UI DE
-- [ ] instalator v2: konfiguracja systemu bez usera/DE/aplikacji → reboot
-- [ ] setup pierwszego bootu: konto, logowanie, pakiety (pacman+paru),
+- [x] rekonesans archinstall → `docs/recon-archinstall.md` (2026-12-19)
+- [x] specyfikacja UI DE → `docs/de-ui-spec.md` (2026-12-19)
+- [x] analiza ryzyk całego etapu → `docs/ryzyka-nowy-etap.md` (2026-12-19)
+- [x] `fern-panel` v1: dolny panel GTK4, menu Whisker-like, tray, zegar,
+  `--self-test` (2026-12-19, commit `1aadc12`)
+- [x] motyw SDDM Fern (QML, zielone tło) + usługa `sddm.toml`
+  (2026-12-19, commit `b4cfc82`)
+- [ ] instalator v2: ekrany konfiguracji systemu (locale, klawiatura, strefa,
+  mirrorlist, swap, kernel/bootloader, hostname), bez usera/DE/aplikacji → reboot
+- [ ] setup pierwszego bootu (GUI): konto, logowanie, pakiety (pacman+paru),
   aktualizacja z migawką Triboot, wejście do pulpitu bez reboota
-- [ ] DE: fork labwc (`fern-wm`), własny panel Rust/GTK4, menu Whisker-like,
-  centrum ustawień, motyw SDDM Fern
+- [ ] spike SDDM + seat (seatd vs elogind) w QEMU
+- [ ] fork labwc (`fern-wm`) i integracja DE w ISO
+
+**Blokada:** publikacja nowych pakietów (`fe-installer 0.1.0-16`,
+`fern-panel`, motyw SDDM) czeka na odblokowanie keyringu GitHub.
 
 **Jak sprawdzić:** po każdym kamieniu milowym test w QEMU (instalacja →
 reboot → setup → pulpit) oraz `cargo test --workspace`.
