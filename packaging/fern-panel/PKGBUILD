@@ -1,0 +1,27 @@
+# Pakiet panelu DE Fern (GTK4).
+#
+# Budowanie jak pozostałe pakiety: tarball źródeł workspace
+# `trinit-<wersja>.tar.gz` obok PKGBUILD-a. Suma SKIP: własne źródła.
+
+pkgname=fern-panel
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fern Linux desktop panel: bottom bar with Whisker-like menu (GTK4)"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('gtk4')
+optdepends=('alacritty: uruchamianie aplikacji terminalowych')
+makedepends=('cargo' 'rust')
+source=("trinit-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p fern-panel
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/fern-panel "$pkgdir/usr/bin/fern-panel"
+}

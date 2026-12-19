@@ -1,0 +1,29 @@
+# Pakiet konfiguracji pierwszego bootu Fern Linux.
+#
+# Budowanie jak pozostałe pakiety: tarball źródeł workspace
+# `trinit-<wersja>.tar.gz` obok PKGBUILD-a. Suma SKIP: własne źródła.
+
+pkgname=fern-setup
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Fern Linux first-boot setup: user, login, packages, system update"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('pacman' 'shadow' 'util-linux')
+optdepends=('fern-snap: aktualizacja systemu z migawką Triboot'
+            'paru: instalacja pakietów AUR'
+            'sddm: greeter domyślny')
+makedepends=('cargo' 'rust')
+source=("trinit-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p fern-setup
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/fern-setup "$pkgdir/usr/bin/fern-setup"
+}
