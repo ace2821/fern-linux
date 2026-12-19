@@ -325,7 +325,14 @@ ISO z FE zbudowane i zweryfikowane 2026-12-18
 instalacja CLI na pusty dysk (GRUB i Triboot) + boot przez OVMF do greetd,
 ESP 1 GiB przy Triboot. Klikany przebieg GUI wykonany 2026-12-18: pełna instalacja przeszła,
 wykrył dwa błędy (brak montowania `/home` z fstab, restart z GUI) — oba
-naprawione; dalej: potwierdzenie na finalnym ISO.
+naprawione.
+**2026-12-19:** ISO `fern-linux-2026.12.19` zbudowane (fe-installer
+0.1.0-15). W live wykryte i naprawione dwa kolejne błędy (zweryfikowane
+wstrzykniętym pakietem 0.1.0-16): DNS w chrootcie (brak `/etc/resolv.conf`,
+stub 127.0.0.53 → DNS z nmcli) i końcowe odmontowanie celu (leniwy umount
+zamiast błędu). Instalacja CLI: `INSTALL_RC=0`, autologin labwc działa,
+`git`/`htop` zainstalowane. **Zostało:** odblokować keyring, opublikować
+fe-installer 0.1.0-16 i przebudować ISO (git push czeka na token GitHub).
 
 **Jak sprawdzić (12a):** po publikacji pakietu `fe-installer`
 i przełączeniu autostartu ISO na Cage — zrzut ekranu instalatora
