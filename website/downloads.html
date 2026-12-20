@@ -3,120 +3,124 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Downloads</title>
+  <title>Downloads — Fern Linux</title>
   <meta name="description" content="Jak pobrać i zbudować Fern Linux: budowanie ISO ze źródeł, repozytorium pakietów [fern] dla pacmana oraz testowanie w QEMU.">
   <link rel="icon" href="assets/logo.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<header class="site-header">
-  <div class="wrap header-inner">
-    <a class="brand" href="index.html">
-      <img src="assets/logo.png" alt="Logo Fern Linux">
-      <span>Fern Linux<small>Lekki Arch z własnym initem</small></span>
-    </a>
-    <nav class="main-nav" aria-label="Nawigacja główna">
-      <ul>
-        <li><a href="index.html">Home</a></li>
-        <li><a href="downloads.html" aria-current="page">Downloads</a></li>
-        <li><a href="docs.html">Docs</a></li>
-        <li><a href="github.html">GitHub</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+  <a class="skip-link" href="#main-content">Przejdź do treści</a>
 
-<main>
-  <div class="wrap">
-
-    <div class="page-head">
-      <h1>Downloads</h1>
-      <p class="lead">Jak zdobyć Fern Linux: zbuduj ISO ze źródeł albo
-      dodaj nasze repozytorium pakietów do istniejącego Archa.</p>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html" aria-label="Fern Linux — strona główna">
+        <img src="assets/logo.png" alt="Logo Fern Linux" width="40" height="40">
+        <span>
+          <strong>Fern Linux</strong>
+          <small>Lekki Arch z własnym initem</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Nawigacja główna">
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="downloads.html" aria-current="page">Downloads</a></li>
+          <li><a href="docs.html">Docs</a></li>
+          <li><a href="github.html">GitHub</a></li>
+        </ul>
+      </nav>
     </div>
+  </header>
 
-    <div class="note warn">
-      <strong>ISO do pobrania wkrótce — buduj ze źródeł</strong>
-      <p>Gotowego obrazu ISO nie publikujemy jeszcze do pobrania.
-      System zbudujesz samodzielnie ze źródeł — instrukcja poniżej
-      zajmuje kilka minut na komputerze z Archem.</p>
-    </div>
+  <main id="main-content">
+    <div class="wrap">
 
-    <section aria-labelledby="iso">
-      <h2 id="iso">Budowanie ISO ze źródeł</h2>
-      <p>Potrzebujesz systemu opartego na Archu z zainstalowanym pakietem
-      <code>archiso</code> (skrypt budujący używa <code>mkarchiso</code>
-      przez <code>sudo</code>). Potem:</p>
-      <pre><code>git clone &lt;adres-repo-źródeł-Fern-Linux&gt; FernLinux
+      <div class="page-head">
+        <h1>Downloads</h1>
+        <p class="lead">Jak zdobyć Fern Linux: zbuduj ISO ze źródeł albo
+        dodaj nasze repozytorium pakietów do istniejącego Archa.</p>
+      </div>
+
+      <div class="note warn">
+        <strong>Obrazy ISO budujemy ze źródeł</strong>
+        <p>Obrazy ISO budujemy ze źródeł projektu. System zbudujesz
+        samodzielnie na komputerze z Archem — instrukcja poniżej zajmuje
+        kilka minut.</p>
+      </div>
+
+      <section aria-labelledby="iso">
+        <h2 id="iso">Budowanie ISO ze źródeł</h2>
+        <p>Potrzebujesz systemu opartego na Archu z zainstalowanym pakietem
+        <code>archiso</code> (skrypt budujący używa <code>mkarchiso</code>
+        przez <code>sudo</code>). Potem:</p>
+        <pre><code>git clone &lt;adres-repo-źródeł-Fern-Linux&gt; FernLinux
 cd FernLinux
 ./scripts/qemu/build-iso.sh</code></pre>
-      <p>Wynik znajdziesz w katalogu <code>build/vm/</code> jako plik
-      <code>fern-linux-*-x86_64.iso</code>. Źródła projektu nie są jeszcze
-      opublikowane w publicznym repozytorium — adres powyżej wpisz
-      z własnej kopii źródeł. Gdy tylko główne repozytorium pojawi się
-      na GitHubie, podlinkujemy je tutaj.</p>
-      <p>Zbudowane ISO uruchomisz w QEMU skryptem:</p>
-      <pre><code>./scripts/qemu/run-iso.sh</code></pre>
-      <p>Skrypt sam tworzy pusty dysk instalacyjny 20&nbsp;GB
-      (<code>build/vm/install.img</code>), jeśli jeszcze go nie ma.</p>
-    </section>
+        <p>Wynik znajdziesz w katalogu <code>build/vm/</code> jako plik
+        <code>fern-linux-*-x86_64.iso</code>. Źródła projektu nie są jeszcze
+        opublikowane w publicznym repozytorium — adres powyżej wpisz
+        z własnej kopii źródeł. Gdy tylko główne repozytorium pojawi się
+        na GitHubie, podlinkujemy je tutaj.</p>
+        <p>Zbudowane ISO uruchomisz w QEMU skryptem:</p>
+        <pre><code>./scripts/qemu/run-iso.sh</code></pre>
+        <p>Skrypt sam tworzy pusty dysk instalacyjny 20&nbsp;GB
+        (<code>build/vm/install.img</code>), jeśli jeszcze go nie ma.</p>
+      </section>
 
-    <section aria-labelledby="repo">
-      <h2 id="repo">Repozytorium pakietów [fern]</h2>
-      <p>Pakiet <code>trinit</code> oraz pozostałe pakiety Fern Linux
-      publikujemy w własnym repozytorium pacmana. Aby z niego korzystać,
-      dopisz sekcję <code>[fern]</code> do pliku
-      <code>/etc/pacman.conf</code> (najlepiej nad sekcją <code>[core]</code>):</p>
-      <pre><code>[fern]
+      <section aria-labelledby="repo">
+        <h2 id="repo">Repozytorium pakietów [fern]</h2>
+        <p>Pakiet <code>trinit</code> oraz pozostałe pakiety Fern Linux
+        publikujemy w własnym repozytorium pacmana. Aby z niego korzystać,
+        dopisz sekcję <code>[fern]</code> do pliku
+        <code>/etc/pacman.conf</code> (najlepiej nad sekcją <code>[core]</code>):</p>
+        <pre><code>[fern]
 SigLevel = Optional TrustAll
 Server = https://ace2821.github.io/fern-linux-pkgs</code></pre>
-      <p>Następnie odśwież bazę pakietów i zainstaluj Trinita:</p>
-      <pre><code>sudo pacman -Sy
+        <p>Następnie odśwież bazę pakietów i zainstaluj Trinita:</p>
+        <pre><code>sudo pacman -Sy
 sudo pacman -S trinit</code></pre>
-      <div class="note">
-        <strong>Uwaga o podpisach</strong>
-        <p><code>SigLevel = Optional TrustAll</code> to świadomy kompromis
-        wersji 0.1 — repozytorium nie jest jeszcze podpisywane GPG.
-        Podpisywanie pakietów jest w planach, ale na razie traktuj
-        repozytorium [fern] jak źródło eksperymentalne.</p>
-      </div>
-      <p>Szczegóły i źródła pakietów znajdziesz w repozytorium
-      <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>.</p>
-    </section>
+        <div class="note">
+          <strong>Uwaga o podpisach</strong>
+          <p><code>SigLevel = Optional TrustAll</code> to świadomy kompromis:
+          repozytorium nie jest podpisywane GPG, więc traktuj je jak źródło
+          eksperymentalne.</p>
+        </div>
+        <p>Szczegóły i źródła pakietów znajdziesz w repozytorium
+        <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>.</p>
+      </section>
 
-    <section aria-labelledby="qemu">
-      <h2 id="qemu">Wymagania i testowanie w QEMU</h2>
-      <p>Fern Linux rozwijamy i testujemy wyłącznie w maszynie wirtualnej
-      QEMU — najpierw tam, potem dopiero gdzie indziej. Do uruchomienia
-      ISO potrzebujesz:</p>
-      <ul>
-        <li>komputera x86_64 z QEMU (<code>qemu-desktop</code> na Archu);</li>
-        <li>akceleracji <code>/dev/kvm</code>, jeśli jest dostępna —
+      <section aria-labelledby="qemu">
+        <h2 id="qemu">Wymagania i testowanie w QEMU</h2>
+        <p>Fern Linux rozwijamy i testujemy wyłącznie w maszynie wirtualnej
+        QEMU — najpierw tam, potem dopiero gdzie indziej. Do uruchomienia
+        ISO potrzebujesz:</p>
+        <ul>
+          <li>komputera x86_64 z QEMU (<code>qemu-desktop</code> na Archu);</li>
+          <li>akceleracji <code>/dev/kvm</code>, jeśli jest dostępna —
           system wtedy działa wyraźnie szybciej;</li>
-        <li>około 2&nbsp;GB pamięci RAM dla maszyny wirtualnej oraz miejsca
+          <li>około 2&nbsp;GB pamięci RAM dla maszyny wirtualnej oraz miejsca
           na dysk instalacyjny gościa (skrypt tworzy plik 20&nbsp;GB).</li>
-      </ul>
-      <p>Do samej pracy nad binarkami trinita potrzebny jest dodatkowo
-      Rust (<code>rustup</code>). Pamiętaj: instalator na prawdziwy dysk
-      jest wciąż w budowie — nie instaluj Fern Linux na fizycznym sprzęcie
-      jako systemu produkcyjnego. Najpierw QEMU.</p>
-    </section>
+        </ul>
+        <p>Do samej pracy nad binarkami trinita potrzebny jest dodatkowo
+        Rust (<code>rustup</code>). Pamiętaj: instalator na prawdziwy dysk
+        jest wciąż w budowie — nie instaluj Fern Linux na fizycznym sprzęcie
+        jako systemu produkcyjnego. Najpierw QEMU.</p>
+      </section>
 
-  </div>
-</main>
+    </div>
+  </main>
 
-<footer class="site-footer">
-  <div class="wrap footer-inner">
-    <p>Fern Linux — projekt hobbystyczny w rozwoju.</p>
-    <nav class="foot-nav" aria-label="Stopka">
-      <a href="index.html">Home</a>
-      <a href="downloads.html">Downloads</a>
-      <a href="docs.html">Docs</a>
-      <a href="github.html">GitHub</a>
-    </nav>
-  </div>
-</footer>
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p class="footer-copy">Fern Linux — projekt hobbystyczny.</p>
+      <nav class="foot-nav" aria-label="Stopka">
+        <a href="index.html">Home</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="docs.html">Docs</a>
+        <a href="github.html">GitHub</a>
+      </nav>
+    </div>
+  </footer>
 
 </body>
 </html>

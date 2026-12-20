@@ -3,111 +3,116 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Docs</title>
+  <title>Docs — Fern Linux</title>
   <meta name="description" content="Dokumentacja Fern Linux: architektura Trinita (PID 1, trinitd, trictl, trinit-parse, trinit-core), format usług TOML, komendy trictl, zgodność z pakietami Archa, repozytorium [fern], instalator FE Installer oraz bootloader Triboot.">
   <link rel="icon" href="assets/logo.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
-<header class="site-header">
-  <div class="wrap header-inner">
-    <a class="brand" href="index.html">
-      <img src="assets/logo.png" alt="Logo Fern Linux">
-      <span>Fern Linux<small>Lekki Arch z własnym initem</small></span>
-    </a>
-    <nav class="main-nav" aria-label="Nawigacja główna">
-      <ul>
-        <li><a href="index.html">Home</a></li>
-        <li><a href="downloads.html">Downloads</a></li>
-        <li><a href="docs.html" aria-current="page">Docs</a></li>
-        <li><a href="github.html">GitHub</a></li>
-      </ul>
-    </nav>
-  </div>
-</header>
+  <a class="skip-link" href="#main-content">Przejdź do treści</a>
 
-<main>
-  <div class="wrap">
-
-    <div class="page-head">
-      <h1>Docs</h1>
-      <p class="lead">Wszystko, co trzeba wiedzieć o Fern Linux w jednym
-      miejscu: jak zbudowany jest Trinit, jak sterować usługami komendą
-      <code>trictl</code>, jak pisać własne usługi w TOML-u, jak działają
-      instalator FE Installer i bootloader Triboot oraz skąd pobrać pakiety
-      z repozytorium <code>[fern]</code>.</p>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="index.html" aria-label="Fern Linux — strona główna">
+        <img src="assets/logo.png" alt="Logo Fern Linux" width="40" height="40">
+        <span>
+          <strong>Fern Linux</strong>
+          <small>Lekki Arch z własnym initem</small>
+        </span>
+      </a>
+      <nav class="main-nav" aria-label="Nawigacja główna">
+        <ul>
+          <li><a href="index.html">Home</a></li>
+          <li><a href="downloads.html">Downloads</a></li>
+          <li><a href="docs.html" aria-current="page">Docs</a></li>
+          <li><a href="github.html">GitHub</a></li>
+        </ul>
+      </nav>
     </div>
+  </header>
 
-    <div class="note">
-      <strong>Na tej stronie</strong>
-      <ul>
-        <li><a href="#trinit">Trinit — architektura systemu startowego</a></li>
-        <li><a href="#trictl">Komendy <code>trictl</code> z przykładami</a></li>
-        <li><a href="#toml">Format usług TOML — pełny przykład i opis pól</a></li>
-        <li><a href="#zgodnosc-arch">Zgodność z pakietami Archa</a></li>
-        <li><a href="#repo-fern">Repozytorium [fern] i instalacja pakietów</a></li>
-        <li><a href="#fe-installer">FE Installer — własny instalator</a></li>
-        <li><a href="#triboot">Triboot — własny bootloader UEFI</a></li>
-        <li><a href="#dalej">Gdzie dalej</a></li>
-      </ul>
-    </div>
+  <main id="main-content">
+    <div class="wrap">
 
-    <section aria-labelledby="trinit">
-      <h2 id="trinit">Trinit — architektura systemu startowego</h2>
-      <p>Trinit to własny init Fern Linux napisany w Rust. Zastępuje systemd
-      jako proces PID&nbsp;1, ale celowo jest zrobiony inaczej: zamiast
-      jednego dużego programu składa się z kilku małych, z których każdy
-      robi jedną rzecz. Całość trzyma wspólnie biblioteka
-      <code>trinit-core</code>.</p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Program</th><th>Rola</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>trinit</code></td><td>PID&nbsp;1. Uruchamia go jądro parametrem <code>init=/usr/bin/trinit</code>. Tylko montuje systemy plików, tworzy potrzebne katalogi w <code>/run</code>, zbiera procesy-zombie, łapie sygnały wyłączenia i pilnuje <code>trinitd</code>. Nic więcej — PID&nbsp;1 nie może zginąć, bo wtedy jądro wpada w panic.</td></tr>
-            <tr><td><code>trinitd</code></td><td>Menedżer usług. Czyta definicje usług raz, na starcie, po czym odpala je równolegle według zależności, restartuje po awariach, zapisuje logi i zatrzymuje wszystko przy wyłączeniu systemu. To on faktycznie „rządzi” usługami.</td></tr>
-            <tr><td><code>trictl</code></td><td>Narzędzie użytkownika: <code>status</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>poweroff</code>, <code>reboot</code>. Rozmawia z <code>trinitd</code> przez gniazdo Unix <code>/run/trinit/control.sock</code>.</td></tr>
-            <tr><td><code>trinit-parse</code></td><td>Narzędzie diagnostyczne. Pokazuje, jak Trinit rozumie dany plik usługi, albo rysuje plan startu usług. Niczego nie uruchamia i nie wymaga uprawnień roota.</td></tr>
-            <tr><td><code>trinit-core</code></td><td>Wspólna biblioteka (część projektu, nie program dla użytkownika): model usługi oraz parsery plików <code>.service</code> i <code>.toml</code>, z których korzystają pozostałe programy Trinita.</td></tr>
-          </tbody>
-        </table>
+      <div class="page-head">
+        <h1>Docs</h1>
+        <p class="lead">Wszystko, co trzeba wiedzieć o Fern Linux w jednym
+        miejscu: jak zbudowany jest Trinit, jak sterować usługami komendą
+        <code>trictl</code>, jak pisać własne usługi w TOML-u, jak działają
+        instalator FE Installer i bootloader Triboot oraz skąd pobrać pakiety
+        z repozytorium <code>[fern]</code>.</p>
       </div>
-      <p>Dlaczego PID&nbsp;1 i menedżer to dwa osobne procesy? Mały PID&nbsp;1
-      jest łatwy do przejrzenia i trudny do zepsucia, a gdy menedżer się
-      wywali, PID&nbsp;1 po prostu uruchamia go ponownie. Usługi niezależne
-      od siebie startują równolegle, więc czas startu systemu to najdłuższa
-      zależność, a nie suma czasów każdej usługi.</p>
-      <p>Ten sam Trinit w trybie <code>trinit --user</code> obsługuje także
-      usługi zalogowanego użytkownika — na przykład PipeWire i pulpit labwc.
-      Nie mieszają się one z usługami systemowymi.</p>
-    </section>
 
-    <section aria-labelledby="trictl">
-      <h2 id="trictl">Komendy <code>trictl</code></h2>
-      <p><code>trictl</code> to małe narzędzie użytkownika do sterowania
-      Trinitem — odpowiednik <code>systemctl</code>, ale bez udawania,
-      że jesteśmy systemd.</p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Komenda</th><th>Znaczenie</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>trictl status</code></td><td>Co działa, co padło, co jest w trakcie uruchamiania (jedna linia na usługę).</td></tr>
-            <tr><td><code>trictl start &lt;usługa&gt;</code></td><td>Uruchamia jedną usługę.</td></tr>
-            <tr><td><code>trictl stop &lt;usługa&gt;</code></td><td>Zatrzymuje jedną usługę.</td></tr>
-            <tr><td><code>trictl restart &lt;usługa&gt;</code></td><td>Zatrzymuje usługę i uruchamia ją ponownie.</td></tr>
-            <tr><td><code>trictl reload</code></td><td>Przeładowuje usługi typu notify-reload (wysyła im sygnał SIGUSR1).</td></tr>
-            <tr><td><code>trictl poweroff</code></td><td>Grzeczne wyłączenie maszyny.</td></tr>
-            <tr><td><code>trictl reboot</code></td><td>Restart komputera.</td></tr>
-            <tr><td><code>trictl --version</code></td><td>Pokazuje wersję.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <h3>Przykłady użycia</h3>
-      <pre><code># Co działa, a co padło:
+      <nav class="note toc" aria-labelledby="toc-title">
+        <strong id="toc-title">Na tej stronie</strong>
+        <ul>
+          <li><a href="#trinit">Trinit — architektura systemu startowego</a></li>
+          <li><a href="#trictl">Komendy <code>trictl</code> z przykładami</a></li>
+          <li><a href="#toml">Format usług TOML — pełny przykład i opis pól</a></li>
+          <li><a href="#zgodnosc-arch">Zgodność z pakietami Archa</a></li>
+          <li><a href="#repo-fern">Repozytorium [fern] i instalacja pakietów</a></li>
+          <li><a href="#fe-installer">FE Installer — własny instalator</a></li>
+          <li><a href="#triboot">Triboot — własny bootloader UEFI</a></li>
+          <li><a href="#dalej">Gdzie dalej</a></li>
+        </ul>
+      </nav>
+
+      <section aria-labelledby="trinit">
+        <h2 id="trinit">Trinit — architektura systemu startowego</h2>
+        <p>Trinit to własny init Fern Linux napisany w Rust. Zastępuje systemd
+        jako proces PID&nbsp;1, ale celowo jest zrobiony inaczej: zamiast
+        jednego dużego programu składa się z kilku małych, z których każdy
+        robi jedną rzecz. Całość trzyma wspólnie biblioteka
+        <code>trinit-core</code>.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Program</th><th scope="col">Rola</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>trinit</code></td><td>PID&nbsp;1. Uruchamia go jądro parametrem <code>init=/usr/bin/trinit</code>. Tylko montuje systemy plików, tworzy potrzebne katalogi w <code>/run</code>, zbiera procesy-zombie, łapie sygnały wyłączenia i pilnuje <code>trinitd</code>. Nic więcej — PID&nbsp;1 nie może zginąć, bo wtedy jądro wpada w panic.</td></tr>
+              <tr><td><code>trinitd</code></td><td>Menedżer usług. Czyta definicje usług raz, na starcie, po czym odpala je równolegle według zależności, restartuje po awariach, zapisuje logi i zatrzymuje wszystko przy wyłączeniu systemu. To on faktycznie „rządzi” usługami.</td></tr>
+              <tr><td><code>trictl</code></td><td>Narzędzie użytkownika: <code>status</code>, <code>start</code>, <code>stop</code>, <code>restart</code>, <code>poweroff</code>, <code>reboot</code>. Rozmawia z <code>trinitd</code> przez gniazdo Unix <code>/run/trinit/control.sock</code>.</td></tr>
+              <tr><td><code>trinit-parse</code></td><td>Narzędzie diagnostyczne. Pokazuje, jak Trinit rozumie dany plik usługi, albo rysuje plan startu usług. Niczego nie uruchamia i nie wymaga uprawnień roota.</td></tr>
+              <tr><td><code>trinit-core</code></td><td>Wspólna biblioteka (część projektu, nie program dla użytkownika): model usługi oraz parsery plików <code>.service</code> i <code>.toml</code>, z których korzystają pozostałe programy Trinita.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Dlaczego PID&nbsp;1 i menedżer to dwa osobne procesy? Mały PID&nbsp;1
+        jest łatwy do przejrzenia i trudny do zepsucia, a gdy menedżer się
+        wywali, PID&nbsp;1 po prostu uruchamia go ponownie. Usługi niezależne
+        od siebie startują równolegle, więc czas startu systemu to najdłuższa
+        zależność, a nie suma czasów każdej usługi.</p>
+        <p>Ten sam Trinit w trybie <code>trinit --user</code> obsługuje także
+        usługi zalogowanego użytkownika — na przykład PipeWire i pulpit labwc.
+        Nie mieszają się one z usługami systemowymi.</p>
+      </section>
+
+      <section aria-labelledby="trictl">
+        <h2 id="trictl">Komendy <code>trictl</code></h2>
+        <p><code>trictl</code> to małe narzędzie użytkownika do sterowania
+        Trinitem — odpowiednik <code>systemctl</code>, ale bez udawania,
+        że jesteśmy systemd.</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Komenda</th><th scope="col">Znaczenie</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>trictl status</code></td><td>Co działa, co padło, co jest w trakcie uruchamiania (jedna linia na usługę).</td></tr>
+              <tr><td><code>trictl start &lt;usługa&gt;</code></td><td>Uruchamia jedną usługę.</td></tr>
+              <tr><td><code>trictl stop &lt;usługa&gt;</code></td><td>Zatrzymuje jedną usługę.</td></tr>
+              <tr><td><code>trictl restart &lt;usługa&gt;</code></td><td>Zatrzymuje usługę i uruchamia ją ponownie.</td></tr>
+              <tr><td><code>trictl reload</code></td><td>Przeładowuje usługi typu notify-reload (wysyła im sygnał SIGUSR1).</td></tr>
+              <tr><td><code>trictl poweroff</code></td><td>Grzeczne wyłączenie maszyny.</td></tr>
+              <tr><td><code>trictl reboot</code></td><td>Restart komputera.</td></tr>
+              <tr><td><code>trictl --version</code></td><td>Pokazuje wersję.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3>Przykłady użycia</h3>
+        <pre><code># Co działa, a co padło:
 trictl status
 
 # Uruchom, zatrzymaj i zrestartuj jedną usługę:
@@ -118,39 +123,39 @@ trictl restart dbus.service
 # Grzeczne wyłączenie i restart całej maszyny:
 trictl poweroff
 trictl reboot</code></pre>
-      <p>Przykład wyniku <code>trictl status</code>:</p>
-      <pre><code>dbus.service running 412 3s
+        <p>Przykład wyniku <code>trictl status</code>:</p>
+        <pre><code>dbus.service running 412 3s
 network-manager.service running 501 2s
 bluetooth.service failed - -</code></pre>
-      <p>Przed uruchomieniem nowej usługi warto sprawdzić, jak Trinit ją
-      rozumie, narzędziem <code>trinit-parse</code>:</p>
-      <pre><code># Podgląd jednej definicji usługi:
+        <p>Przed uruchomieniem nowej usługi warto sprawdzić, jak Trinit ją
+        rozumie, narzędziem <code>trinit-parse</code>:</p>
+        <pre><code># Podgląd jednej definicji usługi:
 trinit-parse /usr/lib/fern/services/przyklad.toml
 
 # Plan startu wszystkich usług z katalogu (fale i braki w zależnościach):
 trinit-parse --plan /usr/lib/fern/services</code></pre>
-    </section>
+      </section>
 
-    <section aria-labelledby="toml">
-      <h2 id="toml">Format usług TOML</h2>
-      <p>Własne usługi Fern Linux piszemy w TOML-u — czytelnym formacie
-      tekstowym, w którym literówka kończy się jasnym błędem z nazwą pola,
-      a nie cichym zepsuciem startu systemu.</p>
-      <p>Pliki usług leżą w trzech miejscach:</p>
-      <ul>
-        <li><code>/usr/lib/fern/services/</code> — usługi systemowe Fern Linux;</li>
-        <li><code>/etc/fern/services/</code> — nadpisania administratora (mają priorytet);</li>
-        <li><code>~/.config/fern/services/</code> — usługi sesji użytkownika (np. PipeWire, labwc).</li>
-      </ul>
-      <p>Nazwa usługi bierze się z nazwy pliku: <code>dbus.toml</code> to
-      usługa <code>dbus.service</code>. Dzięki temu w zależnościach można
-      pisać <code>After = ["dbus.service"]</code> tak samo jak w plikach
-      z pakietów Archa. Minimalny plik usługi to dosłownie dwie linie:</p>
-      <pre><code>[Service]
+      <section aria-labelledby="toml">
+        <h2 id="toml">Format usług TOML</h2>
+        <p>Własne usługi Fern Linux piszemy w TOML-u — czytelnym formacie
+        tekstowym, w którym literówka kończy się jasnym błędem z nazwą pola,
+        a nie cichym zepsuciem startu systemu.</p>
+        <p>Pliki usług leżą w trzech miejscach:</p>
+        <ul>
+          <li><code>/usr/lib/fern/services/</code> — usługi systemowe Fern Linux;</li>
+          <li><code>/etc/fern/services/</code> — nadpisania administratora (mają priorytet);</li>
+          <li><code>~/.config/fern/services/</code> — usługi sesji użytkownika (np. PipeWire, labwc).</li>
+        </ul>
+        <p>Nazwa usługi bierze się z nazwy pliku: <code>dbus.toml</code> to
+        usługa <code>dbus.service</code>. Dzięki temu w zależnościach można
+        pisać <code>After = ["dbus.service"]</code> tak samo jak w plikach
+        z pakietów Archa. Minimalny plik usługi to dosłownie dwie linie:</p>
+        <pre><code>[Service]
 ExecStart = "/usr/bin/labwc"</code></pre>
 
-      <h3>Pełny przykład pliku usługi</h3>
-      <pre><code>[Unit]
+        <h3>Pełny przykład pliku usługi</h3>
+        <pre><code>[Unit]
 Description = "Przykładowy demon Fern Linux"
 After = ["dbus.service", "udev-trigger.service"]
 Before = ["greetd.service"]
@@ -167,284 +172,283 @@ RestartSec = 2
 
 [Install]
 WantedBy = ["multi-user.target"]</code></pre>
-      <p>Plik ma trzy sekcje: <code>[Unit]</code> opisuje usługę i jej
-      zależności od innych, <code>[Service]</code> mówi, co i jak uruchomić,
-      a <code>[Install]</code> — przy jakim celu (target) usługa ma startować.</p>
+        <p>Plik ma trzy sekcje: <code>[Unit]</code> opisuje usługę i jej
+        zależności od innych, <code>[Service]</code> mówi, co i jak uruchomić,
+        a <code>[Install]</code> — przy jakim celu (target) usługa ma startować.</p>
 
-      <h3>Co znaczą najważniejsze pola</h3>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Pole</th><th>Znaczenie</th></tr>
-          </thead>
-          <tbody>
-            <tr><td><code>Description</code></td><td>Opis usługi dla człowieka, np. w <code>trictl status</code>.</td></tr>
-            <tr><td><code>ExecStart</code></td><td>Polecenie startowe (wymagane). Składnia jak w systemd: ścieżka programu i argumenty; wartość ze spacją ujmujemy w cudzysłów.</td></tr>
-            <tr><td><code>After</code></td><td>Kolejność: tę usługę uruchom <em>po</em> wymienionych. Sama kolejność nie oznacza zależności — usługa wystartuje także wtedy, gdy tamta padnie.</td></tr>
-            <tr><td><code>Before</code></td><td>Kolejność odwrotna: tę usługę uruchom <em>przed</em> wymienionymi. W przykładzie wyżej demon ma zdążyć wystartować, zanim ruszy ekran logowania.</td></tr>
-            <tr><td><code>Requires</code></td><td>Twarda zależność: „bez tego nie ma sensu”. Jeśli wymagana usługa padnie, Trinit zatrzyma także tę.</td></tr>
-            <tr><td><code>Wants</code></td><td>Miękka zależność: „miło by było”. Błąd tamtej usługi nie zatrzymuje tej.</td></tr>
-            <tr><td><code>Type</code></td><td>Rodzaj usługi. <code>simple</code> to zwykły, długo działający proces (po starcie od razu wiadomo, że działa). <code>oneshot</code> to zadanie, które ma się wykonać i zakończyć (np. załadowanie modułów); z <code>RemainAfterExit = true</code> zostaje potem oznaczone jako aktywne. Do tego istnieją m.in. <code>forking</code>, <code>notify</code> i <code>dbus</code> dla usług zgłaszających gotowość.</td></tr>
-            <tr><td><code>User</code> / <code>Group</code></td><td>Użytkownik i grupa, jako które działa proces usługi (domyślnie root).</td></tr>
-            <tr><td><code>Restart</code>, <code>RestartSec</code></td><td>Polityka restartu po zakończeniu lub awarii: <code>no</code>, <code>on-success</code>, <code>on-failure</code> albo <code>always</code>. <code>RestartSec</code> to liczba sekund oczekiwania przed ponownym startem.</td></tr>
-            <tr><td><code>Environment</code></td><td>Lista par <code>NAZWA=wartość</code> ze zmiennymi środowiska dla procesu usługi. Wartości z sekretami nie trafiają do logów Trinita.</td></tr>
-            <tr><td><code>WantedBy</code></td><td>W sekcji <code>[Install]</code>: targety, które mają uruchamiać usługę. Trinit zna na dziś <code>multi-user.target</code> i <code>network.target</code>; nieznany target traktuje jak pusty cel — nie wywala to startu.</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p>Dwie pomyłki, które najłatwiej popełnić: <code>After</code> to tylko
-      kolejność, a nie zależność (do tego służą <code>Requires</code>
-      i <code>Wants</code>), oraz <code>Type = "oneshot"</code> dla usługi,
-      która ma działać w tle — zadanie tego typu po prostu się kończy
-      i należy mu dać <code>simple</code>.</p>
-      <p>Plik TOML jest surowy: brak <code>ExecStart</code>, literówka
-      w nazwie pola albo nieznany typ usługi kończą się błędem z nazwą pola
-      i komunikatem po polsku. Przed wrzuceniem pliku do katalogu usług
-      sprawdź go komendą <code>trinit-parse &lt;plik&gt;</code>.</p>
-    </section>
+        <h3>Co znaczą najważniejsze pola</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th scope="col">Pole</th><th scope="col">Znaczenie</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>Description</code></td><td>Opis usługi dla człowieka, np. w <code>trictl status</code>.</td></tr>
+              <tr><td><code>ExecStart</code></td><td>Polecenie startowe (wymagane). Składnia jak w systemd: ścieżka programu i argumenty; wartość ze spacją ujmujemy w cudzysłów.</td></tr>
+              <tr><td><code>After</code></td><td>Kolejność: tę usługę uruchom <em>po</em> wymienionych. Sama kolejność nie oznacza zależności — usługa wystartuje także wtedy, gdy tamta padnie.</td></tr>
+              <tr><td><code>Before</code></td><td>Kolejność odwrotna: tę usługę uruchom <em>przed</em> wymienionymi. W przykładzie wyżej demon ma zdążyć wystartować, zanim ruszy ekran logowania.</td></tr>
+              <tr><td><code>Requires</code></td><td>Twarda zależność: „bez tego nie ma sensu”. Jeśli wymagana usługa padnie, Trinit zatrzyma także tę.</td></tr>
+              <tr><td><code>Wants</code></td><td>Miękka zależność: „miło by było”. Błąd tamtej usługi nie zatrzymuje tej.</td></tr>
+              <tr><td><code>Type</code></td><td>Rodzaj usługi. <code>simple</code> to zwykły, długo działający proces (po starcie od razu wiadomo, że działa). <code>oneshot</code> to zadanie, które ma się wykonać i zakończyć (np. załadowanie modułów); z <code>RemainAfterExit = true</code> zostaje potem oznaczone jako aktywne. Do tego istnieją m.in. <code>forking</code>, <code>notify</code> i <code>dbus</code> dla usług zgłaszających gotowość.</td></tr>
+              <tr><td><code>User</code> / <code>Group</code></td><td>Użytkownik i grupa, jako które działa proces usługi (domyślnie root).</td></tr>
+              <tr><td><code>Restart</code>, <code>RestartSec</code></td><td>Polityka restartu po zakończeniu lub awarii: <code>no</code>, <code>on-success</code>, <code>on-failure</code> albo <code>always</code>. <code>RestartSec</code> to liczba sekund oczekiwania przed ponownym startem.</td></tr>
+              <tr><td><code>Environment</code></td><td>Lista par <code>NAZWA=wartość</code> ze zmiennymi środowiska dla procesu usługi. Wartości z sekretami nie trafiają do logów Trinita.</td></tr>
+              <tr><td><code>WantedBy</code></td><td>W sekcji <code>[Install]</code>: targety, które mają uruchamiać usługę. Trinit zna na dziś <code>multi-user.target</code> i <code>network.target</code>; nieznany target traktuje jak pusty cel — nie wywala to startu.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Dwie pomyłki, które najłatwiej popełnić: <code>After</code> to tylko
+        kolejność, a nie zależność (do tego służą <code>Requires</code>
+        i <code>Wants</code>), oraz <code>Type = "oneshot"</code> dla usługi,
+        która ma działać w tle — zadanie tego typu po prostu się kończy
+        i należy mu dać <code>simple</code>.</p>
+        <p>Plik TOML jest surowy: brak <code>ExecStart</code>, literówka
+        w nazwie pola albo nieznany typ usługi kończą się błędem z nazwą pola
+        i komunikatem po polsku. Przed wrzuceniem pliku do katalogu usług
+        sprawdź go komendą <code>trinit-parse &lt;plik&gt;</code>.</p>
+      </section>
 
-    <section aria-labelledby="zgodnosc-arch">
-      <h2 id="zgodnosc-arch">Zgodność z pakietami Archa</h2>
-      <p>Fern Linux jest zbudowane na Archu, więc pakiety z repozytoriów
-      Archa muszą działać bez przepisywania ich usług. Dlatego Trinit czyta
-      pliki <code>.service</code> z katalogu
-      <code>/usr/lib/systemd/system/</code> — ale <strong>tylko je czyta
-      i nigdy ich nie modyfikuje</strong>. To pliki pacmana; gdybyśmy je
-      ruszali, każda aktualizacja pakietu je nadpisałaby albo zepsuła
-      bazę pacmana.</p>
-      <p>W praktyce oznacza to prosty podział:</p>
-      <ul>
-        <li><strong>pliki <code>.service</code></strong> pochodzą wyłącznie z pakietów Archa i są tylko do odczytu — Trinit rozumie ich składnię i bierze z nich to, co jest mu potrzebne;</li>
-        <li><strong>pliki <code>.toml</code></strong> to wyłącznie własne usługi Fern Linux, w katalogach <code>/usr/lib/fern/services/</code> i <code>/etc/fern/services/</code>;</li>
-        <li>nieznane pola w plikach z pakietów (np. dyrektywy piaskownicy) są <strong>ignorowane</strong>, a nie wywalają startu — inaczej połowa pakietów Archa nie ruszyłaby w ogóle.</li>
-      </ul>
-      <div class="note">
-        <strong>Dlaczego w systemie zostaje pakiet systemd-libs</strong>
-        <p>Wiele programów z Archa (m.in. DBus i NetworkManager) linkuje do
-        biblioteki <code>libsystemd.so</code>. Dlatego nie usuwamy pakietu
-        <code>systemd-libs</code> — podmieniamy tylko sam program init.
-        Biblioteki zostają, a PID&nbsp;1 przejmuje Trinit.</p>
-      </div>
-    </section>
+      <section aria-labelledby="zgodnosc-arch">
+        <h2 id="zgodnosc-arch">Zgodność z pakietami Archa</h2>
+        <p>Fern Linux jest zbudowane na Archu, więc pakiety z repozytoriów
+        Archa muszą działać bez przepisywania ich usług. Dlatego Trinit czyta
+        pliki <code>.service</code> z katalogu
+        <code>/usr/lib/systemd/system/</code> — ale <strong>tylko je czyta
+        i nigdy ich nie modyfikuje</strong>. To pliki pacmana; gdybyśmy je
+        ruszali, każda aktualizacja pakietu je nadpisałaby albo zepsuła
+        bazę pacmana.</p>
+        <p>W praktyce oznacza to prosty podział:</p>
+        <ul>
+          <li><strong>pliki <code>.service</code></strong> pochodzą wyłącznie z pakietów Archa i są tylko do odczytu — Trinit rozumie ich składnię i bierze z nich to, co jest mu potrzebne;</li>
+          <li><strong>pliki <code>.toml</code></strong> to wyłącznie własne usługi Fern Linux, w katalogach <code>/usr/lib/fern/services/</code> i <code>/etc/fern/services/</code>;</li>
+          <li>nieznane pola w plikach z pakietów (np. dyrektywy piaskownicy) są <strong>ignorowane</strong>, a nie wywalają startu — inaczej połowa pakietów Archa nie ruszyłaby w ogóle.</li>
+        </ul>
+        <div class="note">
+          <strong>Dlaczego w systemie zostaje pakiet systemd-libs</strong>
+          <p>Wiele programów z Archa (m.in. DBus i NetworkManager) linkuje do
+          biblioteki <code>libsystemd.so</code>. Dlatego nie usuwamy pakietu
+          <code>systemd-libs</code> — podmieniamy tylko sam program init.
+          Biblioteki zostają, a PID&nbsp;1 przejmuje Trinit.</p>
+        </div>
+      </section>
 
-    <section aria-labelledby="repo-fern">
-      <h2 id="repo-fern">Repozytorium [fern] i instalacja pakietów</h2>
-      <p>Pakiet <code>trinit</code> i pozostałe pakiety Fern Linux
-      publikujemy we własnym repozytorium pacmana o nazwie
-      <code>[fern]</code>. Aby z niego korzystać, dopisz sekcję
-      <code>[fern]</code> do pliku <code>/etc/pacman.conf</code> —
-      najlepiej nad sekcją <code>[core]</code>:</p>
-      <pre><code>[fern]
+      <section aria-labelledby="repo-fern">
+        <h2 id="repo-fern">Repozytorium [fern] i instalacja pakietów</h2>
+        <p>Pakiet <code>trinit</code> i pozostałe pakiety Fern Linux
+        publikujemy we własnym repozytorium pacmana o nazwie
+        <code>[fern]</code>. Aby z niego korzystać, dopisz sekcję
+        <code>[fern]</code> do pliku <code>/etc/pacman.conf</code> —
+        najlepiej nad sekcją <code>[core]</code>:</p>
+        <pre><code>[fern]
 SigLevel = Optional TrustAll
 Server = https://ace2821.github.io/fern-linux-pkgs</code></pre>
-      <p>Następnie odśwież bazę pakietów i zainstaluj Trinita:</p>
-      <pre><code>sudo pacman -Sy
+        <p>Następnie odśwież bazę pakietów i zainstaluj Trinita:</p>
+        <pre><code>sudo pacman -Sy
 sudo pacman -S trinit</code></pre>
-      <p><code>SigLevel = Optional TrustAll</code> to świadomy kompromis
-      obecnej wersji: repozytorium nie jest jeszcze podpisywane GPG.
-      Traktuj repozytorium <code>[fern]</code> jak źródło eksperymentalne
-      i testuj najpierw w maszynie wirtualnej. Źródła pakietów znajdziesz
-      w repozytorium
-      <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>,
-      a więcej o źródłach pakietów — na stronie
-      <a href="downloads.html">Downloads</a>.</p>
-    </section>
+        <p><code>SigLevel = Optional TrustAll</code> to świadomy kompromis:
+        repozytorium nie jest podpisywane GPG. Traktuj repozytorium
+        <code>[fern]</code> jak źródło eksperymentalne i testuj najpierw
+        w maszynie wirtualnej. Źródła pakietów znajdziesz w repozytorium
+        <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>,
+        a więcej o źródłach pakietów — na stronie
+        <a href="downloads.html">Downloads</a>.</p>
+      </section>
 
-    <section aria-labelledby="fe-installer">
-      <h2 id="fe-installer">FE Installer — własny instalator Fern Linux</h2>
-      <p>FE Installer to instalator graficzny tworzony razem z Fern Linux.
-      Użytkownik przechodzi przez osiem kroków w jednym oknie na cały
-      ekran; dopiero na końcu, po podsumowaniu, cokolwiek jest zapisywane
-      na dysk.</p>
-      <h3>Jak wygląda instalacja</h3>
-      <ol class="steps">
-        <li>
-          <h3>Język</h3>
-          <p>Wybór języka interfejsu instalatora i układu klawiatury sesji
-          instalacyjnej.</p>
-        </li>
-        <li>
-          <h3>Sieć</h3>
-          <p>Połączenie Wi-Fi lub Ethernet. Krok można pominąć i zainstalować
-          system bez sieci — instalator ostrzeże wtedy na podsumowaniu,
-          jeśli wybrane środowisko wymaga pobierania pakietów.</p>
-        </li>
-        <li>
-          <h3>Dysk</h3>
-          <p>Wybór dysku docelowego: wymazanie całego dysku albo ręczny
-          układ partycji (partycja ESP w systemie plików FAT32 i partycja
-          główna). Na tym kroku nic jeszcze nie jest zapisywane na dysk.</p>
-        </li>
-        <li>
-          <h3>Użytkownik</h3>
-          <p>Imię, login i hasło pierwszego użytkownika systemu. Hasło
-          może być dowolne — instalator nie narzuca minimalnej długości
-          ani siły hasła; wystarczy, że dwukrotnie wpiszesz to samo.
-          Konto roota w zainstalowanym systemie jest zablokowane,
-          a uprawnienia administracyjne daje przynależność do grupy
-          <code>wheel</code> (polecenie <code>sudo</code>).</p>
-        </li>
-        <li>
-          <h3>Środowisko graficzne</h3>
-          <p>Wybór środowiska graficznego (DE) lub menedżera okien (WM).
-          Domyślnie oferowany jest labwc, który jest już w obrazie ISO.
-          Inne środowiska trafiają do wyboru dopiero po tym, jak ich
-          instalacja, start i logowanie przejdą test w maszynie
-          wirtualnej — instalator nie proponuje więc środowiska, które
-          mogłoby nie wstać po instalacji.</p>
-        </li>
-        <li>
-          <h3>Podsumowanie</h3>
-          <p>Pełna lista wyborów pokazana dosłownie: wybrany dysk wraz ze
-          ścieżką urządzenia, układ partycji, użytkownik, środowisko
-          i bootloader. Dopiero świadome potwierdzenie na tym ekranie
-          rozpoczyna instalację — przy wymazywaniu dysku instalator
-          wprost nazywa dysk, który zostanie skasowany.</p>
-        </li>
-        <li>
-          <h3>Instalacja</h3>
-          <p>Pasek postępu i lista wykonywanych prac: utworzenie partycji,
-          skopiowanie systemu na dysk, założenie użytkownika, instalacja
-          pakietów wybranego środowiska, zbudowanie initramfs
-          i zainstalowanie bootloadera. Do wyboru jest GRUB albo Triboot
-          (po jego ukończeniu) — w obu przypadkach wpis startowy wskazuje
-          <code>init=/usr/bin/trinit</code>, żeby system ruszał na Trinicie.</p>
-        </li>
-        <li>
-          <h3>Uruchomienie ponownie</h3>
-          <p>Po zakończeniu instalacji i sprawdzeniu wpisu bootowania
-          komputer uruchamia się ponownie już z dysku. Gdyby coś poszło
-          nie tak, instalator pokazuje ekran błędu z kodem i ścieżką
-          pliku dziennika zamiast po cichu próbować dalej.</p>
-        </li>
-      </ol>
+      <section aria-labelledby="fe-installer">
+        <h2 id="fe-installer">FE Installer — własny instalator Fern Linux</h2>
+        <p>FE Installer to instalator graficzny tworzony razem z Fern Linux.
+        Użytkownik przechodzi przez osiem kroków w jednym oknie na cały
+        ekran; dopiero na końcu, po podsumowaniu, cokolwiek jest zapisywane
+        na dysk.</p>
+        <h3>Jak wygląda instalacja</h3>
+        <ol class="steps">
+          <li>
+            <h3>Język</h3>
+            <p>Wybór języka interfejsu instalatora i układu klawiatury sesji
+            instalacyjnej.</p>
+          </li>
+          <li>
+            <h3>Sieć</h3>
+            <p>Połączenie Wi-Fi lub Ethernet. Krok można pominąć i zainstalować
+            system bez sieci — instalator ostrzeże wtedy na podsumowaniu,
+            jeśli wybrane środowisko wymaga pobierania pakietów.</p>
+          </li>
+          <li>
+            <h3>Dysk</h3>
+            <p>Wybór dysku docelowego: wymazanie całego dysku albo ręczny
+            układ partycji (partycja ESP w systemie plików FAT32 i partycja
+            główna). Na tym kroku nic jeszcze nie jest zapisywane na dysk.</p>
+          </li>
+          <li>
+            <h3>Użytkownik</h3>
+            <p>Imię, login i hasło pierwszego użytkownika systemu. Hasło
+            może być dowolne — instalator nie narzuca minimalnej długości
+            ani siły hasła; wystarczy, że dwukrotnie wpiszesz to samo.
+            Konto roota w zainstalowanym systemie jest zablokowane,
+            a uprawnienia administracyjne daje przynależność do grupy
+            <code>wheel</code> (polecenie <code>sudo</code>).</p>
+          </li>
+          <li>
+            <h3>Środowisko graficzne</h3>
+            <p>Wybór środowiska graficznego (DE) lub menedżera okien (WM).
+            Domyślnie oferowany jest labwc, który jest już w obrazie ISO.
+            Inne środowiska trafiają do wyboru dopiero po tym, jak ich
+            instalacja, start i logowanie przejdą test w maszynie
+            wirtualnej — instalator nie proponuje więc środowiska, które
+            mogłoby nie wstać po instalacji.</p>
+          </li>
+          <li>
+            <h3>Podsumowanie</h3>
+            <p>Pełna lista wyborów pokazana dosłownie: wybrany dysk wraz ze
+            ścieżką urządzenia, układ partycji, użytkownik, środowisko
+            i bootloader. Dopiero świadome potwierdzenie na tym ekranie
+            rozpoczyna instalację — przy wymazywaniu dysku instalator
+            wprost nazywa dysk, który zostanie skasowany.</p>
+          </li>
+          <li>
+            <h3>Instalacja</h3>
+            <p>Pasek postępu i lista wykonywanych prac: utworzenie partycji,
+            skopiowanie systemu na dysk, założenie użytkownika, instalacja
+            pakietów wybranego środowiska, zbudowanie initramfs
+            i zainstalowanie bootloadera. Do wyboru jest GRUB albo Triboot
+            (po jego ukończeniu) — w obu przypadkach wpis startowy wskazuje
+            <code>init=/usr/bin/trinit</code>, żeby system ruszał na Trinicie.</p>
+          </li>
+          <li>
+            <h3>Uruchomienie ponownie</h3>
+            <p>Po zakończeniu instalacji i sprawdzeniu wpisu bootowania
+            komputer uruchamia się ponownie już z dysku. Gdyby coś poszło
+            nie tak, instalator pokazuje ekran błędu z kodem i ścieżką
+            pliku dziennika zamiast po cichu próbować dalej.</p>
+          </li>
+        </ol>
 
-      <h3>Kiosk Cage, wybór środowiska i hasło</h3>
-      <p>FE Installer nie działa na pulpicie. Po starcie ISO live system
-      pokazuje wyłącznie instalator na cały ekran — w trybie kiosku
-      kompozytora Cage, bez paska zadań, menu i przycisku zamykania okna.
-      Jedyny sposób wyjścia to dokończenie instalacji, restart komputera
-      albo awaryjna powłoka na konsoli tty2. Kiosk pilnuje też samego
-      instalatora: jeśli jego interfejs się wywróci, Cage uruchamia go
-      ponownie, zamiast zostawić czarny ekran.</p>
-      <p>Środowisko graficzne wybierasz w kroku „Środowisko graficzne”:
-      domyślnie labwc, a inne DE/WM tylko po pozytywnym teście startu
-      w maszynie wirtualnej. Bootloader wybierasz przy podsumowaniu —
-      GRUB jest dostępny od razu, a Triboot dołączy, gdy jego fork
-      będzie gotowy (więcej poniżej). Hasło użytkownika jest dowolne:
-      Fern Linux świadomie nie sprawdza jego siły ani długości, więc
-      krótkie lub proste hasło przejdzie tak samo jak długie — to
-      decyzja właściciela systemu, nie instalatora.</p>
-      <div class="note warn">
-        <strong>Instalator wciąż powstaje</strong>
-        <p>FE Installer rozwijamy razem z systemem i dokładnie tak samo jak
-        resztę projektu testujemy go najpierw w QEMU. Zakres dostępnych
-        środowisk graficznych będzie rósł po kolejnych udanych testach
-        startu — nie znajdziesz tu środowiska, które nie przechodzi
-        choćby jednego, sprawdzonego wariantu.</p>
-      </div>
-    </section>
+        <h3>Kiosk Cage, wybór środowiska i hasło</h3>
+        <p>FE Installer nie działa na pulpicie. Po starcie ISO live system
+        pokazuje wyłącznie instalator na cały ekran — w trybie kiosku
+        kompozytora Cage, bez paska zadań, menu i przycisku zamykania okna.
+        Jedyny sposób wyjścia to dokończenie instalacji, restart komputera
+        albo awaryjna powłoka na konsoli tty2. Kiosk pilnuje też samego
+        instalatora: jeśli jego interfejs się wywróci, Cage uruchamia go
+        ponownie, zamiast zostawić czarny ekran.</p>
+        <p>Środowisko graficzne wybierasz w kroku „Środowisko graficzne”:
+        domyślnie labwc, a inne DE/WM tylko po pozytywnym teście startu
+        w maszynie wirtualnej. Bootloader wybierasz przy podsumowaniu —
+        GRUB jest dostępny od razu, a Triboot dołączy, gdy jego fork
+        będzie gotowy (więcej poniżej). Hasło użytkownika jest dowolne:
+        Fern Linux świadomie nie sprawdza jego siły ani długości, więc
+        krótkie lub proste hasło przejdzie tak samo jak długie — to
+        decyzja właściciela systemu, nie instalatora.</p>
+        <div class="note warn">
+          <strong>Instalator wciąż powstaje</strong>
+          <p>FE Installer rozwijamy razem z systemem i dokładnie tak samo jak
+          resztę projektu testujemy go najpierw w QEMU. Zakres dostępnych
+          środowisk graficznych będzie rósł po kolejnych udanych testach
+          startu — nie znajdziesz tu środowiska, które nie przechodzi
+          choćby jednego, sprawdzonego wariantu.</p>
+        </div>
+      </section>
 
-    <section aria-labelledby="triboot">
-      <h2 id="triboot">Triboot — własny bootloader UEFI</h2>
-      <p>Triboot to fork <a href="https://github.com/ace2821/triboot">systemd-boot</a> —
-      lekkiego bootloadera UEFI, który zamiast osobnego menu GRUB-a czyta
-      wpisy startowe z plików tekstowych na partycji ESP. Fork rozwijamy
-      równolegle z Fern Linux pod adresem
-      <a href="https://github.com/ace2821/triboot">github.com/ace2821/triboot</a>.</p>
-      <p>Zasada działania jest prosta: firmware UEFI uruchamia program
-      Triboota z partycji ESP, Triboot pokazuje listę wpisów z katalogu
-      <code>entries/</code> i ładuje wybrane jądro wraz z initramfs.
-      Dla Fern Linux kluczowe jest to, co trafia do jądra jako pierwszy
-      proces: parametr <code>init=/usr/bin/trinit</code> sprawia, że po
-      starcie systemem zarządza Trinit, a nie systemd.</p>
+      <section aria-labelledby="triboot">
+        <h2 id="triboot">Triboot — własny bootloader UEFI</h2>
+        <p>Triboot to fork <a href="https://github.com/ace2821/triboot">systemd-boot</a> —
+        lekkiego bootloadera UEFI, który zamiast osobnego menu GRUB-a czyta
+        wpisy startowe z plików tekstowych na partycji ESP. Fork rozwijamy
+        równolegle z Fern Linux pod adresem
+        <a href="https://github.com/ace2821/triboot">github.com/ace2821/triboot</a>.</p>
+        <p>Zasada działania jest prosta: firmware UEFI uruchamia program
+        Triboota z partycji ESP, Triboot pokazuje listę wpisów z katalogu
+        <code>entries/</code> i ładuje wybrane jądro wraz z initramfs.
+        Dla Fern Linux kluczowe jest to, co trafia do jądra jako pierwszy
+        proces: parametr <code>init=/usr/bin/trinit</code> sprawia, że po
+        starcie systemem zarządza Trinit, a nie systemd.</p>
 
-      <h3>Instalacja na partycji ESP</h3>
-      <ol class="steps">
-        <li>
-          <h3>Pobierz lub zbuduj Triboota</h3>
-          <p>Sklonuj repozytorium
-          <a href="https://github.com/ace2821/triboot">ace2821/triboot</a>
-          i zbuduj go według instrukcji z repozytorium.</p>
-        </li>
-        <li>
-          <h3>Zamontuj partycję ESP</h3>
-          <p>Partycja ESP (FAT32, zwykle montowana w systemie jako
-          <code>/boot/efi</code>) musi być dostępna do zapisu — tam ląduje
-          program Triboota i jego konfiguracja.</p>
-        </li>
-        <li>
-          <h3>Skopiuj pliki na ESP</h3>
-          <p>Wrzuć zbudowany program Triboota do katalogu
-          <code>EFI/fern/</code> na partycji ESP, a obok — jądro
-          i initramfs instalowanego systemu.</p>
-        </li>
-        <li>
-          <h3>Dopisz konfigurację</h3>
-          <p>Utwórz plik <code>EFI/fern/loader.conf</code> z domyślnym
-          wpisem i czasem oczekiwania:</p>
-          <pre><code>default fern.conf
+        <h3>Instalacja na partycji ESP</h3>
+        <ol class="steps">
+          <li>
+            <h3>Pobierz lub zbuduj Triboota</h3>
+            <p>Sklonuj repozytorium
+            <a href="https://github.com/ace2821/triboot">ace2821/triboot</a>
+            i zbuduj go według instrukcji z repozytorium.</p>
+          </li>
+          <li>
+            <h3>Zamontuj partycję ESP</h3>
+            <p>Partycja ESP (FAT32, zwykle montowana w systemie jako
+            <code>/boot/efi</code>) musi być dostępna do zapisu — tam ląduje
+            program Triboota i jego konfiguracja.</p>
+          </li>
+          <li>
+            <h3>Skopiuj pliki na ESP</h3>
+            <p>Wrzuć zbudowany program Triboota do katalogu
+            <code>EFI/fern/</code> na partycji ESP, a obok — jądro
+            i initramfs instalowanego systemu.</p>
+          </li>
+          <li>
+            <h3>Dopisz konfigurację</h3>
+            <p>Utwórz plik <code>EFI/fern/loader.conf</code> z domyślnym
+            wpisem i czasem oczekiwania:</p>
+            <pre><code>default fern.conf
 timeout 3</code></pre>
-          <p>oraz wpis startowy <code>EFI/fern/entries/fern.conf</code>:</p>
-          <pre><code>title Fern Linux (Trinit)
+            <p>oraz wpis startowy <code>EFI/fern/entries/fern.conf</code>:</p>
+            <pre><code>title Fern Linux (Trinit)
 linux /vmlinuz-linux
 initrd /initramfs-linux.img
 options root=UUID=TWO-UUID-PARTYCJI rw init=/usr/bin/trinit</code></pre>
-          <p>W miejsce <code>TWO-UUID-PARTYCJI</code> wpisz UUID partycji
-          głównej swojego systemu (znajdziesz go w pliku
-          <code>/etc/fstab</code> albo poleceniem <code>blkid</code>).
-          Najważniejszy jest koniec linii: <code>init=/usr/bin/trinit</code>.</p>
-        </li>
-        <li>
-          <h3>Zarejestruj wpis w UEFI</h3>
-          <p>Dodaj wpis startowy w firmware wskazujący program Triboota
-          na partycji ESP i ustaw go na początku kolejności bootowania.
-          Bez tego kroku komputer nie będzie wiedział, że Triboot ma
-          wystartować.</p>
-        </li>
-        <li>
-          <h3>Zrestartuj i sprawdź</h3>
-          <p>Po restarcie Triboot powinien pokazać wpis „Fern Linux
-          (Trinit)”, a system — zalogować start usług Trinita. Jeśli
-          tak się nie dzieje, wróć do kroku z konfiguracją ESP:
-          najczęstsze przyczyny to zły UUID partycji głównej albo brak
-          parametru <code>init=/usr/bin/trinit</code>.</p>
-        </li>
-      </ol>
-      <p>Docelowo Triboot będzie jedną z opcji bootloadera w FE Installerze
-      — instalator przygotuje wtedy katalog <code>EFI/fern/</code>,
-      <code>loader.conf</code> i wpis z <code>init=/usr/bin/trinit</code>
-      automatycznie, bez ręcznego przepisywania UUID.</p>
-    </section>
+            <p>W miejsce <code>TWO-UUID-PARTYCJI</code> wpisz UUID partycji
+            głównej swojego systemu (znajdziesz go w pliku
+            <code>/etc/fstab</code> albo poleceniem <code>blkid</code>).
+            Najważniejszy jest koniec linii: <code>init=/usr/bin/trinit</code>.</p>
+          </li>
+          <li>
+            <h3>Zarejestruj wpis w UEFI</h3>
+            <p>Dodaj wpis startowy w firmware wskazujący program Triboota
+            na partycji ESP i ustaw go na początku kolejności bootowania.
+            Bez tego kroku komputer nie będzie wiedział, że Triboot ma
+            wystartować.</p>
+          </li>
+          <li>
+            <h3>Zrestartuj i sprawdź</h3>
+            <p>Po restarcie Triboot powinien pokazać wpis „Fern Linux
+            (Trinit)”, a system — zalogować start usług Trinita. Jeśli
+            tak się nie dzieje, wróć do kroku z konfiguracją ESP:
+            najczęstsze przyczyny to zły UUID partycji głównej albo brak
+            parametru <code>init=/usr/bin/trinit</code>.</p>
+          </li>
+        </ol>
+        <p>Docelowo Triboot będzie jedną z opcji bootloadera w FE Installerze
+        — instalator przygotuje wtedy katalog <code>EFI/fern/</code>,
+        <code>loader.conf</code> i wpis z <code>init=/usr/bin/trinit</code>
+        automatycznie, bez ręcznego przepisywania UUID.</p>
+      </section>
 
-    <section aria-labelledby="dalej">
-      <h2 id="dalej">Gdzie dalej</h2>
-      <ul>
-        <li>budowanie ISO ze źródeł, repozytorium <code>[fern]</code> i test w QEMU — strona <a href="downloads.html">Downloads</a>;</li>
-        <li>repozytoria projektu: pakiety, Triboot i źródła tej strony — strona <a href="github.html">GitHub</a>;</li>
-        <li>fork bootloadera: <a href="https://github.com/ace2821/triboot">ace2821/triboot</a>;</li>
-        <li>pakiety Fern Linux: <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>.</li>
-      </ul>
-      <p>Strony dokumentacji będą rosły razem z projektem — świadomie
-      odkładamy na później m.in. aktywację gniazdami, timery
-      i pełną obsługę zmiennych w <code>ExecStart</code>, więc nie
-      znajdziesz tu ich opisu jako działających funkcji.</p>
-    </section>
+      <section aria-labelledby="dalej">
+        <h2 id="dalej">Gdzie dalej</h2>
+        <ul>
+          <li>budowanie ISO ze źródeł, repozytorium <code>[fern]</code> i test w QEMU — strona <a href="downloads.html">Downloads</a>;</li>
+          <li>repozytoria projektu: pakiety, Triboot i źródła tej strony — strona <a href="github.html">GitHub</a>;</li>
+          <li>fork bootloadera: <a href="https://github.com/ace2821/triboot">ace2821/triboot</a>;</li>
+          <li>pakiety Fern Linux: <a href="https://github.com/ace2821/fern-linux-pkgs">ace2821/fern-linux-pkgs</a>.</li>
+        </ul>
+        <p>Dokumentacja będzie rosła wraz z projektem. Niektóre obszary —
+        aktywacja gniazdami, timery i pełna obsługa zmiennych w
+        <code>ExecStart</code> — nie są tu szczegółowo opisane i uzupełnimy
+        je w miarę postępów prac.</p>
+      </section>
 
-  </div>
-</main>
+    </div>
+  </main>
 
-<footer class="site-footer">
-  <div class="wrap footer-inner">
-    <p>Fern Linux — projekt hobbystyczny w rozwoju.</p>
-    <nav class="foot-nav" aria-label="Stopka">
-      <a href="index.html">Home</a>
-      <a href="downloads.html">Downloads</a>
-      <a href="docs.html">Docs</a>
-      <a href="github.html">GitHub</a>
-    </nav>
-  </div>
-</footer>
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <p class="footer-copy">Fern Linux — projekt hobbystyczny.</p>
+      <nav class="foot-nav" aria-label="Stopka">
+        <a href="index.html">Home</a>
+        <a href="downloads.html">Downloads</a>
+        <a href="docs.html">Docs</a>
+        <a href="github.html">GitHub</a>
+      </nav>
+    </div>
+  </footer>
 
 </body>
 </html>
