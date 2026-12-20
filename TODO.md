@@ -408,8 +408,8 @@ Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
 - [x] spike SDDM + seat w QEMU (2026-12-19): greeter działa bez logind,
   ale handoff sesji SDDM nieudowodniony → greetd domyślny dla labwc
   (`docs/sddm-seat-spike.md`); elogind nie istnieje w repo ani AUR
-- [x] `fern-settings` 0.1.0-1 (2026-12-20): centrum ustawień BlinkWC w stylu
-  macOS, 6 stron, czarny akcent domyślny; pakiet w `[fern]`
+- [x] `fern-settings` 0.1.0-2 (2026-12-20): centrum ustawień BlinkWC w stylu
+  macOS, 6 stron, czarny akcent domyślny, komunikaty zwrotne i czytelne etykiety; pakiet w `[fern]`
 - [ ] fork labwc (`fern-wm`) i integracja DE w ISO
 
 **Blokada:** publikacja nowych pakietów (`fe-installer 0.1.0-16`,
