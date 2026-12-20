@@ -21,6 +21,7 @@ members = [
     "fern-snap",
     "fern-panel",
     "fern-setup",
+    "fern-settings",
 ]
 
 [workspace.package]

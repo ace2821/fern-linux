@@ -91,6 +91,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "fern-settings"
+version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
+
+[[package]]
 name = "fern-setup"
 version = "0.1.0"
 
