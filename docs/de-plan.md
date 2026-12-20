@@ -47,3 +47,18 @@ sddm + motyw Fern             <- ekran logowania
 6. **Integracja z ISO** i pełny przebieg w QEMU.
 
 Do weryfikacji później: powiadomienia, tłumaczenia DE, ikony własne.
+
+## Uzupełnienie po ostatniej rundzie pytań (2026-12-20)
+- **Ekran logowania:** SDDM domyślnie; jeśli się nie da, GDM. Spike wykazał,
+  że SDDM rysuje greeter bez logind, ale nie przekazuje sesji (greetd działa).
+- **Języki:** lista dotyczy locale/klawiatur systemu; tłumaczenia UI bierzemy
+  z istniejących źródeł (labwc, Calamares i inne), resztę tłumaczymy w miarę potrzeb.
+- **Kernel:** tylko `linux-zen` (bez wyboru w instalatorze).
+- **Centrum ustawień:** pełne 6 stron od razu (wygląd, tapeta, panel, konta,
+  sieć/dźwięk, informacje).
+- **Pulpit:** ikony plików i przeciąganie przez `nemo-desktop`; opcja w ustawieniach
+  (domyślnie włączona).
+- **Dock:** przypięte aplikacje + aktywne okna + inteligentne chowanie przy
+  nakładaniu/maksymalizacji/fullscreen.
+- **Animacje 120–150 ms:** menu panelu, dock, okna (przez fork labwc).
+- **Zaokrąglone rogi okien:** 5 px.
