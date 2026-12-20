@@ -25,9 +25,12 @@ Ustalenia z wywiadu: `docs/de-plan.md`. Wersja v1, motyw ciemny, akcent zielony.
 | ostrzeżenie | `#E0A93B` |
 | błąd | `#E5534B` |
 
-## 3. Dolny panel (fern-panel)
-- Wysokość **40 px**, dolna krawędź, zawsze widoczny (v1), pełna szerokość.
-- Tło `powierzchnia` z 1 px górną linią `obramowanie`, bez cienia.
+## 3. Panel górny + dock dolny (fern-panel)
+- **Panel: górna krawędź**, wysokość **40 px**, zawsze widoczny (v1), pełna szerokość.
+- **Dock: dolna krawędź**, wyśrodkowany, wysokość ~56 px, przypięte aplikacje
+  (+ docelowo aktywne okna i chowanie przy nakładaniu; wymaga listy okien z forka).
+- Kolejność ustawiona przez właściciela 2026-12-20 (wcześniej planowany jeden dolny panel).
+- Tło **czarne** `#000000` z 1 px dolną linią `#222222`, bez cienia (panel); dock czarny półprzezroczysty.
 - Elementy od lewej:
   1. **Menu** (32×32, ikona paproci/logo Fern) + podpis „Menu" na szerokich ekranach (>1400 px).
   2. **Taskbar**: przyciski okien, min. 120 px, max. 220 px, elipsa tytułu, wskaźnik aktywnego okna 2 px akcentem.
