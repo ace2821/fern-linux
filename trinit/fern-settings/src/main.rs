@@ -1408,7 +1408,6 @@ fn page_bluetooth() -> gtk::Widget {
     if !program_available("bluetoothctl") {
         power.set_sensitive(false);
         refresh.set_sensitive(false);
-        connect.set_sensitive(false);
         disconnect.set_sensitive(false);
         status_label.set_text("Niedostępne: brak narzędzia bluetoothctl w systemie.");
         append_list_placeholder(&list, "Niedostępne: brak bluetoothctl");
@@ -1546,6 +1545,22 @@ fn page_wifi() -> gtk::Widget {
     let selected: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
     let current_ssid: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
 
+    let radio = gtk::Switch::new();
+    let radio_state = run_output("nmcli", &["radio", "wifi"]).to_lowercase();
+    radio.set_active(!radio_state.contains("disabled"));
+    radio.set_sensitive(program_available("nmcli"));
+    radio.connect_active_notify(|switch| {
+        let _ = run_command(
+            "nmcli",
+            &[
+                "radio",
+                "wifi",
+                if switch.is_active() { "on" } else { "off" },
+            ],
+        );
+    });
+    page.append(&row("Wi-Fi włączone", &radio));
+
     let current_label = gtk::Label::new(Some("…"));
     current_label.set_xalign(0.0);
     current_label.set_wrap(true);
@@ -1562,16 +1577,13 @@ fn page_wifi() -> gtk::Widget {
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let refresh = gtk::Button::with_label("Odśwież");
-    let connect = gtk::Button::with_label("Połącz…");
     let disconnect = gtk::Button::with_label("Rozłącz");
     buttons.append(&refresh);
-    buttons.append(&connect);
     buttons.append(&disconnect);
     page.append(&buttons);
 
     if !program_available("nmcli") {
         refresh.set_sensitive(false);
-        connect.set_sensitive(false);
         disconnect.set_sensitive(false);
         current_label.set_text("Niedostępne: brak narzędzia nmcli (NetworkManager) w systemie.");
         append_list_placeholder(&list, "Niedostępne: brak nmcli");
@@ -1602,21 +1614,37 @@ fn page_wifi() -> gtk::Widget {
         });
     }
     {
-        let selected = Rc::clone(&selected);
         let feedback = feedback.clone();
-        let list = list.clone();
+        let list_for_connect = list.clone();
         let current_label = current_label.clone();
+        let selected = Rc::clone(&selected);
         let current_ssid = Rc::clone(&current_ssid);
-        connect.connect_clicked(move |_| match selected.borrow().clone() {
-            Some(ssid) => open_wifi_connect_dialog(
-                ssid,
-                feedback.clone(),
-                list.clone(),
-                current_label.clone(),
-                Rc::clone(&selected),
-                Rc::clone(&current_ssid),
-            ),
-            None => set_feedback(&feedback, "Najpierw wybierz sieć z listy"),
+        list.connect_row_activated(move |_, row| {
+            let name = row.widget_name().to_string();
+            let mut parts = name.split('\u{1f}');
+            let ssid = parts.next().unwrap_or("").to_string();
+            let secured = parts.next().unwrap_or("secured") == "secured";
+            if ssid.is_empty() {
+                return;
+            }
+            if secured {
+                open_wifi_connect_dialog(
+                    ssid,
+                    feedback.clone(),
+                    list_for_connect.clone(),
+                    current_label.clone(),
+                    Rc::clone(&selected),
+                    Rc::clone(&current_ssid),
+                );
+            } else {
+                let (ok, out) = run_command("nmcli", &["device", "wifi", "connect", &ssid]);
+                if ok {
+                    set_feedback(&feedback, &format!("Połączono z {ssid}"));
+                } else {
+                    set_feedback(&feedback, &format!("Błąd: {}", first_line(&out)));
+                }
+                refresh_wifi(&list_for_connect, &current_label, &selected, &current_ssid);
+            }
         });
     }
     {
@@ -1673,7 +1701,12 @@ fn refresh_wifi(
         append_list_placeholder(list, "(błąd nmcli)");
         return;
     }
-    let networks = parsers::parse_nmcli_wifi(&out);
+    let mut networks = parsers::parse_nmcli_wifi(&out);
+    // Puste SSID pomijamy, sortujemy po sile sygnału i deduplikujemy.
+    networks.retain(|network| !network.ssid.is_empty());
+    networks.sort_by_key(|network| std::cmp::Reverse(network.signal));
+    let mut seen = std::collections::HashSet::new();
+    networks.retain(|network| seen.insert(network.ssid.clone()));
     if networks.is_empty() {
         current_label.set_text("Brak widocznych sieci WiFi.");
         append_list_placeholder(list, "(brak sieci)");
@@ -1684,25 +1717,75 @@ fn refresh_wifi(
             *current_ssid.borrow_mut() = Some(network.ssid.clone());
         }
         let row = gtk::ListBoxRow::new();
-        row.set_widget_name(&network.ssid);
-        let marker = if network.in_use { "● " } else { "  " };
+        row.set_widget_name(&format!(
+            "{}\u{1f}{}",
+            network.ssid,
+            if network.is_open() { "open" } else { "secured" }
+        ));
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        let icon = gtk::Image::from_icon_name(wifi_icon(network.signal));
+        icon.set_pixel_size(18);
+        content.append(&icon);
+        let texts = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let name = gtk::Label::new(Some(&network.ssid));
+        name.set_halign(gtk::Align::Start);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        name.set_max_width_chars(28);
+        name.add_css_class("wifi-ssid");
+        texts.append(&name);
         let security = if network.is_open() {
-            "otwarta"
+            "Otwarta".to_string()
         } else {
-            &network.security
+            network.security.clone()
         };
-        let label = gtk::Label::new(Some(&format!(
-            "{marker}{}  •  {}%  •  {security}",
-            network.ssid, network.signal
-        )));
-        label.set_halign(gtk::Align::Start);
-        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        row.set_child(Some(&label));
+        let subtitle = gtk::Label::new(Some(&format!("{security} · {}%", network.signal)));
+        subtitle.set_halign(gtk::Align::Start);
+        subtitle.add_css_class("wifi-sub");
+        texts.append(&subtitle);
+        content.append(&texts);
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        content.append(&spacer);
+        if network.in_use {
+            let badge = gtk::Label::new(Some("Połączone"));
+            badge.add_css_class("wifi-badge");
+            content.append(&badge);
+        } else if !network.is_open() {
+            let lock = gtk::Image::from_icon_name("channel-secure-symbolic");
+            lock.set_pixel_size(16);
+            content.append(&lock);
+        }
+        row.set_child(Some(&content));
         list.append(&row);
     }
     match current_ssid.borrow().clone() {
-        Some(ssid) => current_label.set_text(&format!("Aktualne połączenie: {ssid}")),
-        None => current_label.set_text("Aktualne połączenie: brak"),
+        Some(ssid) => {
+            let iface = wifi_iface().unwrap_or_default();
+            let ip = if iface.is_empty() {
+                String::new()
+            } else {
+                run_output("nmcli", &["-g", "IP4.ADDRESS", "device", "show", &iface])
+            };
+            if ip.is_empty() {
+                current_label.set_text(&format!("Połączone: {ssid}"));
+            } else {
+                current_label.set_text(&format!("Połączone: {ssid} ({ip})"));
+            }
+        }
+        None => current_label.set_text("Brak połączenia WiFi"),
+    }
+}
+
+/// Ikona siły sygnału WiFi.
+fn wifi_icon(signal: i32) -> &'static str {
+    match signal {
+        80..=100 => "network-wireless-signal-excellent-symbolic",
+        60..=79 => "network-wireless-signal-good-symbolic",
+        40..=59 => "network-wireless-signal-ok-symbolic",
+        20..=39 => "network-wireless-signal-weak-symbolic",
+        _ => "network-wireless-signal-none-symbolic",
     }
 }
 
@@ -1754,16 +1837,19 @@ fn open_wifi_connect_dialog(
     content.set_margin_bottom(18);
     content.set_margin_start(18);
     content.set_margin_end(18);
-    let title = gtk::Label::new(Some(&format!("Sieć: {ssid}")));
+    let title = gtk::Label::new(Some(&ssid));
     title.set_halign(gtk::Align::Start);
     title.add_css_class("page-title");
     content.append(&title);
+    let subtitle = gtk::Label::new(Some("Wpisz hasło, aby połączyć się z siecią"));
+    subtitle.set_halign(gtk::Align::Start);
+    subtitle.add_css_class("page-subtitle");
+    content.append(&subtitle);
 
-    let password = gtk::Entry::new();
-    password.set_visibility(false);
-    password.set_input_purpose(gtk::InputPurpose::Password);
-    password.set_placeholder_text(Some("Hasło (puste dla sieci otwartej)"));
-    content.append(&row("Hasło", &password));
+    let password = gtk::PasswordEntry::new();
+    password.set_show_peek_icon(true);
+    password.set_placeholder_text(Some("Hasło"));
+    content.append(&password);
 
     let dialog_feedback = gtk::Label::new(None);
     dialog_feedback.add_css_class("feedback");
@@ -1774,6 +1860,8 @@ fn open_wifi_connect_dialog(
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let cancel = gtk::Button::with_label("Anuluj");
     let connect = gtk::Button::with_label("Połącz");
+    connect.set_sensitive(false);
+    connect.add_css_class("suggested-action");
     buttons.append(&cancel);
     buttons.append(&connect);
     content.append(&buttons);
@@ -1782,6 +1870,16 @@ fn open_wifi_connect_dialog(
     {
         let dialog = dialog.clone();
         cancel.connect_clicked(move |_| dialog.close());
+    }
+    {
+        let connect = connect.clone();
+        password.connect_changed(move |entry| {
+            connect.set_sensitive(!entry.text().is_empty());
+        });
+    }
+    {
+        let connect = connect.clone();
+        password.connect_activate(move |_| connect.emit_clicked());
     }
     {
         let dialog = dialog.clone();
@@ -2926,6 +3024,9 @@ fn apply_styles() {
         .note { color: #8e8e93; font-size: 12px; }
         .page-subtitle { color: #8e8e93; font-size: 13px; margin-bottom: 6px; }
         .feedback { color: #30d158; font-size: 12px; }
+        .wifi-ssid { font-weight: 600; }
+        .wifi-sub { color: #8e8e93; font-size: 12px; }
+        .wifi-badge { color: #30d158; font-size: 12px; font-weight: 700; }
         .accent-button { min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid #3a3a3c; }
         .accent-selected { border: 2px solid #f2f2f7; }
         button { background-image: none; background-color: #2c2c2e; color: #f2f2f7;
