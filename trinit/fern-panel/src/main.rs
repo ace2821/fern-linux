@@ -67,6 +67,28 @@ fn apply_styles() {
         .fern-menu-empty { color: #9fb8a6; padding: 12px; }
         .fern-menu-footer button { color: #9fb8a6; }
         .fern-menu-footer button:hover { color: #e8f2ea; background-color: #1e3527; border-radius: 8px; }
+        .fern-menu-row, .fern-menu-category, .fern-panel-row button,
+        .fern-dock-button {
+            transition: background-color 130ms ease, color 130ms ease;
+        }
+        .fern-dock-window { background-color: transparent; }
+        .fern-dock {
+            background-color: rgba(22, 41, 31, 0.92);
+            border: 1px solid #2a4433;
+            border-radius: 14px;
+            padding: 6px 12px;
+        }
+        .fern-dock-button {
+            background-image: none;
+            background-color: transparent;
+            border: none;
+            box-shadow: none;
+            color: #e8f2ea;
+            min-width: 40px;
+            min-height: 40px;
+            border-radius: 10px;
+        }
+        .fern-dock-button:hover { background-color: #1e3527; }
         ",
     );
     gtk::style_context_add_provider_for_display(
@@ -79,6 +101,7 @@ fn apply_styles() {
 fn main() -> gtk::glib::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let self_test = args.iter().any(|arg| arg == "--self-test");
+    let dock_mode = args.iter().any(|arg| arg == "--dock");
     let mut hold_seconds = 0u32;
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
@@ -89,11 +112,20 @@ fn main() -> gtk::glib::ExitCode {
                 .unwrap_or(0);
         }
     }
-    let app = gtk::Application::builder()
-        .application_id("org.fern.Panel")
-        .build();
+    // Dock to osobna instancja (GTK Application jest single-instance per id).
+    let app_id = if dock_mode {
+        "org.fern.Dock"
+    } else {
+        "org.fern.Panel"
+    };
+    let app = gtk::Application::builder().application_id(app_id).build();
     app.connect_activate(move |app| {
         apply_styles();
+        if dock_mode {
+            let dock = panel::build_dock(app);
+            dock.present();
+            return;
+        }
         let apps = desktop::scan_applications(&desktop::application_dirs());
         println!("fern-panel: {} aplikacji w menu", apps.len());
         let panel = panel::build(app, apps);
@@ -117,7 +149,7 @@ fn main() -> gtk::glib::ExitCode {
             continue;
         }
         match arg.as_str() {
-            "--self-test" => {}
+            "--self-test" | "--dock" => {}
             "--hold" => skip_value = true,
             _ => gtk_args.push(arg.clone()),
         }

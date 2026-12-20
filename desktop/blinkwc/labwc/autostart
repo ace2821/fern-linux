@@ -1,0 +1,21 @@
+#!/bin/sh
+# Autostart testowej sesji BlinkWC (nested labwc).
+# Uruchamiane przez labwc z katalogu desktop/blinkwc/labwc.
+
+export GTK_THEME=Adwaita-dark
+export XDG_CURRENT_DESKTOP=BlinkWC
+
+# Ikony pulpitu (nemo) - przełączalne w ~/.config/fern/desktop.conf
+# (domyślnie włączone; opcja w centrum ustawień powstanie w kolejnym etapie).
+DESKTOP_CONF="$HOME/.config/fern/desktop.conf"
+ICONS=on
+if [ -r "$DESKTOP_CONF" ]; then
+    ICONS=$(sed -n 's/^icons=//p' "$DESKTOP_CONF" | head -1)
+fi
+if [ "${ICONS:-on}" != "off" ]; then
+    nemo-desktop &
+fi
+
+# Panel i dock BlinkWC.
+/home/oliwier/FernLinux/trinit/target/debug/fern-panel &
+/home/oliwier/FernLinux/trinit/target/debug/fern-panel --dock &

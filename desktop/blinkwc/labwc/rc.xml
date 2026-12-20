@@ -1,0 +1,10 @@
+<?xml version="1.0"?>
+<!-- Sesja testowa BlinkWC (nested labwc): zaokrąglone rogi 5 px. -->
+<labwc_config>
+  <core>
+    <gap>0</gap>
+  </core>
+  <theme>
+    <cornerRadius>5</cornerRadius>
+  </theme>
+</labwc_config>

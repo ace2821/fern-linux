@@ -93,6 +93,40 @@ pub fn build(app: &gtk::Application, apps: Vec<DesktopEntry>) -> Panel {
     }
 }
 
+/// Buduje dock: mały pasek z przypiętymi aplikacjami (v1 bez listy okien -
+/// aktywne okna i inteligentne chowanie wymagają protokołu menedżera okien
+/// z forka labwc).
+pub fn build_dock(app: &gtk::Application) -> gtk::ApplicationWindow {
+    let window = gtk::ApplicationWindow::builder()
+        .application(app)
+        .title("BlinkWC Dock")
+        .decorated(false)
+        .resizable(false)
+        .default_width(320)
+        .default_height(56)
+        .build();
+    window.add_css_class("fern-dock-window");
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.add_css_class("fern-dock");
+    row.set_halign(gtk::Align::Center);
+    row.set_valign(gtk::Align::Center);
+    for (icon, command) in [
+        ("utilities-terminal-symbolic", "alacritty"),
+        ("web-browser-symbolic", "librewolf"),
+        ("system-file-manager-symbolic", "thunar"),
+    ] {
+        let button = gtk::Button::from_icon_name(icon);
+        button.add_css_class("fern-dock-button");
+        button.set_tooltip_text(Some(command));
+        button.connect_clicked(move |_| {
+            let _ = std::process::Command::new(command).spawn();
+        });
+        row.append(&button);
+    }
+    window.set_child(Some(&row));
+    window
+}
+
 /// Aktualna godzina `HH:MM` (lokalna) albo `--:--`.
 fn clock_text() -> String {
     match gtk::glib::DateTime::now_local() {
