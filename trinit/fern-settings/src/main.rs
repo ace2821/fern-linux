@@ -44,50 +44,119 @@ fn build_ui(app: &gtk::Application, self_test: bool) {
     window.add_css_class("fern-settings");
 
     let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-    let sidebar = gtk::ListBox::new();
-    sidebar.add_css_class("fern-settings-sidebar");
+
+    // Sidebar w stylu macOS: wyszukiwanie + pogrupowana lista.
+    let sidebar = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    sidebar.add_css_class("settings-sidebar");
     sidebar.set_width_request(SIDEBAR_WIDTH);
 
+    let search = gtk::SearchEntry::new();
+    search.set_placeholder_text(Some("Szukaj ustawień"));
+    search.set_margin_top(12);
+    search.set_margin_bottom(8);
+    search.set_margin_start(12);
+    search.set_margin_end(12);
+    sidebar.append(&search);
+
+    let nav = gtk::ListBox::new();
+    nav.add_css_class("settings-nav");
+    nav.set_selection_mode(gtk::SelectionMode::Single);
     let stack = gtk::Stack::new();
     stack.set_hexpand(true);
     stack.set_transition_type(gtk::StackTransitionType::Crossfade);
     stack.set_transition_duration(130);
 
-    let pages: [(&str, gtk::Widget); 6] = [
-        ("Wygląd", page_appearance()),
-        ("Tapeta", page_wallpaper()),
-        ("Panel i dock", page_panel()),
-        ("Konta", page_accounts()),
-        ("Sieć i dźwięk", page_network_audio()),
-        ("Informacje", page_about()),
+    let pages: [(&str, &str, &str, gtk::Widget); 6] = [
+        (
+            "Personalizacja",
+            "Wygląd",
+            "preferences-desktop-theme-symbolic",
+            page_appearance(),
+        ),
+        (
+            "Personalizacja",
+            "Tapeta",
+            "preferences-desktop-wallpaper-symbolic",
+            page_wallpaper(),
+        ),
+        (
+            "Personalizacja",
+            "Panel i dock",
+            "preferences-desktop-display-symbolic",
+            page_panel(),
+        ),
+        (
+            "System",
+            "Sieć i dźwięk",
+            "network-wireless-symbolic",
+            page_network_audio(),
+        ),
+        ("System", "Informacje", "help-about-symbolic", page_about()),
+        ("Konto", "Konta", "avatar-default-symbolic", page_accounts()),
     ];
-    for (index, (name, page)) in pages.iter().enumerate() {
+    let mut last_group = "";
+    for (group, name, icon, page) in pages {
+        if group != last_group {
+            let header = gtk::ListBoxRow::new();
+            header.set_selectable(false);
+            header.set_activatable(false);
+            let label = gtk::Label::new(Some(group));
+            label.add_css_class("nav-group");
+            label.set_halign(gtk::Align::Start);
+            header.set_child(Some(&label));
+            nav.append(&header);
+            last_group = group;
+        }
         let row = gtk::ListBoxRow::new();
         row.set_widget_name(name);
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        let image = gtk::Image::from_icon_name(icon);
+        image.set_pixel_size(18);
         let label = gtk::Label::new(Some(name));
         label.set_halign(gtk::Align::Start);
-        label.set_margin_top(6);
-        label.set_margin_bottom(6);
-        row.set_child(Some(&label));
-        sidebar.append(&row);
-        stack.add_named(page, Some(name));
-        let _ = index;
+        content.append(&image);
+        content.append(&label);
+        row.set_child(Some(&content));
+        nav.append(&row);
+        stack.add_named(&page, Some(name));
     }
     {
         let stack = stack.clone();
-        sidebar.connect_row_selected(move |_, row| {
+        nav.connect_row_selected(move |_, row| {
             if let Some(row) = row {
-                stack.set_visible_child_name(&row.widget_name());
+                let name = row.widget_name();
+                if !name.is_empty() {
+                    stack.set_visible_child_name(&name);
+                }
             }
         });
     }
-    if let Some(first) = sidebar.row_at_index(0) {
-        sidebar.select_row(Some(&first));
+    {
+        // Filtr wyszukiwania: ukrywa wiersze bez dopasowania (nagłówki zostają).
+        let nav = nav.clone();
+        search.connect_search_changed(move |entry| {
+            let query = entry.text().to_lowercase();
+            let mut child = nav.first_child();
+            while let Some(widget) = child {
+                if let Some(row) = widget.downcast_ref::<gtk::ListBoxRow>() {
+                    if row.is_selectable() {
+                        let name = row.widget_name().to_lowercase();
+                        row.set_visible(query.is_empty() || name.contains(&query));
+                    }
+                }
+                child = widget.next_sibling();
+            }
+        });
     }
+    if let Some(first) = nav.row_at_index(1) {
+        nav.select_row(Some(&first));
+    }
+    sidebar.append(&nav);
 
     root.append(&sidebar);
-    let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-    root.append(&separator);
+    root.append(&gtk::Separator::new(gtk::Orientation::Vertical));
     root.append(&stack);
     window.set_child(Some(&root));
     window.present();
@@ -114,6 +183,7 @@ fn page_appearance() -> gtk::Widget {
     page.append(&row("Ciemny motyw", &dark));
 
     let colors = [
+        ("#000000", "Czarny"),
         ("#2e7d32", "Leśna zieleń"),
         ("#56b870", "Mięta"),
         ("#0d6efd", "Niebieski"),
@@ -122,7 +192,7 @@ fn page_appearance() -> gtk::Widget {
         ("#e0a93b", "Bursztyn"),
     ];
     let color_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    let current_accent = config::get("accent").unwrap_or_else(|| "#56b870".to_string());
+    let current_accent = config::get("accent").unwrap_or_else(|| "#000000".to_string());
     // Jeden provider z klasami kolorów (GTK 4.10+ nie ma per-widget providerów).
     let mut swatches = String::new();
     for (index, (hex, _)) in colors.iter().enumerate() {
@@ -349,6 +419,7 @@ fn page_about() -> gtk::Widget {
 /// Nagłówek strony + pionowy kontener.
 fn page(title: &str) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.add_css_class("card");
     content.set_margin_top(18);
     content.set_margin_bottom(18);
     content.set_margin_start(18);
@@ -539,32 +610,37 @@ fn apply_accent(hex: &str) {
     }
 }
 
-/// Style aplikacji (ciemny motyw BlinkWC, akcent Fern).
+/// Style aplikacji: ciemny motyw w układzie macOS (karty, pogrupowany sidebar).
 fn apply_styles() {
-    let accent = config::get("accent").unwrap_or_else(|| "#56b870".to_string());
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&format!(
+    provider.load_from_string(
         "
-        window.fern-settings {{ background-color: #0f1f18; color: #e8f2ea; }}
-        .fern-settings-sidebar {{ background-color: #000000; }}
-        .fern-settings-sidebar row {{ color: #9fb8a6; padding: 2px 14px; border-radius: 8px; }}
-        .fern-settings-sidebar row:selected {{ background-color: #1e3527; color: #e8f2ea; }}
-        .page-title {{ color: #e8f2ea; font-size: 24px; font-weight: 700; }}
-        .section-title {{ color: {accent}; font-weight: 700; margin-top: 10px; }}
-        .setting-row {{ padding: 8px 0; }}
-        .setting-row label {{ color: #e8f2ea; }}
-        .info-key {{ color: #9fb8a6; }}
-        .note {{ color: #9fb8a6; font-size: 12px; }}
-        .accent-button {{ min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid #2a4433; }}
-        .accent-selected {{ border: 2px solid #e8f2ea; }}
-        button {{ background-image: none; background-color: #1e3527; color: #e8f2ea;
-                  border: 1px solid #2a4433; border-radius: 8px; padding: 6px 12px; }}
-        button:hover {{ background-color: #2a4433; }}
-        scale trough {{ background-color: #1e3527; }}
-        scale highlight {{ background-color: {accent}; }}
-        list.setting-list row {{ padding: 6px; color: #e8f2ea; }}
-        "
-    ));
+        window.fern-settings { background-color: #000000; color: #f2f2f7; }
+        .settings-sidebar { background-color: #1c1c1e; border-right: 1px solid #2c2c2e; }
+        .settings-nav { background-color: transparent; }
+        .settings-nav row { margin: 1px 8px; border-radius: 8px; padding: 2px 10px; color: #f2f2f7; }
+        .settings-nav row:selected { background-color: #2c2c2e; }
+        .settings-nav row:hover { background-color: #242426; }
+        .nav-group { color: #8e8e93; font-size: 12px; font-weight: 700; margin: 12px 14px 2px; }
+        .page-title { color: #f2f2f7; font-size: 26px; font-weight: 800; margin-bottom: 8px; }
+        .section-title { color: #8e8e93; font-weight: 700; margin-top: 12px; }
+        .card { background-color: #1c1c1e; border-radius: 12px; padding: 8px 14px; }
+        .setting-row { padding: 10px 0; border-bottom: 1px solid #2c2c2e; }
+        .setting-row label { color: #f2f2f7; }
+        .info-key { color: #8e8e93; }
+        .note { color: #8e8e93; font-size: 12px; }
+        .accent-button { min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid #3a3a3c; }
+        .accent-selected { border: 2px solid #f2f2f7; }
+        button { background-image: none; background-color: #2c2c2e; color: #f2f2f7;
+                 border: 1px solid #3a3a3c; border-radius: 8px; padding: 6px 12px; }
+        button:hover { background-color: #3a3a3c; }
+        entry, searchentry { background-color: #2c2c2e; color: #f2f2f7;
+                             border-radius: 8px; border: 1px solid #3a3a3c; }
+        scale trough { background-color: #2c2c2e; }
+        scale highlight { background-color: #8e8e93; }
+        list.setting-list row { padding: 6px; color: #f2f2f7; }
+        ",
+    );
     if let Some(display) = gtk::gdk::Display::default() {
         gtk::style_context_add_provider_for_display(
             &display,
