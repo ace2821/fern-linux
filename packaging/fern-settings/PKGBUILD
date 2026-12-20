@@ -1,0 +1,28 @@
+# Pakiet centrum ustawień BlinkWC (GTK4).
+#
+# Budowanie jak pozostałe pakiety: tarball źródeł workspace
+# `trinit-<wersja>.tar.gz` obok PKGBUILD-a. Suma SKIP: własne źródła.
+
+pkgname=fern-settings
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="BlinkWC settings center: appearance, wallpaper, panel, accounts, network/audio, info (GTK4)"
+arch=('x86_64')
+url="https://github.com/ace2821/fern-linux-pkgs"
+license=('MIT')
+depends=('gtk4' 'networkmanager' 'pipewire')
+optdepends=('alacritty: zmiana hasła w terminalu'
+            'swaybg: zmiana tapety')
+makedepends=('cargo' 'rust')
+source=("trinit-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/trinit-$pkgver"
+    cargo build --release --locked -p fern-settings
+}
+
+package() {
+    cd "$srcdir/trinit-$pkgver"
+    install -Dm755 target/release/fern-settings "$pkgdir/usr/bin/fern-settings"
+}
