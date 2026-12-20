@@ -5,7 +5,7 @@
 
 pkgname=fern-settings
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="BlinkWC settings center: appearance, wallpaper, panel, accounts, network/audio, info (GTK4)"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
