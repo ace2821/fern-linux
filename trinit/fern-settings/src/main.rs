@@ -172,14 +172,19 @@ fn build_ui(app: &gtk::Application, self_test: bool) {
 /// Strona „Wygląd": motyw ciemny/jasny i kolor akcentu.
 fn page_appearance() -> gtk::Widget {
     let page = page("Wygląd");
+    let feedback = feedback();
 
     let dark = gtk::Switch::new();
     dark.set_active(config::get("theme_dark").unwrap_or_else(|| "1".to_string()) == "1");
-    dark.connect_active_notify(|switch| {
-        let active = switch.is_active();
-        config::set("theme_dark", if active { "1" } else { "0" });
-        apply_theme(active);
-    });
+    {
+        let feedback = feedback.clone();
+        dark.connect_active_notify(move |switch| {
+            let active = switch.is_active();
+            config::set("theme_dark", if active { "1" } else { "0" });
+            apply_theme(active);
+            set_feedback(&feedback, "Zapisano motyw");
+        });
+    }
     page.append(&row("Ciemny motyw", &dark));
 
     let colors = [
@@ -196,7 +201,10 @@ fn page_appearance() -> gtk::Widget {
     // Jeden provider z klasami kolorów (GTK 4.10+ nie ma per-widget providerów).
     let mut swatches = String::new();
     for (index, (hex, _)) in colors.iter().enumerate() {
-        swatches.push_str(&format!(".accent-{index} {{ background-color: {hex}; }}\n"));
+        swatches.push_str(&format!(
+            ".accent-{index} {{ background-color: {hex}; }}
+"
+        ));
     }
     let swatch_provider = gtk::CssProvider::new();
     swatch_provider.load_from_string(&swatches);
@@ -211,20 +219,33 @@ fn page_appearance() -> gtk::Widget {
         let button = gtk::Button::new();
         button.add_css_class("accent-button");
         button.add_css_class(&format!("accent-{index}"));
-        button.set_tooltip_text(Some(name));
+        button.set_tooltip_text(Some(&format!("{name} ({hex})")));
         if hex == current_accent {
             button.add_css_class("accent-selected");
         }
-        button.connect_clicked(move |_| {
-            config::set("accent", hex);
-            apply_accent(hex);
-        });
+        {
+            let feedback = feedback.clone();
+            button.connect_clicked(move |button| {
+                config::set("accent", hex);
+                apply_accent(hex);
+                if let Some(parent) = button.parent() {
+                    let mut sibling = parent.first_child();
+                    while let Some(widget) = sibling {
+                        widget.remove_css_class("accent-selected");
+                        sibling = widget.next_sibling();
+                    }
+                }
+                button.add_css_class("accent-selected");
+                set_feedback(&feedback, &format!("Zapisano akcent {hex}"));
+            });
+        }
         color_row.append(&button);
     }
     page.append(&row("Kolor akcentu", &color_row));
+    page.append(&feedback);
 
     let note = gtk::Label::new(Some(
-        "Motyw i akcent zapisują się w ~/.config/gtk-4.0 i działają po nowym uruchomieniu aplikacji GTK.",
+        "Zmiany zapisują się od razu w ~/.config i działają w nowych aplikacjach GTK.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -239,31 +260,32 @@ fn page_wallpaper() -> gtk::Widget {
     let selected: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
     let preview = gtk::Image::new();
     preview.set_pixel_size(160);
+    if let Some(current) = config::get("wallpaper") {
+        if std::path::Path::new(&current).exists() {
+            preview.set_from_file(Some(&current));
+        }
+    }
     page.append(&preview);
 
     let list = gtk::ListBox::new();
     list.add_css_class("setting-list");
+    let current = config::get("wallpaper").unwrap_or_default();
     for path in wallpaper_files() {
         let row = gtk::ListBoxRow::new();
-        let label = gtk::Label::new(Some(
-            &path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default(),
-        ));
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let text = if path.to_string_lossy() == current {
+            format!("{name}  (aktualna)")
+        } else {
+            name.clone()
+        };
+        let label = gtk::Label::new(Some(&text));
         label.set_halign(gtk::Align::Start);
         row.set_child(Some(&label));
         row.set_widget_name(&path.to_string_lossy());
         list.append(&row);
-    }
-    {
-        let selected = Rc::clone(&selected);
-        let preview = preview.clone();
-        list.connect_row_activated(move |_, row| {
-            let path = PathBuf::from(row.widget_name().to_string());
-            preview.set_from_file(Some(&path));
-            *selected.borrow_mut() = Some(path);
-        });
     }
     let scroll = gtk::ScrolledWindow::builder()
         .min_content_height(220)
@@ -272,8 +294,22 @@ fn page_wallpaper() -> gtk::Widget {
     page.append(&scroll);
 
     let apply = gtk::Button::with_label("Zastosuj tapetę");
+    apply.set_sensitive(false);
+    let feedback = feedback();
     {
         let selected = Rc::clone(&selected);
+        let preview = preview.clone();
+        let apply = apply.clone();
+        list.connect_row_activated(move |_, row| {
+            let path = PathBuf::from(row.widget_name().to_string());
+            preview.set_from_file(Some(&path));
+            *selected.borrow_mut() = Some(path);
+            apply.set_sensitive(true);
+        });
+    }
+    {
+        let selected = Rc::clone(&selected);
+        let feedback = feedback.clone();
         apply.connect_clicked(move |_| {
             let Some(path) = selected.borrow().clone() else {
                 return;
@@ -283,35 +319,50 @@ fn page_wallpaper() -> gtk::Widget {
             let _ = Command::new("swaybg")
                 .args(["-i", &path.to_string_lossy(), "-m", "fill"])
                 .spawn();
+            set_feedback(&feedback, "Tapeta zastosowana");
         });
     }
     page.append(&apply);
+    page.append(&feedback);
     wrap(page)
 }
 
 /// Strona „Panel i dock": wysokość panelu i chowanie docka.
 fn page_panel() -> gtk::Widget {
     let page = page("Panel i dock");
+    let feedback = feedback();
     let height = gtk::SpinButton::with_range(24.0, 64.0, 4.0);
     height.set_value(
         config::get("panel_height")
             .and_then(|value| value.parse().ok())
             .unwrap_or(40.0),
     );
-    height.connect_value_changed(|spin| {
-        config::set("panel_height", &format!("{}", spin.value() as i32));
-    });
+    {
+        let feedback = feedback.clone();
+        height.connect_value_changed(move |spin| {
+            config::set("panel_height", &format!("{}", spin.value() as i32));
+            set_feedback(
+                &feedback,
+                "Zapisano wysokość (zadziała po restarcie panelu)",
+            );
+        });
+    }
     page.append(&row("Wysokość panelu (px)", &height));
 
     let dock_hide = gtk::Switch::new();
     dock_hide.set_active(config::get("dock_autohide").as_deref() == Some("1"));
-    dock_hide.connect_active_notify(|switch| {
-        config::set("dock_autohide", if switch.is_active() { "1" } else { "0" });
-    });
+    {
+        let feedback = feedback.clone();
+        dock_hide.connect_active_notify(move |switch| {
+            config::set("dock_autohide", if switch.is_active() { "1" } else { "0" });
+            set_feedback(&feedback, "Zapisano ustawienie docka");
+        });
+    }
     page.append(&row("Chowaj dock automatycznie", &dock_hide));
+    page.append(&feedback);
 
     let note = gtk::Label::new(Some(
-        "Pozycje: panel na górze, dock na dole. Zmiany wysokości działają po restarcie panelu/sesji.",
+        "Pozycje: panel na górze, dock na dole. Zmiany działają po restarcie panelu/sesji.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -363,23 +414,46 @@ fn page_network_audio() -> gtk::Widget {
     page.append(&refresh_network);
 
     page.append(&section("Dźwięk"));
+    let volume_label = gtk::Label::new(Some(&format!("{}%", volume_percent())));
+    volume_label.add_css_class("info-key");
     let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 5.0);
     volume.set_hexpand(true);
     volume.set_value(volume_percent() as f64);
-    volume.connect_value_changed(|scale| {
-        let percent = scale.value() as i32;
-        let _ = Command::new("wpctl")
-            .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{percent}%")])
-            .status();
-    });
+    {
+        let volume_label = volume_label.clone();
+        volume.connect_value_changed(move |scale| {
+            let percent = scale.value() as i32;
+            let _ = Command::new("wpctl")
+                .args(["set-volume", "@DEFAULT_AUDIO_SINK@", &format!("{percent}%")])
+                .status();
+            volume_label.set_text(&format!("{percent}%"));
+        });
+    }
     page.append(&row("Głośność", &volume));
+    page.append(&volume_label);
     let mute = gtk::Button::with_label("Wycisz / odcisz");
-    mute.connect_clicked(|_| {
-        let _ = Command::new("wpctl")
-            .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
-            .status();
-    });
-    page.append(&mute);
+    {
+        let mute_status = gtk::Label::new(Some(&if muted() {
+            "Stan: wyciszone".to_string()
+        } else {
+            "Stan: głośne".to_string()
+        }));
+        mute_status.add_css_class("info-key");
+        let mute = mute.clone();
+        let mute_status_handle = mute_status.clone();
+        mute.connect_clicked(move |_| {
+            let _ = Command::new("wpctl")
+                .args(["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"])
+                .status();
+            mute_status_handle.set_text(if muted() {
+                "Stan: wyciszone"
+            } else {
+                "Stan: głośne"
+            });
+        });
+        page.append(&mute);
+        page.append(&mute_status);
+    }
     wrap(page)
 }
 
@@ -416,6 +490,21 @@ fn page_about() -> gtk::Widget {
 // Pomocnicze
 // ---------------------------------------------------------------------------
 
+/// Pusty komunikat zwrotny pod kontrolką.
+fn feedback() -> gtk::Label {
+    let label = gtk::Label::new(None);
+    label.add_css_class("feedback");
+    label.set_halign(gtk::Align::Start);
+    label
+}
+
+/// Ustawia komunikat zwrotny na 3 sekundy.
+fn set_feedback(label: &gtk::Label, text: &str) {
+    label.set_text(text);
+    let label = label.clone();
+    gtk::glib::timeout_add_seconds_local_once(3, move || label.set_text(""));
+}
+
 /// Nagłówek strony + pionowy kontener.
 fn page(title: &str) -> gtk::Box {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
@@ -428,6 +517,21 @@ fn page(title: &str) -> gtk::Box {
     heading.add_css_class("page-title");
     heading.set_halign(gtk::Align::Start);
     content.append(&heading);
+    let subtitle_text = match title {
+        "Wygląd" => "Motyw, akcent i wygląd aplikacji",
+        "Tapeta" => "Wybierz tapetę pulpitu",
+        "Panel i dock" => "Wysokość panelu i zachowanie docka",
+        "Konta" => "Twoje konto i hasło",
+        "Sieć i dźwięk" => "Połączenia sieciowe i głośność",
+        "Informacje" => "Wersja BlinkWC i sprzęt",
+        _ => "",
+    };
+    if !subtitle_text.is_empty() {
+        let subtitle = gtk::Label::new(Some(subtitle_text));
+        subtitle.add_css_class("page-subtitle");
+        subtitle.set_halign(gtk::Align::Start);
+        content.append(&subtitle);
+    }
     content
 }
 
@@ -495,6 +599,13 @@ fn nm_status() -> String {
     } else {
         text
     }
+}
+
+/// Czy domyślne wyjście audio jest wyciszone.
+fn muted() -> bool {
+    run_output("wpctl", &["get-volume", "@DEFAULT_AUDIO_SINK@"])
+        .to_lowercase()
+        .contains("muted")
 }
 
 /// Głośność domyślnego wyjścia audio w procentach.
@@ -629,6 +740,8 @@ fn apply_styles() {
         .setting-row label { color: #f2f2f7; }
         .info-key { color: #8e8e93; }
         .note { color: #8e8e93; font-size: 12px; }
+        .page-subtitle { color: #8e8e93; font-size: 13px; margin-bottom: 6px; }
+        .feedback { color: #30d158; font-size: 12px; }
         .accent-button { min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid #3a3a3c; }
         .accent-selected { border: 2px solid #f2f2f7; }
         button { background-image: none; background-color: #2c2c2e; color: #f2f2f7;
