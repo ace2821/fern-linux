@@ -51,7 +51,7 @@ pub fn build(apps: Vec<DesktopEntry>) -> Menu {
     content.add_css_class("fern-menu-content");
     popover.set_child(Some(&content));
 
-    let title = gtk::Label::new(Some("Menu"));
+    let title = gtk::Label::new(Some("BlinkWC"));
     title.add_css_class("fern-menu-title");
     title.set_halign(gtk::Align::Start);
     content.append(&title);

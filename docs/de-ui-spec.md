@@ -1,4 +1,4 @@
-# DE Fern: specyfikacja UI v1 (2026-12-19)
+# BlinkWC: specyfikacja UI v1 (2026-12-19)
 
 Dokument dla implementacji panelu, menu, centrum ustawień i motywu SDDM.
 Ustalenia z wywiadu: `docs/de-plan.md`. Wersja v1, motyw ciemny, akcent zielony.

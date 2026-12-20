@@ -21,9 +21,10 @@ pub struct Panel {
 pub fn build(app: &gtk::Application, apps: Vec<DesktopEntry>) -> Panel {
     let window = gtk::ApplicationWindow::builder()
         .application(app)
-        .title("Fern Panel")
+        .title("BlinkWC Panel")
         .decorated(false)
         .resizable(false)
+        .default_width(1280)
         .default_height(PANEL_HEIGHT)
         .build();
     window.add_css_class("fern-panel-window");

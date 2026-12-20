@@ -1,4 +1,7 @@
-# DE Fern: plan i decyzje z wywiadu (2026-12-19)
+# BlinkWC: plan i decyzje z wywiadu (2026-12-19)
+
+**Nazwa DE: BlinkWC** (decyzja właściciela, 2026-12-20). Komponenty: BlinkWC Panel,
+BlinkWC Menu, BlinkWC Settings. Nazwy techniczne crate/plików pozostają `fern-*`.
 
 ## Wizja
 Własne DE Fern dla live ISO i użytkowników po instalacji, inspirowane Fedora KDE
