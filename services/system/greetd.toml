@@ -4,7 +4,7 @@
 
 [Unit]
 Description = "Ekran logowania greetd"
-After = ["dbus.service", "udev-trigger.service", "seatd.service"]
+After = ["dbus.service", "udev-trigger.service", "seatd.service", "firstboot-setup.service"]
 Requires = ["seatd.service"]
 
 [Service]

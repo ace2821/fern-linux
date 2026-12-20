@@ -1,0 +1,23 @@
+# Konfiguracja pierwszego bootu: GUI setupu przed greeterem.
+#
+# Po instalacji system startuje bez użytkownika i bez wybranego DE. Przy
+# pierwszym boocie uruchamiamy kiosk Cage + fern-setup (konto, logowanie,
+# pakiety, aktualizacja z migawką Triboot), a dopiero potem SDDM/greetd.
+# Marker /var/lib/fern/setup.done sprawia, że kolejne booty pomijają setup
+# (fern-setup wychodzi od razu, a greeter startuje normalnie).
+
+[Unit]
+Description = "Fern: konfiguracja pierwszego bootu (GUI setup)"
+After = ["mount-fstab.service", "seatd.service", "network-manager.service", "dbus.service"]
+Before = ["sddm.service", "greetd.service", "getty-tty1.service"]
+
+[Service]
+Type = "oneshot"
+# Guard: live ISO ma własny kiosk FE, a po setupie marker pomija ten krok.
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; [ -f /var/lib/fern/setup.done ] && exit 0; exec /usr/bin/cage -s -- /usr/bin/fern-setup --gui'"
+Tty = "/dev/tty1"
+RemainAfterExit = true
+Restart = "no"
+
+[Install]
+WantedBy = ["multi-user.target"]

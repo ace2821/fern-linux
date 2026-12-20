@@ -11,7 +11,7 @@
 
 [Unit]
 Description = "Ekran logowania SDDM (motyw Fern)"
-After = ["dbus.service", "udev-trigger.service", "seatd.service"]
+After = ["dbus.service", "udev-trigger.service", "seatd.service", "firstboot-setup.service"]
 Wants = ["seatd.service"]
 
 [Service]
