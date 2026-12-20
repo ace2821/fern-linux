@@ -5,12 +5,12 @@
 
 pkgname=fern-panel
 pkgver=0.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc="Fern Linux desktop panel: bottom bar with Whisker-like menu (GTK4)"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
 license=('MIT')
-depends=('gtk4')
+depends=('gtk4' 'gtk4-layer-shell')
 optdepends=('alacritty: uruchamianie aplikacji terminalowych')
 makedepends=('cargo' 'rust')
 source=("trinit-$pkgver.tar.gz")

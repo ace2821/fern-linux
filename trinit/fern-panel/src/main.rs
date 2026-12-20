@@ -16,10 +16,10 @@ fn apply_styles() {
     let provider = gtk::CssProvider::new();
     provider.load_from_string(
         "
-        window.fern-panel-window { background-color: #16291f; }
+        window.fern-panel-window { background-color: #000000; }
         .fern-panel-row {
-            background-color: #16291f;
-            border-top: 1px solid #2a4433;
+            background-color: #000000;
+            border-bottom: 1px solid #222222;
             color: #e8f2ea;
         }
         .fern-panel-row button {
@@ -73,8 +73,8 @@ fn apply_styles() {
         }
         .fern-dock-window { background-color: transparent; }
         .fern-dock {
-            background-color: rgba(22, 41, 31, 0.92);
-            border: 1px solid #2a4433;
+            background-color: rgba(0, 0, 0, 0.92);
+            border: 1px solid #222222;
             border-radius: 14px;
             padding: 6px 12px;
         }

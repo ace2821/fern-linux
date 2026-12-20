@@ -7,3 +7,4 @@ description = "Panel DE Fern: dolny pasek z menu w stylu Whiskera (GTK4)"
 
 [dependencies]
 gtk4 = { version = "=0.11.5", features = ["v4_18"] }
+gtk4-layer-shell = "=0.9.0"

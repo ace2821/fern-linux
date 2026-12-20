@@ -1,7 +1,9 @@
 //! Dolny panel DE Fern: przycisk menu, taskbar, tray i zegar.
 
+use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use gtk4 as gtk;
+use gtk4_layer_shell::ffi;
 
 use crate::desktop::DesktopEntry;
 use crate::menu::{self, MENU_HEIGHT, MENU_WIDTH};
@@ -17,6 +19,47 @@ pub struct Panel {
     pub clock: gtk::Label,
 }
 
+/// Przypina panel do górnej krawędzi ekranu (Wayland layer-shell).
+/// Poza Waylandem (self-test na X11) po prostu nic nie robi.
+fn setup_layer_top(window: &gtk::ApplicationWindow) {
+    if !gtk4_layer_shell::is_supported() {
+        return;
+    }
+    // Bezpieczeństwo: wskaźnik GtkWindow żyje tyle, co okno (GObject),
+    // a funkcje gtk-layer-shell są wołane tylko na Waylandzie (sprawdzone
+    // wyżej). Nie ma tu żadnych wskaźników spoza GTK.
+    unsafe {
+        let win = window.upcast_ref::<gtk::Window>();
+        ffi::gtk_layer_init_for_window(win.to_glib_none().0);
+        ffi::gtk_layer_set_namespace(win.to_glib_none().0, c"blinkwc-panel".as_ptr());
+        ffi::gtk_layer_set_layer(win.to_glib_none().0, ffi::GTK_LAYER_SHELL_LAYER_TOP);
+        for edge in [
+            ffi::GTK_LAYER_SHELL_EDGE_LEFT,
+            ffi::GTK_LAYER_SHELL_EDGE_RIGHT,
+            ffi::GTK_LAYER_SHELL_EDGE_TOP,
+        ] {
+            ffi::gtk_layer_set_anchor(win.to_glib_none().0, edge, 1);
+        }
+        ffi::gtk_layer_set_exclusive_zone(win.to_glib_none().0, PANEL_HEIGHT);
+    }
+}
+
+/// Przypina dock do dolnej krawędzi, wyśrodkowany w poziomie.
+fn setup_layer_bottom(window: &gtk::ApplicationWindow) {
+    if !gtk4_layer_shell::is_supported() {
+        return;
+    }
+    // Bezpieczeństwo: jak w setup_layer_top.
+    unsafe {
+        let win = window.upcast_ref::<gtk::Window>();
+        ffi::gtk_layer_init_for_window(win.to_glib_none().0);
+        ffi::gtk_layer_set_namespace(win.to_glib_none().0, c"blinkwc-dock".as_ptr());
+        ffi::gtk_layer_set_layer(win.to_glib_none().0, ffi::GTK_LAYER_SHELL_LAYER_TOP);
+        ffi::gtk_layer_set_anchor(win.to_glib_none().0, ffi::GTK_LAYER_SHELL_EDGE_BOTTOM, 1);
+        ffi::gtk_layer_set_margin(win.to_glib_none().0, ffi::GTK_LAYER_SHELL_EDGE_BOTTOM, 8);
+    }
+}
+
 /// Buduje panel (okno bez dekoracji, wysokość 40 px).
 pub fn build(app: &gtk::Application, apps: Vec<DesktopEntry>) -> Panel {
     let window = gtk::ApplicationWindow::builder()
@@ -28,6 +71,7 @@ pub fn build(app: &gtk::Application, apps: Vec<DesktopEntry>) -> Panel {
         .default_height(PANEL_HEIGHT)
         .build();
     window.add_css_class("fern-panel-window");
+    setup_layer_top(&window);
 
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     row.add_css_class("fern-panel-row");
@@ -106,6 +150,7 @@ pub fn build_dock(app: &gtk::Application) -> gtk::ApplicationWindow {
         .default_height(56)
         .build();
     window.add_css_class("fern-dock-window");
+    setup_layer_bottom(&window);
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     row.add_css_class("fern-dock");
     row.set_halign(gtk::Align::Center);
