@@ -214,18 +214,47 @@ fn page_appearance() -> gtk::Widget {
     let page = page("Wygląd");
     let feedback = feedback();
 
-    let dark = gtk::Switch::new();
-    dark.set_active(config::get("theme_dark").unwrap_or_else(|| "1".to_string()) == "1");
+    // Motyw wspólny dla Fern Setupu, Ustawień i Panelu: klucz `theme`
+    // w settings.conf. Domyślnie biały; czarny zamienia wszystko, co
+    // białe, na czarne (tła czarne, tekst biały).
+    let theme_row = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    let white_btn = gtk::CheckButton::with_label("Biały (domyślny)");
+    let black_btn = gtk::CheckButton::with_label("Czarny");
+    black_btn.set_group(Some(&white_btn));
+    if config::theme_black() {
+        black_btn.set_active(true);
+    } else {
+        white_btn.set_active(true);
+    }
     {
         let feedback = feedback.clone();
-        dark.connect_active_notify(move |switch| {
-            let active = switch.is_active();
-            config::set("theme_dark", if active { "1" } else { "0" });
-            apply_theme(active);
-            set_feedback(&feedback, "Zapisano motyw");
+        black_btn.connect_toggled(move |button| {
+            if button.is_active() {
+                config::set_theme(true);
+                apply_theme(true);
+                set_feedback(
+                    &feedback,
+                    "Zapisano czarny motyw (Setup i Panel zastosują go po uruchomieniu)",
+                );
+            }
         });
     }
-    page.append(&row("Ciemny motyw", &dark));
+    {
+        let feedback = feedback.clone();
+        white_btn.connect_toggled(move |button| {
+            if button.is_active() {
+                config::set_theme(false);
+                apply_theme(false);
+                set_feedback(
+                    &feedback,
+                    "Zapisano biały motyw (Setup i Panel zastosują go po uruchomieniu)",
+                );
+            }
+        });
+    }
+    theme_row.append(&white_btn);
+    theme_row.append(&black_btn);
+    page.append(&row("Motyw", &theme_row));
 
     let colors = [
         ("#000000", "Czarny"),
@@ -2891,7 +2920,8 @@ fn gtk_font_from_ini() -> (Option<String>, Option<i32>) {
 
 /// Zapisuje `settings.ini` na podstawie `settings.conf`.
 fn write_gtk_settings_ini() {
-    let dark = config::get("theme_dark").unwrap_or_else(|| "1".to_string()) == "1";
+    // Czarny motyw Fern = ciemny motyw GTK; biały = jasny.
+    let dark = config::theme_black();
     let mut text = String::from("[Settings]\n");
     text.push_str(&format!(
         "gtk-application-prefer-dark-theme={}\n",
@@ -2929,7 +2959,12 @@ fn write_gtk_settings_ini() {
 
 /// Treść `gtk.css`: kolory akcentu + czcionka UI.
 fn gtk_css_text() -> String {
-    let accent = config::get("accent").unwrap_or_else(|| "#000000".to_string());
+    // Akcent domyślnie czarny; na czarnym motywie czarny akcent byłby
+    // niewidoczny, więc pokazujemy go jako biały (patrz effective_accent).
+    let accent_raw = config::get("accent")
+        .and_then(|value| normalize_hex_color(&value))
+        .unwrap_or_else(|| "#000000".to_string());
+    let accent = effective_accent(config::theme_black(), &accent_raw);
     let family = config::get("font_ui")
         .unwrap_or_else(|| "Sans".to_string())
         .replace(['"', '\\'], " ");
@@ -2965,13 +3000,16 @@ fn refresh_gtk_css() {
     }
 }
 
-/// Zapisuje preferencję ciemnego motywu dla GTK i stosuje ją od razu.
+/// Zapisuje preferencję motywu dla GTK i stosuje ją od razu.
+/// `dark == true` to wspólny motyw czarny (`theme=black`), `false` biały.
 fn apply_theme(dark: bool) {
     if let Some(settings) = gtk::Settings::default() {
         settings.set_gtk_application_prefer_dark_theme(dark);
     }
     write_gtk_settings_ini();
     refresh_gtk_css();
+    // Przeładowanie głównego arkusza styli tej aplikacji (biały/czarny).
+    apply_styles();
 }
 
 /// Zapisuje akcent do gtk.css i stosuje go w bieżącej aplikacji.
@@ -3001,61 +3039,150 @@ fn save_border_color(entry: &gtk::Entry, feedback: &gtk::Label) {
 }
 
 // ---------------------------------------------------------------------------
-// Style aplikacji: ciemny motyw w układzie macOS (karty, pogrupowany sidebar)
+// Style aplikacji: motyw biały (domyślny: białe tła, ciemne teksty) albo
+// czarny (wszystko, co białe, staje się czarne) w układzie macOS (karty,
+// pogrupowany sidebar). Wybór trzymamy we wspólnym `theme` w settings.conf;
+// akcent jest domyślnie czarny (zielony tylko jako opcja użytkownika).
 // ---------------------------------------------------------------------------
 
-fn apply_styles() {
-    let provider = gtk::CssProvider::new();
-    provider.load_from_string(
-        "
-        window.fern-settings { background-color: #000000; color: #f2f2f7; }
-        .settings-sidebar { background-color: #1c1c1e; border-right: 1px solid #2c2c2e; }
-        .settings-nav { background-color: transparent; }
-        .settings-nav row { margin: 1px 8px; border-radius: 8px; padding: 2px 10px; color: #f2f2f7; }
-        .settings-nav row:selected { background-color: #2c2c2e; }
-        .settings-nav row:hover { background-color: #242426; }
-        .nav-group { color: #8e8e93; font-size: 12px; font-weight: 700; margin: 12px 14px 2px; }
-        .page-title { color: #f2f2f7; font-size: 26px; font-weight: 800; margin-bottom: 8px; }
-        .section-title { color: #8e8e93; font-weight: 700; margin-top: 12px; }
-        .card { background-color: #1c1c1e; border-radius: 12px; padding: 8px 14px; }
-        .setting-row { padding: 10px 0; border-bottom: 1px solid #2c2c2e; }
-        .setting-row label { color: #f2f2f7; }
-        .info-key { color: #8e8e93; }
-        .note { color: #8e8e93; font-size: 12px; }
-        .page-subtitle { color: #8e8e93; font-size: 13px; margin-bottom: 6px; }
-        .feedback { color: #30d158; font-size: 12px; }
-        .wifi-ssid { font-weight: 600; }
-        .wifi-sub { color: #8e8e93; font-size: 12px; }
-        .wifi-badge { color: #30d158; font-size: 12px; font-weight: 700; }
-        .accent-button { min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid #3a3a3c; }
-        .accent-selected { border: 2px solid #f2f2f7; }
-        button { background-image: none; background-color: #2c2c2e; color: #f2f2f7;
-                 border: 1px solid #3a3a3c; border-radius: 8px; padding: 6px 12px; }
-        button:hover { background-color: #3a3a3c; }
-        entry, searchentry { background-color: #2c2c2e; color: #f2f2f7;
-                             border-radius: 8px; border: 1px solid #3a3a3c; }
-        dropdown { background-color: #2c2c2e; color: #f2f2f7;
-                   border-radius: 8px; border: 1px solid #3a3a3c; }
-        scale trough { background-color: #2c2c2e; }
-        scale highlight { background-color: #8e8e93; }
-        list.setting-list row { padding: 6px; color: #f2f2f7; }
-        progressbar trough { background-color: #2c2c2e; min-height: 14px; border-radius: 7px; }
-        progressbar progress { background-color: #30d158; border-radius: 7px; }
-        .wallpaper-tile { background-color: #242426; border: 1px solid #3a3a3c;
-                          border-radius: 10px; padding: 8px; }
-        .wallpaper-tile:hover { background-color: #2c2c2e; }
-        .wallpaper-selected { border: 2px solid #f2f2f7; }
-        .wallpaper-current { border-color: #30d158; }
-        .wallpaper-current-name { color: #30d158; }
-        ",
-    );
-    if let Some(display) = gtk::gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(
-            &display,
-            &provider,
-            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-        );
+/// Jasność koloru `#rrggbb` (0 = czarny, 1 = biały); 0.5 przy złym formacie.
+fn luminance(hex: &str) -> f64 {
+    let Some(clean) = hex.strip_prefix('#') else {
+        return 0.5;
+    };
+    if clean.len() != 6 {
+        return 0.5;
     }
+    let channel = |start: usize| -> f64 {
+        clean
+            .get(start..start + 2)
+            .and_then(|part| u8::from_str_radix(part, 16).ok())
+            .map_or(0.0, |value| f64::from(value) / 255.0)
+    };
+    0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+}
+
+/// Akcent widoczny na danym motywie: czarny akcent na czarnym tle
+/// zamieniamy na biały (inaczej byłby niewidoczny).
+fn effective_accent(black: bool, accent: &str) -> String {
+    if black && luminance(accent) < 0.2 {
+        "#ffffff".to_string()
+    } else {
+        accent.to_string()
+    }
+}
+
+/// CSS ustawień dla motywu białego (`black == false`) albo czarnego.
+/// `accent` to już zwalidowany kolor użytkownika (domyślnie `#000000`).
+fn settings_css(black: bool, accent: &str) -> String {
+    let accent = effective_accent(black, accent);
+    let (
+        bg,
+        fg,
+        sidebar_bg,
+        sidebar_border,
+        nav_selected,
+        nav_hover,
+        muted,
+        card_bg,
+        card_border,
+        row_border,
+        button_bg,
+        button_hover,
+        button_border,
+        entry_bg,
+        trough,
+        tile_bg,
+        tile_hover,
+    ) = if black {
+        (
+            "#000000", "#ffffff", "#0d0d0f", "#262628", "#262628", "#1e1e20", "#9a9aa0", "#161618",
+            "#262628", "#262628", "#1e1e20", "#2c2c2e", "#333336", "#161618", "#262628", "#161618",
+            "#262628",
+        )
+    } else {
+        (
+            "#ffffff", "#111111", "#f2f2f4", "#e0e0e4", "#e6e6ea", "#eeeef0", "#66666e", "#ffffff",
+            "#e0e0e5", "#e6e6ea", "#ffffff", "#eeeef0", "#a8a8b2", "#ffffff", "#e6e6ea", "#f7f7f9",
+            "#eeeef0",
+        )
+    };
+    format!(
+        "
+        window.fern-settings {{ background-color: {bg}; color: {fg}; }}
+        .settings-sidebar {{ background-color: {sidebar_bg}; border-right: 1px solid {sidebar_border}; }}
+        .settings-nav {{ background-color: transparent; }}
+        .settings-nav row {{ margin: 1px 8px; border-radius: 8px; padding: 2px 10px; color: {fg}; }}
+        .settings-nav row:selected {{ background-color: {nav_selected}; }}
+        .settings-nav row:hover {{ background-color: {nav_hover}; }}
+        .nav-group {{ color: {muted}; font-size: 12px; font-weight: 700; margin: 12px 14px 2px; }}
+        .page-title {{ color: {fg}; font-size: 26px; font-weight: 800; margin-bottom: 8px; }}
+        .section-title {{ color: {muted}; font-weight: 700; margin-top: 12px; }}
+        .card {{ background-color: {card_bg}; border: 1px solid {card_border}; border-radius: 12px; padding: 8px 14px; }}
+        .setting-row {{ padding: 10px 0; border-bottom: 1px solid {row_border}; }}
+        .setting-row label {{ color: {fg}; }}
+        .info-key {{ color: {muted}; }}
+        .note {{ color: {muted}; font-size: 12px; }}
+        .page-subtitle {{ color: {muted}; font-size: 13px; margin-bottom: 6px; }}
+        .feedback {{ color: {accent}; font-size: 12px; }}
+        .wifi-ssid {{ font-weight: 600; }}
+        .wifi-sub {{ color: {muted}; font-size: 12px; }}
+        .wifi-badge {{ color: {accent}; font-size: 12px; font-weight: 700; }}
+        .accent-button {{ min-width: 36px; min-height: 24px; border-radius: 8px; border: 1px solid {button_border}; }}
+        .accent-selected {{ border: 2px solid {fg}; }}
+        button {{ background-image: none; background-color: {button_bg}; color: {fg};
+                 border: 1px solid {button_border}; border-radius: 8px; padding: 6px 12px; }}
+        button:hover {{ background-color: {button_hover}; }}
+        entry, searchentry {{ background-color: {entry_bg}; color: {fg};
+                             border-radius: 8px; border: 1px solid {button_border}; }}
+        dropdown {{ background-color: {button_bg}; color: {fg};
+                   border-radius: 8px; border: 1px solid {button_border}; }}
+        scale trough {{ background-color: {trough}; }}
+        scale highlight {{ background-color: {muted}; }}
+        list.setting-list row {{ padding: 6px; color: {fg}; }}
+        progressbar trough {{ background-color: {trough}; min-height: 14px; border-radius: 7px; }}
+        progressbar progress {{ background-color: {accent}; border-radius: 7px; }}
+        .wallpaper-tile {{ background-color: {tile_bg}; border: 1px solid {button_border};
+                          border-radius: 10px; padding: 8px; }}
+        .wallpaper-tile:hover {{ background-color: {tile_hover}; }}
+        .wallpaper-selected {{ border: 2px solid {fg}; }}
+        .wallpaper-current {{ border-color: {accent}; }}
+        .wallpaper-current-name {{ color: {accent}; }}
+        "
+    )
+}
+
+thread_local! {
+    /// Jeden współdzielony provider styli tej aplikacji (GTK działa
+    /// w jednym wątku, więc thread_local wystarcza): przełączenie motywu
+    /// przeładowuje jego treść (`load_from_string`) zamiast dokładać
+    /// kolejny provider.
+    static MAIN_PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+}
+
+fn apply_styles() {
+    let black = config::theme_black();
+    let accent = config::get("accent")
+        .and_then(|value| normalize_hex_color(&value))
+        .unwrap_or_else(|| "#000000".to_string());
+    let css = settings_css(black, &accent);
+    MAIN_PROVIDER.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            let provider = gtk::CssProvider::new();
+            if let Some(display) = gtk::gdk::Display::default() {
+                gtk::style_context_add_provider_for_display(
+                    &display,
+                    &provider,
+                    gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+                );
+            }
+            *slot = Some(provider);
+        }
+        if let Some(provider) = slot.as_ref() {
+            provider.load_from_string(&css);
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -3109,4 +3236,33 @@ fn run_self_test(window: &gtk::ApplicationWindow, stack: &gtk::Stack) -> ! {
         eprintln!("SELF-TEST FAIL: {failure}");
     }
     std::process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bialy_motyw_ma_biale_tlo_i_ciemny_tekst() {
+        let css = settings_css(false, "#000000");
+        assert!(css.contains("background-color: #ffffff"));
+        assert!(css.contains("color: #111111"));
+        assert!(!css.contains("#30d158"));
+    }
+
+    #[test]
+    fn czarny_motyw_ma_czarne_tlo_i_bialy_tekst() {
+        let css = settings_css(true, "#000000");
+        assert!(css.contains("background-color: #000000"));
+        assert!(css.contains("color: #ffffff"));
+        // Czarny akcent na czarnym byłby niewidoczny — effective daje biały.
+        assert_eq!(effective_accent(true, "#000000"), "#ffffff");
+        assert_eq!(effective_accent(false, "#000000"), "#000000");
+    }
+
+    #[test]
+    fn zielony_akcent_tylko_jako_opcja_uzytkownika() {
+        let css = settings_css(false, "#56b870");
+        assert!(css.contains("#56b870"));
+    }
 }

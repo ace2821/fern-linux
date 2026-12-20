@@ -100,6 +100,9 @@ dependencies = [
 [[package]]
 name = "fern-setup"
 version = "0.1.0"
+dependencies = [
+ "gtk4",
+]
 
 [[package]]
 name = "fern-snap"

@@ -5,6 +5,8 @@
 //! instaluje wybrane pakiety, aktualizuje system (migawka Triboot przez
 //! hook `fpkg`) i zapisuje marker ukończenia. Wszystkie kroki są idempotentne.
 
+mod gui;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -393,15 +395,18 @@ fn update_system(plan: &SetupPlan) -> Result<(), String> {
 }
 
 /// Uruchamia sesję pulpitu (poza markerem; błąd tylko ostrzega).
-fn start_session(plan: &SetupPlan) {
+pub fn start_session(plan: &SetupPlan) {
     if !plan.start_session || plan.dry_run {
         return;
     }
-    let (program, args): (&str, &[&str]) = match plan.login {
-        LoginChoice::Sddm | LoginChoice::Autologin => ("trictl", &["restart", "sddm.service"]),
-        LoginChoice::Greetd => ("trictl", &["restart", "greetd.service"]),
+    let service = match plan.login {
+        LoginChoice::Sddm | LoginChoice::Autologin => "sddm.service",
+        LoginChoice::Greetd => "greetd.service",
     };
-    if let Err(error) = run(plan, program, args) {
+    // `start` dla pierwszego bootu; `restart`, gdy usługa już działa.
+    if let Err(error) = run(plan, "trictl", &["start", service])
+        .or_else(|_| run(plan, "trictl", &["restart", service]))
+    {
         eprintln!("[ UWAGA] nie udało się wystartować sesji: {error}");
     }
 }
@@ -465,6 +470,10 @@ fn main() -> std::process::ExitCode {
     if args.iter().any(|arg| arg == "-h" || arg == "--help") {
         print_help();
         return std::process::ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--gui") {
+        let code = gui::run(args.iter().any(|arg| arg == "--self-test"));
+        return std::process::ExitCode::from(code.get());
     }
     let plan = match SetupPlan::parse(&args) {
         Ok(plan) => plan,

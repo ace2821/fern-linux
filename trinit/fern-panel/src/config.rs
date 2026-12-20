@@ -3,6 +3,7 @@
 //! Prosty format tekstowy (jedno id `.desktop` na linię) w
 //! `~/.config/fern/` - bez dodatkowych zależności i czytelny dla człowieka.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Maksymalna liczba pozycji w liście „ostatnie".
@@ -23,6 +24,68 @@ pub fn config_dir() -> PathBuf {
 /// Ścieżka pliku ulubionych.
 pub fn favorites_path() -> PathBuf {
     config_dir().join("menu-favorites.txt")
+}
+
+/// Ścieżka wspólnych ustawień Fern (`~/.config/fern/settings.conf`) —
+/// ten sam plik czyta fern-settings (motyw, akcent, tapeta).
+pub fn settings_path() -> PathBuf {
+    config_dir().join("settings.conf")
+}
+
+/// Parsuje prosty format `klucz=wartość` (jak w fern-settings; pomija
+/// puste linie i komentarze `#`). Ostatnia wartość klucza wygrywa.
+pub fn parse_settings(text: &str) -> BTreeMap<String, String> {
+    let mut map = BTreeMap::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            let key = key.trim();
+            if !key.is_empty() {
+                map.insert(key.to_string(), value.trim().to_string());
+            }
+        }
+    }
+    map
+}
+
+/// Wczytuje wspólne ustawienia Fern (pusta mapa, gdy pliku nie ma).
+pub fn settings_map() -> BTreeMap<String, String> {
+    parse_settings(&std::fs::read_to_string(settings_path()).unwrap_or_default())
+}
+
+/// Czy motyw jest czarny, na podstawie mapy ustawień.
+///
+/// Wspólny klucz to `theme=white|black` (domyślnie `white`). Dla
+/// zgodności wstecznej, gdy `theme` nie ma, patrzymy na stary klucz
+/// `theme_dark` (`1` = czarny).
+pub fn theme_black_from(map: &BTreeMap<String, String>) -> bool {
+    match map.get("theme").map(String::as_str) {
+        Some("black") => true,
+        Some("white") => false,
+        _ => map.get("theme_dark").map(String::as_str) == Some("1"),
+    }
+}
+
+/// Normalizuje kolor do `#rrggbb` (albo `None`, gdy format jest zły).
+pub fn normalize_hex_color(text: &str) -> Option<String> {
+    let clean = text.trim().strip_prefix('#').unwrap_or(text.trim());
+    if clean.len() == 6 && clean.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        Some(format!("#{clean}").to_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Kolor akcentu ze wspólnych ustawień; domyślnie czarny (`#000000`),
+/// nigdy zielony — zielony zostaje tylko jako opcja wybrana przez
+/// użytkownika w fern-settings.
+pub fn accent_from(map: &BTreeMap<String, String>) -> String {
+    map.get("accent")
+        .and_then(|value| normalize_hex_color(value))
+        .unwrap_or_else(|| "#000000".to_string())
 }
 
 /// Ścieżka pliku ostatnich.
@@ -99,6 +162,24 @@ mod tests {
         assert_eq!(list, vec!["a.desktop"]);
         assert!(!toggle_favorite(&mut list, "a.desktop"));
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn motyw_domyslnie_bialy_i_fallback_theme_dark() {
+        assert!(!theme_black_from(&BTreeMap::new()));
+        let czarna = parse_settings("theme=black\ntheme_dark=0\n");
+        assert!(theme_black_from(&czarna));
+        let stara = parse_settings("theme_dark=1\n");
+        assert!(theme_black_from(&stara));
+        let biala = parse_settings("theme=white\ntheme_dark=1\n");
+        assert!(!theme_black_from(&biala));
+    }
+
+    #[test]
+    fn akcent_domyslnie_czarny_nigdy_zielony_z_niczego() {
+        assert_eq!(accent_from(&BTreeMap::new()), "#000000");
+        assert_eq!(accent_from(&parse_settings("accent=zielony\n")), "#000000");
+        assert_eq!(accent_from(&parse_settings("accent=#56B870\n")), "#56b870");
     }
 
     #[test]
