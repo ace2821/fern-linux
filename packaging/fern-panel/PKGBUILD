@@ -5,7 +5,7 @@
 
 pkgname=fern-panel
 pkgver=0.1.0
-pkgrel=4
+pkgrel=5
 pkgdesc="Fern Linux desktop panel: bottom bar with Whisker-like menu (GTK4)"
 arch=('x86_64')
 url="https://github.com/ace2821/fern-linux-pkgs"
