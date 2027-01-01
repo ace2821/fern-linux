@@ -1,5 +1,12 @@
 # FE Installer — architektura
 
+> Aktualizacja z 1 stycznia 2027. W graficznym FE plan zawiera
+> `user: None`. Po weryfikacji celu zapisujemy wyłącznie nazwę środowiska
+> w `/var/lib/fern/desktop`. Konto, logowanie i aplikacje dodatkowe
+> konfiguruje `fern-setup` podczas pierwszego uruchomienia. Poniższe opisy
+> tworzenia konta w FE dotyczą teraz ścieżki CLI.
+
+
 ## 0. Punkt wyjścia i zastrzeżenia
 
 - ISO live (po integracji 2026-12-18): archiso z `init=/usr/bin/trinit` (Trinit jest PID 1 także w live), `getty-tty1` autologin `live` → `.bash_profile` czeka na coldplug udev + `seatd` → `trinit --user` → Cage + FE Installer (FE jako root przez `sudo -n`); `getty-tty2` = shell ratunkowy root; greetd ma guard `/run/archiso` i w live nie startuje. Szczegóły: `docs/iso-integracja.md`.

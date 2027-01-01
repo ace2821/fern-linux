@@ -18,6 +18,12 @@ if [ "${1:-}" = "--inner" ]; then
         /usr/bin/fe-installer
 fi
 
+# W QEMU ścieżka EGL/kms_swrast zostawiała na ekranie stare fragmenty okna.
+# Zachowujemy jawny wybór renderera oraz domyślne ustawienia poza maszyną.
+if grep -qsx QEMU /sys/class/dmi/id/sys_vendor; then
+    export WLR_RENDERER="${WLR_RENDERER:-pixman}"
+fi
+
 # Pętla nadzorcy: awaria GUI nie gasi ekranu — kiosk wraca.
 while true; do
     /usr/bin/cage -s -- "$0" --inner

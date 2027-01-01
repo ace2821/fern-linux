@@ -1,16 +1,15 @@
 //! FE Installer — własny instalator Fern Linux (etap 12).
 //!
 //! Startuje od razu po boocie ISO, na cały ekran (kompozytor Cage,
-//! bez pulpitu). Układ wg odręcznego szkicu właściciela (całość jasna):
-//! biały pasek boczny z małą paprocią, nagłówkiem „Instalacja” i gołą
-//! listą kroków po lewej; biała kolumna główna z tytułem strony, treścią
-//! (`GtkStack`), zielonym paskiem postępu oraz przyciskami
+//! bez pulpitu). Układ wg szkicu właściciela. Po lewej pasek boczny
+//! z paprocią, nagłówkiem „Instalacja” i listą kroków. Po prawej tytuł, treść
+//! (`GtkStack`), pasek postępu oraz przyciski
 //! Pomoc / Przerwij / Wstecz / Dalej na dole. Ekrany: powitalny (logo +
-//! WITAJ + wybór języka) → Internet → Partycjonowanie → Środowisko
-//! Graficzne → Użytkownik → Dodatkowe Programy → Podsumowanie → Instalacja.
+//! wybór języka) → Internet → Partycjonowanie → Środowisko
+//! Graficzne → Podsumowanie → Instalacja.
 //! Ekran instalacji jest podpięty do prawdziwego backendu (12b) z
 //! `installer_backend` (partycjonowanie, btrfs, kopiowanie squashfs,
-//! użytkownik, initramfs, bootloader) przez kanał zdarzeń.
+//! ustawienia języka, initramfs, bootloader) przez kanał zdarzeń.
 //! Uruchomienie z `--install-to` działa bez GUI (backend CLI do testów).
 
 mod bootloader;
@@ -25,9 +24,7 @@ mod user_setup;
 
 use gtk4::prelude::*;
 use gtk4::{glib, Application, ApplicationWindow, Button, CheckButton, CssProvider, Label};
-use installer_backend::{
-    de_default_login, Bootloader, InstallEvent, InstallPlan, LoginMode, UserPlan,
-};
+use installer_backend::{Bootloader, InstallEvent, InstallPlan, LoginMode, UserPlan};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,6 +34,9 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 /// Squashfs systemu live na nośniku ISO (archiso).
+#[cfg(target_arch = "aarch64")]
+const LIVE_SQUASHFS: &str = "/run/archiso/bootmnt/fern/aarch64/airootfs.sfs";
+#[cfg(not(target_arch = "aarch64"))]
 const LIVE_SQUASHFS: &str = "/run/archiso/bootmnt/fern/x86_64/airootfs.sfs";
 
 /// Domyślny dziennik instalacji w systemie live.
@@ -53,8 +53,8 @@ const TRIBOOT_EFI: &str = "/usr/share/triboot/tribootx64.efi";
 const FERN_LOGO_PNG: &[u8] = include_bytes!("../assets/fern-logo.png");
 const WELCOME_LOGO_PNG: &[u8] = include_bytes!("../assets/welcome-logo.png");
 
-/// Podglądy pulpitów DE (flat design, 640×400, generowane skryptem PIL
-/// do `assets/previews/`), wbudowane w binarkę — bez plików w runtime.
+/// Wbudowane podglądy pulpitów. labwc to zrzut sesji testowej Fern,
+/// pozostałe obrazy to ilustracje z assets/previews/.
 const PREVIEW_LABWC: &[u8] = include_bytes!("../assets/previews/labwc.png");
 const PREVIEW_GNOME: &[u8] = include_bytes!("../assets/previews/gnome.png");
 const PREVIEW_KDE: &[u8] = include_bytes!("../assets/previews/kde.png");
@@ -78,7 +78,7 @@ fn de_preview_bytes(value: &str) -> &'static [u8] {
     }
 }
 
-/// Mała KWADRATOWA paproć Fern (sidebar 40 px, nagłówki stron 28 px)
+/// Mała KWADRATOWA paproć Fern (sidebar 34 px, nagłówki stron 28 px)
 /// z wbudowanych bajtów PNG (`gdk::Texture::from_bytes`).
 /// Tylko `set_pixel_size` (bez sztywnego `set_size_request`): przy
 /// kwadracie semantyka pixel_size jest jednoznaczna, a rozmiar nadal
@@ -129,10 +129,12 @@ fn drawing_with_pixbuf_cell(
         let pixbuf = cell.borrow().clone();
         if let Some(pixbuf) = pixbuf {
             let _ = cr.save();
-            cr.scale(
-                w as f64 / pixbuf.width().max(1) as f64,
-                h as f64 / pixbuf.height().max(1) as f64,
-            );
+            // Zrzut labwc i ilustracje pozostałych pulpitów mają różne proporcje.
+            let (width, height) = (f64::from(pixbuf.width()), f64::from(pixbuf.height()));
+            let (w, h) = (f64::from(w), f64::from(h));
+            let scale = (w / width).min(h / height);
+            cr.translate((w - width * scale) / 2.0, (h - height * scale) / 2.0);
+            cr.scale(scale, scale);
             cr.set_source_pixbuf(&pixbuf, 0.0, 0.0);
             let _ = cr.paint();
             let _ = cr.restore();
@@ -213,19 +215,6 @@ fn desktop_packages(de: &str) -> Vec<String> {
     };
     packages.iter().map(|pkg| pkg.to_string()).collect()
 }
-
-/// Opcje ekranu „Dodatkowe Programy”: (klucz i18n, nazwa pakietu Archa,
-/// domyślnie zaznaczone). Tylko pakiety z oficjalnych repozytoriów
-/// (bez multilib, np. steam wymagałby włączenia multilib w pacman.conf).
-const EXTRA_PACKAGES: [(&str, &str, bool); 7] = [
-    ("extra_firefox", "firefox", true),
-    ("extra_libreoffice", "libreoffice-fresh", true),
-    ("extra_vlc", "vlc", false),
-    ("extra_gimp", "gimp", false),
-    ("extra_git", "git", false),
-    ("extra_htop", "htop", false),
-    ("extra_neovim", "neovim", false),
-];
 
 ///(Tłumaczenia minimalne na potrzeby szkieletu; pełny zestaw tekstów
 /// dokładamy ze specyfikacją UI. Klucze: tytuł, przyciski, nagłówki,
@@ -314,14 +303,6 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Диск",
             Lang::Tr => "Disk",
         },
-        (_, "step_user") => match lang {
-            Lang::Pl => "Użytkownik",
-            Lang::En => "User",
-            Lang::De => "Benutzer",
-            Lang::Es => "Usuario",
-            Lang::Ru => "Пользователь",
-            Lang::Tr => "Kullanıcı",
-        },
         (_, "step_de") => match lang {
             Lang::Pl => "Środowisko",
             Lang::En => "Desktop environment",
@@ -348,12 +329,12 @@ fn t(lang: Lang, key: &str) -> &'static str {
         },
         // --- nowe klucze wg szkicu właściciela (ekran powitalny + sidebar) ---
         (_, "welcome") => match lang {
-            Lang::Pl => "WITAJ",
-            Lang::En => "WELCOME",
-            Lang::De => "WILLKOMMEN",
-            Lang::Es => "BIENVENIDO",
-            Lang::Ru => "ДОБРО ПОЖАЛОВАТЬ",
-            Lang::Tr => "HOŞ GELDİN",
+            Lang::Pl => "Witaj",
+            Lang::En => "Welcome",
+            Lang::De => "Willkommen",
+            Lang::Es => "Bienvenido",
+            Lang::Ru => "Добро пожаловать",
+            Lang::Tr => "Hoş geldin",
         },
         (_, "step_internet") => match lang {
             Lang::Pl => "Internet",
@@ -372,92 +353,12 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "Bölümleme",
         },
         (_, "step_de_title") => match lang {
-            Lang::Pl => "Środowisko Graficzne",
+            Lang::Pl => "Środowisko graficzne",
             Lang::En => "Desktop Environment",
             Lang::De => "Desktop-Umgebung",
             Lang::Es => "Entorno de escritorio",
             Lang::Ru => "Графическое окружение",
             Lang::Tr => "Grafik Ortamı",
-        },
-        (_, "step_extras") => match lang {
-            Lang::Pl => "Dodatkowe Programy",
-            Lang::En => "Additional Programs",
-            Lang::De => "Zusätzliche Programme",
-            Lang::Es => "Programas adicionales",
-            Lang::Ru => "Дополнительные программы",
-            Lang::Tr => "Ek Programlar",
-        },
-        (_, "extras_title") => match lang {
-            Lang::Pl => "Dodatkowe Programy",
-            Lang::En => "Additional Programs",
-            Lang::De => "Zusätzliche Programme",
-            Lang::Es => "Programas adicionales",
-            Lang::Ru => "Дополнительные программы",
-            Lang::Tr => "Ek Programlar",
-        },
-        (_, "extra_firefox") => match lang {
-            Lang::Pl => "Firefox (przeglądarka internetowa)",
-            Lang::En => "Firefox (web browser)",
-            Lang::De => "Firefox (Webbrowser)",
-            Lang::Es => "Firefox (navegador web)",
-            Lang::Ru => "Firefox (веб-браузер)",
-            Lang::Tr => "Firefox (web tarayıcısı)",
-        },
-        (_, "extra_libreoffice") => match lang {
-            Lang::Pl => "LibreOffice (pakiet biurowy)",
-            Lang::En => "LibreOffice (office suite)",
-            Lang::De => "LibreOffice (Office-Paket)",
-            Lang::Es => "LibreOffice (suite ofimática)",
-            Lang::Ru => "LibreOffice (офисный пакет)",
-            Lang::Tr => "LibreOffice (ofis paketi)",
-        },
-        (_, "extra_vlc") => match lang {
-            Lang::Pl => "VLC (odtwarzacz multimediów)",
-            Lang::En => "VLC (media player)",
-            Lang::De => "VLC (Mediaplayer)",
-            Lang::Es => "VLC (reproductor multimedia)",
-            Lang::Ru => "VLC (медиаплеер)",
-            Lang::Tr => "VLC (medya oynatıcı)",
-        },
-        (_, "extra_gimp") => match lang {
-            Lang::Pl => "GIMP (edytor grafiki)",
-            Lang::En => "GIMP (image editor)",
-            Lang::De => "GIMP (Bildbearbeitung)",
-            Lang::Es => "GIMP (editor de imágenes)",
-            Lang::Ru => "GIMP (графический редактор)",
-            Lang::Tr => "GIMP (görüntü düzenleyici)",
-        },
-        (_, "extra_git") => match lang {
-            Lang::Pl => "Git (kontrola wersji)",
-            Lang::En => "Git (version control)",
-            Lang::De => "Git (Versionsverwaltung)",
-            Lang::Es => "Git (control de versiones)",
-            Lang::Ru => "Git (контроль версий)",
-            Lang::Tr => "Git (sürüm kontrolü)",
-        },
-        (_, "extra_htop") => match lang {
-            Lang::Pl => "htop (monitor procesów)",
-            Lang::En => "htop (process monitor)",
-            Lang::De => "htop (Prozessmonitor)",
-            Lang::Es => "htop (monitor de procesos)",
-            Lang::Ru => "htop (монитор процессов)",
-            Lang::Tr => "htop (süreç izleyici)",
-        },
-        (_, "extra_neovim") => match lang {
-            Lang::Pl => "Neovim (edytor tekstu)",
-            Lang::En => "Neovim (text editor)",
-            Lang::De => "Neovim (Texteditor)",
-            Lang::Es => "Neovim (editor de texto)",
-            Lang::Ru => "Neovim (текстовый редактор)",
-            Lang::Tr => "Neovim (metin düzenleyici)",
-        },
-        (_, "extras_note") => match lang {
-            Lang::Pl => "Programy instalują się po środowisku graficznym. Wymagają połączenia z siecią; błąd pobierania nie przerywa instalacji systemu.",
-            Lang::En => "Programs are installed after the desktop environment. They need a network connection; a download error does not abort the system installation.",
-            Lang::De => "Die Programme werden nach der Desktop-Umgebung installiert. Sie benötigen eine Netzwerkverbindung; ein Downloadfehler bricht die Systeminstallation nicht ab.",
-            Lang::Es => "Los programas se instalan después del entorno de escritorio. Requieren conexión de red; un error de descarga no interrumpe la instalación del sistema.",
-            Lang::Ru => "Программы устанавливаются после графического окружения. Нужна сеть; ошибка загрузки не прерывает установку системы.",
-            Lang::Tr => "Programlar masaüstü ortamından sonra kurulur. Ağ bağlantısı gerekir; indirme hatası sistem kurulumunu durdurmaz.",
         },
         (_, "ethernet_connected") => match lang {
             Lang::Pl => "Połączono przez Ethernet: {}",
@@ -499,16 +400,8 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Разбиение",
             Lang::Tr => "Bölümleme",
         },
-        (_, "user_title") => match lang {
-            Lang::Pl => "Użytkownik",
-            Lang::En => "User",
-            Lang::De => "Benutzer",
-            Lang::Es => "Usuario",
-            Lang::Ru => "Пользователь",
-            Lang::Tr => "Kullanıcı",
-        },
         (_, "de_title") => match lang {
-            Lang::Pl => "Środowisko Graficzne",
+            Lang::Pl => "Środowisko graficzne",
             Lang::En => "Desktop environment",
             Lang::De => "Desktop-Umgebung",
             Lang::Es => "Entorno de escritorio",
@@ -533,7 +426,7 @@ fn t(lang: Lang, key: &str) -> &'static str {
         },
         // --- sondowanie systemu (ekran powitalny, styl YaST „System Probing”) ---
         (_, "probing_title") => match lang {
-            Lang::Pl => "Sondowanie systemu",
+            Lang::Pl => "Sprawdzanie systemu",
             Lang::En => "System probing",
             Lang::De => "Systemprüfung",
             Lang::Es => "Exploración del sistema",
@@ -589,8 +482,8 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "Kurulum ortamı (ISO)",
         },
         (_, "probing_disks_detail") => match lang {
-            Lang::Pl => "{} dyski: {} {}",
-            Lang::En => "{} disks: {} {}",
+            Lang::Pl => "Liczba dysków: {} · {} {}",
+            Lang::En => "Disks: {} · {} {}",
             Lang::De => "{} Datenträger: {} {}",
             Lang::Es => "{} discos: {} {}",
             Lang::Ru => "{} дисков: {} {}",
@@ -636,9 +529,9 @@ fn t(lang: Lang, key: &str) -> &'static str {
             _ => "/dev/input/by-path present",
         },
         (_, "probing_graphics_detail") => match lang {
-            Lang::Pl => "/dev/dri/card0 obecne",
-            Lang::En => "/dev/dri/card0 present",
-            _ => "/dev/dri/card0 present",
+            Lang::Pl => "Wykryto {}",
+            Lang::En => "{} present",
+            _ => "{} present",
         },
         (_, "probing_missing") => match lang {
             Lang::Pl => "{} — brak",
@@ -659,7 +552,7 @@ fn t(lang: Lang, key: &str) -> &'static str {
             _ => "outside ISO (/run/archiso/bootmnt missing)",
         },
         (_, "probing_log_start") => match lang {
-            Lang::Pl => "Rozpoczynanie sondowania systemu…",
+            Lang::Pl => "Sprawdzam sprzęt i nośnik instalacyjny…",
             Lang::En => "Starting system probing…",
             Lang::De => "Systemprüfung wird gestartet…",
             Lang::Es => "Iniciando la exploración del sistema…",
@@ -872,110 +765,6 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "«{}» diski silinsin mi?",
         },
         // --- użytkownik ---
-        (_, "user_fullname") => match lang {
-            Lang::Pl => "Imię i nazwisko",
-            Lang::En => "Full name",
-            Lang::De => "Vor- und Nachname",
-            Lang::Es => "Nombre completo",
-            Lang::Ru => "Полное имя",
-            Lang::Tr => "Ad Soyad",
-        },
-        (_, "user_login") => match lang {
-            Lang::Pl => "Nazwa użytkownika",
-            Lang::En => "Username",
-            Lang::De => "Benutzername",
-            Lang::Es => "Nombre de usuario",
-            Lang::Ru => "Имя пользователя",
-            Lang::Tr => "Kullanıcı adı",
-        },
-        (_, "user_fullname_required") => match lang {
-            Lang::Pl => "Podaj imię i nazwisko, aby przejść dalej.",
-            Lang::En => "Enter your full name to continue.",
-            Lang::De => "Gib deinen Vor- und Nachnamen ein, um fortzufahren.",
-            Lang::Es => "Introduce tu nombre completo para continuar.",
-            Lang::Ru => "Введите имя и фамилию, чтобы продолжить.",
-            Lang::Tr => "Devam etmek için ad ve soyadınızı girin.",
-        },
-        (_, "user_login_invalid") => match lang {
-            Lang::Pl => "Login: małe litery a–z, cyfry, _ i -, musi zaczynać się od litery lub _.",
-            Lang::En => "Username: lowercase a–z, digits, _ and -, must start with a letter or _.",
-            Lang::De => "Benutzername: kleine Buchstaben a–z, Ziffern, _ und -, muss mit Buchstabe oder _ beginnen.",
-            Lang::Es => "Usuario: minúsculas a–z, dígitos, _ y -, debe empezar por letra o _.",
-            Lang::Ru => "Логин: строчные a–z, цифры, _ и -, должен начинаться с буквы или _.",
-            Lang::Tr => "Kullanıcı adı: küçük a–z, rakam, _ ve -, harf veya _ ile başlamalı.",
-        },
-        (_, "user_password") => match lang {
-            Lang::Pl => "Hasło",
-            Lang::En => "Password",
-            Lang::De => "Passwort",
-            Lang::Es => "Contraseña",
-            Lang::Ru => "Пароль",
-            Lang::Tr => "Parola",
-        },
-        (_, "user_password_repeat") => match lang {
-            Lang::Pl => "Powtórz hasło",
-            Lang::En => "Repeat password",
-            Lang::De => "Passwort wiederholen",
-            Lang::Es => "Repita la contraseña",
-            Lang::Ru => "Повторите пароль",
-            Lang::Tr => "Parolayı tekrarlayın",
-        },
-        (_, "user_show_password") => match lang {
-            Lang::Pl => "Pokaż hasło",
-            Lang::En => "Show password",
-            Lang::De => "Passwort anzeigen",
-            Lang::Es => "Mostrar contraseña",
-            Lang::Ru => "Показать пароль",
-            Lang::Tr => "Parolayı göster",
-        },
-        (_, "user_hide_password") => match lang {
-            Lang::Pl => "Ukryj hasło",
-            Lang::En => "Hide password",
-            Lang::De => "Passwort ausblenden",
-            Lang::Es => "Ocultar contraseña",
-            Lang::Ru => "Скрыть пароль",
-            Lang::Tr => "Parolayı gizle",
-        },
-        (_, "user_separate_root") => match lang {
-            Lang::Pl => "Osobne hasło administratora (root)",
-            Lang::En => "Separate administrator (root) password",
-            Lang::De => "Eigenes Administrator-(Root-)Passwort",
-            Lang::Es => "Contraseña separada de administrador (root)",
-            Lang::Ru => "Отдельный пароль администратора (root)",
-            Lang::Tr => "Ayrı yönetici (root) parolası",
-        },
-        (_, "user_root_password") => match lang {
-            Lang::Pl => "Hasło administratora (root)",
-            Lang::En => "Administrator (root) password",
-            Lang::De => "Administrator-(Root-)Passwort",
-            Lang::Es => "Contraseña de administrador (root)",
-            Lang::Ru => "Пароль администратора (root)",
-            Lang::Tr => "Yönetici (root) parolası",
-        },
-        (_, "user_passwords_mismatch") => match lang {
-            Lang::Pl => "Hasła nie są zgodne",
-            Lang::En => "Passwords do not match",
-            Lang::De => "Passwörter stimmen nicht überein",
-            Lang::Es => "Las contraseñas no coinciden",
-            Lang::Ru => "Пароли не совпадают",
-            Lang::Tr => "Parolalar eşleşmiyor",
-        },
-        (_, "user_password_empty_warn") => match lang {
-            Lang::Pl => "Hasło jest puste — każdy zaloguje się bez hasła",
-            Lang::En => "Password is empty — anyone can log in without a password",
-            Lang::De => "Das Passwort ist leer — jeder kann sich ohne Passwort anmelden",
-            Lang::Es => "La contraseña está vacía: cualquiera podrá iniciar sesión sin contraseña",
-            Lang::Ru => "Пароль пуст — любой сможет войти без пароля",
-            Lang::Tr => "Parola boş — herkes parola olmadan oturum açabilir",
-        },
-        (_, "user_root_empty_warn") => match lang {
-            Lang::Pl => "Hasło administratora (root) jest puste",
-            Lang::En => "The administrator (root) password is empty",
-            Lang::De => "Das Administrator-(Root-)Passwort ist leer",
-            Lang::Es => "La contraseña de administrador (root) está vacía",
-            Lang::Ru => "Пароль администратора (root) пуст",
-            Lang::Tr => "Yönetici (root) parolası boş",
-        },
         // --- środowisko graficzne ---
         (_, "de_opt_labwc") => match lang {
             Lang::Pl => "labwc — pulpit Fern, wbudowany w ISO",
@@ -1122,62 +911,6 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "Yalnızca terminal, grafik ortam yok — çevrimdışı da çalışır.",
         },
         // --- logowanie (ekran Środowisko) ---
-        (_, "login_title") => match lang {
-            Lang::Pl => "Logowanie",
-            Lang::En => "Login",
-            Lang::De => "Anmeldung",
-            Lang::Es => "Inicio de sesión",
-            Lang::Ru => "Вход в систему",
-            Lang::Tr => "Oturum açma",
-        },
-        (_, "login_autologin") => match lang {
-            Lang::Pl => "Autologin do pulpitu (bez ekranu logowania)",
-            Lang::En => "Autologin to desktop (no login screen)",
-            Lang::De => "Autologin zum Desktop (ohne Anmeldebildschirm)",
-            Lang::Es => "Inicio automático (sin pantalla de acceso)",
-            Lang::Ru => "Автовход в рабочий стол (без экрана входа)",
-            Lang::Tr => "Masaüstüne otomatik giriş (oturum ekranı yok)",
-        },
-        (_, "login_prompt") => match lang {
-            Lang::Pl => "Prompt logowania (greetd + tuigreet)",
-            Lang::En => "Login prompt (greetd + tuigreet)",
-            Lang::De => "Anmeldeeingabe (greetd + tuigreet)",
-            Lang::Es => "Petición de acceso (greetd + tuigreet)",
-            Lang::Ru => "Приглашение входа (greetd + tuigreet)",
-            Lang::Tr => "Oturum istemi (greetd + tuigreet)",
-        },
-        (_, "login_greeter") => match lang {
-            Lang::Pl => "Greeter środowiska ({})",
-            Lang::En => "Desktop greeter ({})",
-            Lang::De => "Desktop-Greeter ({})",
-            Lang::Es => "Greeter del escritorio ({})",
-            Lang::Ru => "Гритер окружения ({})",
-            Lang::Tr => "Masaüstü greeter ({})",
-        },
-        (_, "login_default_greeter") => match lang {
-            Lang::Pl => "Domyślny greeter tego środowiska: {}. Wybór powyżej go nadpisuje.",
-            Lang::En => "Default greeter for this desktop: {}. The choice above overrides it.",
-            Lang::De => "Standard-Greeter dieser Umgebung: {}. Die Auswahl oben überschreibt ihn.",
-            Lang::Es => "Greeter predeterminado de este entorno: {}. La elección de arriba lo sustituye.",
-            Lang::Ru => "Гритер по умолчанию для этого окружения: {}. Выбор выше его переопределяет.",
-            Lang::Tr => "Bu ortamın varsayılan greeter'ı: {}. Yukarıdaki seçim onu geçersiz kılar.",
-        },
-        (_, "login_no_greeter") => match lang {
-            Lang::Pl => "To środowisko nie ma własnego greetera — domyślnie greetd/tuigreet.",
-            Lang::En => "This desktop has no own greeter — greetd/tuigreet by default.",
-            Lang::De => "Diese Umgebung hat keinen eigenen Greeter — standardmäßig greetd/tuigreet.",
-            Lang::Es => "Este entorno no tiene greeter propio: greetd/tuigreet por defecto.",
-            Lang::Ru => "У этого окружения нет своего гритера — по умолчанию greetd/tuigreet.",
-            Lang::Tr => "Bu ortamın kendi greeter'ı yok — varsayılan greetd/tuigreet.",
-        },
-        (_, "login_terminal_note") => match lang {
-            Lang::Pl => "Terminal: logowanie tekstowe (getty) na tty1.",
-            Lang::En => "Terminal: text login (getty) on tty1.",
-            Lang::De => "Terminal: Textanmeldung (getty) auf tty1.",
-            Lang::Es => "Terminal: acceso de texto (getty) en tty1.",
-            Lang::Ru => "Терминал: текстовый вход (getty) на tty1.",
-            Lang::Tr => "Terminal: tty1 üzerinde metin girişi (getty).",
-        },
         // --- podsumowanie / bootloader ---
         (_, "summary_k_language") => match lang {
             Lang::Pl => "Język",
@@ -1211,14 +944,6 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Режим диска",
             Lang::Tr => "Disk modu",
         },
-        (_, "summary_k_user") => match lang {
-            Lang::Pl => "Użytkownik",
-            Lang::En => "User",
-            Lang::De => "Benutzer",
-            Lang::Es => "Usuario",
-            Lang::Ru => "Пользователь",
-            Lang::Tr => "Kullanıcı",
-        },
         (_, "summary_k_de") => match lang {
             Lang::Pl => "Środowisko",
             Lang::En => "Desktop environment",
@@ -1234,62 +959,6 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Es => "Cargador de arranque",
             Lang::Ru => "Загрузчик",
             Lang::Tr => "Önyükleyici",
-        },
-        (_, "summary_k_login") => match lang {
-            Lang::Pl => "Logowanie",
-            Lang::En => "Login",
-            Lang::De => "Anmeldung",
-            Lang::Es => "Inicio de sesión",
-            Lang::Ru => "Вход",
-            Lang::Tr => "Oturum açma",
-        },
-        (_, "summary_k_packages") => match lang {
-            Lang::Pl => "Dodatkowe programy",
-            Lang::En => "Additional programs",
-            Lang::De => "Zusätzliche Programme",
-            Lang::Es => "Programas adicionales",
-            Lang::Ru => "Дополнительные программы",
-            Lang::Tr => "Ek programlar",
-        },
-        (_, "login_mode_autologin") => match lang {
-            Lang::Pl => "Autologin (bez ekranu logowania)",
-            Lang::En => "Autologin (no login screen)",
-            Lang::De => "Autologin (ohne Anmeldebildschirm)",
-            Lang::Es => "Inicio automático (sin pantalla de acceso)",
-            Lang::Ru => "Автовход (без экрана входа)",
-            Lang::Tr => "Otomatik giriş (oturum ekranı yok)",
-        },
-        (_, "login_mode_prompt") => match lang {
-            Lang::Pl => "Prompt logowania (greetd + tuigreet)",
-            Lang::En => "Login prompt (greetd + tuigreet)",
-            Lang::De => "Anmeldeeingabe (greetd + tuigreet)",
-            Lang::Es => "Petición de acceso (greetd + tuigreet)",
-            Lang::Ru => "Приглашение входа (greetd + tuigreet)",
-            Lang::Tr => "Oturum istemi (greetd + tuigreet)",
-        },
-        (_, "login_mode_greeter") => match lang {
-            Lang::Pl => "Greeter środowiska ({})",
-            Lang::En => "Desktop greeter ({})",
-            Lang::De => "Desktop-Greeter ({})",
-            Lang::Es => "Greeter del escritorio ({})",
-            Lang::Ru => "Гритер окружения ({})",
-            Lang::Tr => "Masaüstü greeter ({})",
-        },
-        (_, "login_mode_terminal") => match lang {
-            Lang::Pl => "Konsola tekstowa (getty)",
-            Lang::En => "Text console (getty)",
-            Lang::De => "Textkonsole (getty)",
-            Lang::Es => "Consola de texto (getty)",
-            Lang::Ru => "Текстовая консоль (getty)",
-            Lang::Tr => "Metin konsolu (getty)",
-        },
-        (_, "summary_packages_none") => match lang {
-            Lang::Pl => "brak",
-            Lang::En => "none",
-            Lang::De => "keine",
-            Lang::Es => "ninguno",
-            Lang::Ru => "нет",
-            Lang::Tr => "yok",
         },
         (_, "summary_disk_none") => match lang {
             Lang::Pl => "nie wybrano",
@@ -1364,12 +1033,12 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "Sistem ISO'dan kopyalanıyor",
         },
         (_, "inst_step_configure") => match lang {
-            Lang::Pl => "Konfiguracja systemu (użytkownik, fstab)",
-            Lang::En => "System configuration (user, fstab)",
-            Lang::De => "Systemkonfiguration (Benutzer, fstab)",
-            Lang::Es => "Configuración del sistema (usuario, fstab)",
-            Lang::Ru => "Настройка системы (пользователь, fstab)",
-            Lang::Tr => "Sistem yapılandırması (kullanıcı, fstab)",
+            Lang::Pl => "Konfiguracja systemu (locale, fstab)",
+            Lang::En => "System configuration (locale, fstab)",
+            Lang::De => "Systemkonfiguration (locale, fstab)",
+            Lang::Es => "Configuración del sistema (locale, fstab)",
+            Lang::Ru => "Настройка системы (locale, fstab)",
+            Lang::Tr => "Sistem yapılandırması (locale, fstab)",
         },
         (_, "inst_step_de") => match lang {
             Lang::Pl => "Instalowanie środowiska: {}",
@@ -1413,8 +1082,8 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Tr => "Şimdi: {} ({} / 7)…",
         },
         (_, "install_done") => match lang {
-            Lang::Pl => "Instalacja zakończona pomyślnie. Możesz uruchomić ponownie.",
-            Lang::En => "Installation finished successfully. You can reboot now.",
+            Lang::Pl => "System zainstalowany. Po restarcie utworzysz konto i wybierzesz aplikacje.",
+            Lang::En => "Installation complete. Restart to create your account and select apps.",
             Lang::De => "Installation erfolgreich beendet. Sie können jetzt neu starten.",
             Lang::Es => "Instalación finalizada correctamente. Puede reiniciar.",
             Lang::Ru => "Установка успешно завершена. Можно перезагрузиться.",
@@ -1500,14 +1169,7 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Нет, продолжить",
             Lang::Tr => "Hayır, devam et",
         },
-        (_, "install_no_plan") => match lang {
-            Lang::Pl => "Uzupełnij dane przed instalacją: dysk, imię, login i zgodne hasła.",
-            Lang::En => "Fill in the data before installing: disk, name, login and matching passwords.",
-            Lang::De => "Vervollständigen Sie die Angaben vor der Installation: Datenträger, Name, Login und übereinstimmende Passwörter.",
-            Lang::Es => "Complete los datos antes de instalar: disco, nombre, usuario y contraseñas coincidentes.",
-            Lang::Ru => "Заполните данные перед установкой: диск, имя, логин и совпадающие пароли.",
-            Lang::Tr => "Kurulumdan önce verileri tamamlayın: disk, ad, kullanıcı adı ve eşleşen parolalar.",
-        },
+        (_, "install_no_plan") => t(lang, "next_need_disk"),
         (_, "install_cancel_requested") => match lang {
             Lang::Pl => "Żądano przerwania instalacji…",
             Lang::En => "Abort requested…",
@@ -1520,30 +1182,23 @@ fn t(lang: Lang, key: &str) -> &'static str {
     }
 }
 
-/// Kolejność ekranów wg szkicu właściciela: powitalny (logo + język) →
-/// Internet → Partycjonowanie → Środowisko Graficzne → Użytkownik →
-/// Dodatkowe Programy → Podsumowanie → Instalacja.
-const PAGES: [&str; 8] = [
-    "welcome", "network", "disk", "de", "user", "extras", "summary", "install",
-];
+const PAGES: [&str; 6] = ["welcome", "network", "disk", "de", "summary", "install"];
 
 /// Klucze tłumaczeń dużych tytułów stron (równoległe do `PAGES`).
 /// Tytuł strony powitalnej („welcome”) nie jest pokazywany w nagłówku
-/// kolumny głównej — duży napis WITAJ stoi w treści ekranu powitalnego.
-const PAGE_TITLE_KEYS: [&str; 8] = [
+/// kolumny głównej — tytuł wyboru języka stoi w treści ekranu powitalnego.
+const PAGE_TITLE_KEYS: [&str; 6] = [
     "welcome",
     "network_title",
     "disk_title",
     "de_title",
-    "user_title",
-    "extras_title",
     "summary_title",
     "step_install",
 ];
 
 /// Strony mające wpis w sidebarze (indeksy w `PAGES`): Internet …
-/// Podsumowanie. Ekran powitalny (0) i Instalacja (7) wpisu nie mają.
-const SIDEBAR_PAGES: [usize; 6] = [1, 2, 3, 4, 5, 6];
+/// Podsumowanie. Ekran powitalny (0) i Instalacja (5) wpisu nie mają.
+const SIDEBAR_PAGES: [usize; 4] = [1, 2, 3, 4];
 
 /// Klucz tłumaczenia kroku sidebara dla strony o indeksie `page`
 /// (puste dla stron bez wpisu: powitalnej i instalacji).
@@ -1552,9 +1207,7 @@ fn sidebar_key(page: usize) -> &'static str {
         1 => "step_internet",
         2 => "step_partitioning",
         3 => "step_de_title",
-        4 => "step_user",
-        5 => "step_extras",
-        6 => "step_summary",
+        4 => "step_summary",
         _ => "",
     }
 }
@@ -1592,16 +1245,19 @@ struct DiskInfo {
     unavailable: bool,
 }
 
+struct ProbeRow {
+    status: Label,
+    name: Label,
+    detail: Label,
+    key: &'static str,
+}
+
 /// Stan aplikacji trzymany wspólnie przez callbacki GTK (Rc — jeden wątek GUI).
 struct AppState {
     lang: Cell<Lang>,
     page: Cell<usize>,
     labels: RefCell<Vec<(Label, &'static str)>>,
     buttons: RefCell<Vec<(Button, &'static str)>>,
-    /// Checkboxy strony „Dodatkowe Programy” (etykieta do retranslacji).
-    checks: RefCell<Vec<(CheckButton, &'static str)>>,
-    /// Checkboxy ekranu „Dodatkowe Programy”: przycisk + nazwa pakietu.
-    extra_checks: RefCell<Vec<(CheckButton, &'static str)>>,
     /// Przyciski wyboru języka na ekranie powitalnym (do podświetlenia
     /// aktualnie wybranego języka klasą `suggested-action`).
     lang_buttons: RefCell<Vec<(Button, Lang)>>,
@@ -1627,8 +1283,8 @@ struct AppState {
     /// Panele logu: (etykieta tekstowa, przewijany kontener) w kolejności
     /// LOG_PROBING / LOG_NETWORK / LOG_INSTALL.
     log_panels: RefCell<Vec<(Label, gtk4::ScrolledWindow)>>,
-    /// Pozycje checklisty sondowania: etykieta + klucz nazwy (PL).
-    probing_items: RefCell<Vec<(Label, &'static str)>>,
+    /// Pozycje checklisty sondowania: stan, nazwa i szczegóły w osobnych kolumnach.
+    probing_items: RefCell<Vec<ProbeRow>>,
     /// Szczegóły pozycji sondowania po sprawdzeniu (puste = oczekuje).
     probing_details: RefCell<Vec<String>>,
     /// Wynik sondowania per pozycja: (sprawdzono, OK).
@@ -1645,16 +1301,6 @@ struct AppState {
     /// Wybrane środowisko graficzne (`labwc`, `gnome`, …) i bootloader.
     selected_de: RefCell<String>,
     selected_bootloader: RefCell<String>,
-    /// Radio sposobu logowania (ekran Środowisko): przycisk + klucz i18n.
-    login_radios: RefCell<Vec<(CheckButton, &'static str)>>,
-    /// Radio greetera środowiska (dynamiczna etykieta, ukrywane bez greetera).
-    de_greeter_radio: RefCell<Option<CheckButton>>,
-    /// Kontener sekcji „Logowanie” (wrażliwość w profilu terminal).
-    login_box: RefCell<Option<gtk4::Box>>,
-    /// Podpowiedź pod sekcją „Logowanie” (domyślny greeter DE / terminal).
-    login_hint: RefCell<Option<Label>>,
-    /// Wybrany sposób logowania.
-    selected_login: RefCell<LoginMode>,
     /// Podgląd pulpitu wybranego środowiska (ekran Środowisko): obrazek
     /// z wbudowanych bajtów PNG + etykieta z krótkim opisem DE.
     de_preview_image: RefCell<Option<gtk4::DrawingArea>>,
@@ -1665,25 +1311,6 @@ struct AppState {
     /// Mała paproć przy nagłówku strony (widoczna na Podsumowaniu i
     /// Instalacji; ustawiana w `go_to` obok tytułu strony).
     title_fern: RefCell<Option<gtk4::Image>>,
-    /// Pola haseł formularza użytkownika (widgety potrzebne do
-    /// set_visibility/sensitivity; pola imienia i loginu trzyma GtkGrid,
-    /// a checkbox roota — wektor `checks` do retranslacji).
-    user_password_entry: RefCell<Option<gtk4::Entry>>,
-    user_password_repeat_entry: RefCell<Option<gtk4::Entry>>,
-    root_password_entry: RefCell<Option<gtk4::Entry>>,
-    root_password_label: RefCell<Option<Label>>,
-    user_validation_label: RefCell<Option<Label>>,
-    show_password_button: RefCell<Option<Button>>,
-    password_visible: Cell<bool>,
-    separate_root: Cell<bool>,
-    /// Wartości formularza użytkownika aktualizowane na `connect_changed`
-    /// (hasła trzymamy tylko do walidacji — nigdy ich nie logujemy ani
-    /// nie pokazujemy w podsumowaniu).
-    user_fullname_val: RefCell<String>,
-    user_login_val: RefCell<String>,
-    user_password_val: RefCell<String>,
-    user_password_repeat_val: RefCell<String>,
-    user_root_password_val: RefCell<String>,
     /// Etykieta podsumowania i checkbox potwierdzenia wymazania.
     summary_label: RefCell<Option<Label>>,
     confirm_erase_check: RefCell<Option<CheckButton>>,
@@ -1743,9 +1370,6 @@ impl AppState {
         for (button, key) in self.buttons.borrow().iter() {
             button.set_label(t(lang, key));
         }
-        for (check, key) in self.checks.borrow().iter() {
-            set_check_text(check, t(lang, key));
-        }
         for (radio, key) in self.radios.borrow().iter() {
             set_check_text(radio, t(lang, key));
         }
@@ -1756,15 +1380,13 @@ impl AppState {
         for idx in 0..self.probing_items.borrow().len() {
             self.refresh_probing_label(idx);
         }
-        self.refresh_user_widgets();
         self.refresh_install_labels();
         self.refresh_de_preview();
-        self.refresh_login_options();
         if let Some(title) = self.page_title.borrow().clone() {
             title.set_text(t(lang, PAGE_TITLE_KEYS[self.page.get()]));
         }
         self.refresh_network();
-        if self.page.get() == 6 {
+        if self.page.get() == 4 {
             self.refresh_summary();
         } else {
             self.refresh_confirm_label();
@@ -1828,25 +1450,22 @@ impl AppState {
     fn refresh_probing_label(&self, idx: usize) {
         let lang = self.lang.get();
         let items = self.probing_items.borrow();
-        let Some((label, key)) = items.get(idx) else {
+        let Some(row) = items.get(idx) else {
             return;
         };
-        let name = t(lang, key);
+        row.name.set_text(t(lang, row.key));
         let results = self.probing_results.borrow();
         let details = self.probing_details.borrow();
         let (done, ok) = results.get(idx).copied().unwrap_or((false, false));
         let detail = details.get(idx).map(String::as_str).unwrap_or("");
-        let text = if done {
-            let symbol = if ok { "✓" } else { "✗" };
-            if detail.is_empty() {
-                format!("{symbol} {name}")
-            } else {
-                format!("{symbol} {name} — {detail}")
-            }
-        } else {
-            format!("… {name}")
+        let (symbol, class) = match (done, ok) {
+            (false, _) => ("…", "hint-text"),
+            (true, true) => ("✓", "connected-label"),
+            (true, false) => ("✗", "warn-text"),
         };
-        label.set_text(&text);
+        row.status.set_text(symbol);
+        row.status.set_css_classes(&[class]);
+        row.detail.set_text(if done { detail } else { "" });
     }
 
     /// Start animacji sondowania: pozycje resetowane do „…”, potem co
@@ -1924,125 +1543,9 @@ impl AppState {
         }
         if let Some(label) = self.de_preview_label.borrow().clone() {
             let lang = self.lang.get();
-            let mut text = t(lang, de_desc_key(&value)).to_string();
-            // Opis DE mówi też, który greeter jest dla niego domyślny.
-            if let Some(mode) = de_default_login(&value) {
-                text.push('\n');
-                text.push_str(&fill1(
-                    t(lang, "login_default_greeter"),
-                    mode.greeter_name(),
-                ));
-            }
+            let text = t(lang, de_desc_key(&value)).to_string();
             label.set_text(&text);
         }
-    }
-
-    /// Sekcja „Logowanie”: pokazuje radio greetera tylko dla DE, który go
-    /// ma (SDDM/GDM/LightDM), chowa je i wraca do autologinu po zmianie DE,
-    /// a w profilu terminal blokuje wybór (tam jest getty).
-    fn refresh_login_options(&self) {
-        let lang = self.lang.get();
-        let desktop = self.selected_de.borrow().clone();
-        let own = de_default_login(&desktop);
-        let terminal = desktop == "terminal";
-
-        if let Some(radio) = self.de_greeter_radio.borrow().clone() {
-            match own {
-                Some(mode) if !terminal => {
-                    radio.set_visible(true);
-                    set_check_text(
-                        &radio,
-                        &fill1(t(lang, "login_greeter"), mode.greeter_name()),
-                    );
-                    if *self.selected_login.borrow() == mode {
-                        radio.set_active(true);
-                    } else if self.selected_login.borrow().is_display_manager() {
-                        // Greeter innego środowiska nie pasuje do tego DE.
-                        *self.selected_login.borrow_mut() = LoginMode::Autologin;
-                        if let Some((first, _)) = self.login_radios.borrow().first() {
-                            first.set_active(true);
-                        }
-                    }
-                }
-                _ => {
-                    radio.set_visible(false);
-                    if self.selected_login.borrow().is_display_manager() {
-                        *self.selected_login.borrow_mut() = LoginMode::Autologin;
-                        if let Some((first, _)) = self.login_radios.borrow().first() {
-                            first.set_active(true);
-                        }
-                    }
-                }
-            }
-        }
-
-        if let Some(hint) = self.login_hint.borrow().clone() {
-            let text = if terminal {
-                t(lang, "login_terminal_note").to_string()
-            } else {
-                match own {
-                    Some(mode) => fill1(t(lang, "login_default_greeter"), mode.greeter_name()),
-                    None => t(lang, "login_no_greeter").to_string(),
-                }
-            };
-            hint.set_text(&text);
-        }
-        if let Some(login_box) = self.login_box.borrow().clone() {
-            login_box.set_sensitive(!terminal);
-        }
-    }
-
-    /// Wybrane na ekranie „Dodatkowe Programy” nazwy pakietów.
-    fn selected_extra_packages(&self) -> Vec<String> {
-        self.extra_checks
-            .borrow()
-            .iter()
-            .filter(|(check, _)| check.is_active())
-            .map(|(_, package)| package.to_string())
-            .collect()
-    }
-
-    /// Aktualizacja etykiety przycisku pokaż/ukryj hasło po retranslacji
-    /// (tekst zależy od bieżącego stanu widoczności).
-    fn refresh_user_widgets(&self) {
-        if let Some(button) = self.show_password_button.borrow().clone() {
-            let lang = self.lang.get();
-            let key = if self.password_visible.get() {
-                "user_hide_password"
-            } else {
-                "user_show_password"
-            };
-            button.set_label(t(lang, key));
-        }
-        self.validate_user();
-    }
-
-    /// Walidacja formularza użytkownika (tylko etykieta pod formularzem):
-    /// różne hasła → czerwony błąd; puste hasło → bursztynowe ostrzeżenie
-    /// (NIE blokuje Dalej — polityka właściciela). Wywoływana na
-    /// `connect_changed` każdego pola oraz po retranslacji.
-    fn validate_user(&self) {
-        let Some(label) = self.user_validation_label.borrow().clone() else {
-            return;
-        };
-        let lang = self.lang.get();
-        let password = self.user_password_val.borrow().clone();
-        let repeat = self.user_password_repeat_val.borrow().clone();
-        label.remove_css_class("error-text");
-        label.remove_css_class("warn-text");
-        if password != repeat {
-            label.set_text(t(lang, "user_passwords_mismatch"));
-            label.add_css_class("error-text");
-        } else if password.is_empty() {
-            label.set_text(t(lang, "user_password_empty_warn"));
-            label.add_css_class("warn-text");
-        } else if self.separate_root.get() && self.user_root_password_val.borrow().is_empty() {
-            label.set_text(t(lang, "user_root_empty_warn"));
-            label.add_css_class("warn-text");
-        } else {
-            label.set_text("");
-        }
-        self.refresh_next_sensitivity();
     }
 
     /// Tekst wybranego dysku do podsumowania (odbudowany w bieżącym
@@ -2111,25 +1614,6 @@ impl AppState {
                 }
             }
             4 => {
-                if self.user_fullname_val.borrow().trim().is_empty() {
-                    Some("user_fullname_required")
-                } else if installer_backend::validate_login(self.user_login_val.borrow().trim())
-                    .is_err()
-                {
-                    Some("user_login_invalid")
-                } else if *self.user_password_val.borrow()
-                    != *self.user_password_repeat_val.borrow()
-                {
-                    Some("user_passwords_mismatch")
-                } else if self.separate_root.get()
-                    && self.user_root_password_val.borrow().is_empty()
-                {
-                    Some("user_root_empty_warn")
-                } else {
-                    None
-                }
-            }
-            6 => {
                 if self.build_install_plan().is_none() {
                     Some("install_no_plan")
                 } else {
@@ -2146,11 +1630,11 @@ impl AppState {
         let page = self.page.get();
         let reason = self.next_block_reason();
         if let Some(next) = self.next_button.borrow().clone() {
-            let allowed = page != 7 && page + 1 < PAGES.len() && reason.is_none();
+            let allowed = page != 5 && page + 1 < PAGES.len() && reason.is_none();
             next.set_sensitive(allowed);
         }
         if let Some(hint) = self.next_hint.borrow().clone() {
-            if page == 7 {
+            if page == 5 {
                 hint.set_text("");
                 hint.set_visible(false);
             } else if let Some(key) = reason {
@@ -2182,6 +1666,17 @@ impl AppState {
         // Zewnętrzna szerokość sidebara: width_request 260 + marginesy 16+16.
         let sidebar_outer = if narrow { 0 } else { 292 };
         let available = (width - sidebar_outer - 64).max(0);
+        // Przy szerokich ekranach trzymaj wyniki pod przyciskami języków.
+        if let Some(page) = self
+            .stack
+            .borrow()
+            .as_ref()
+            .and_then(|stack| stack.child_by_name("welcome"))
+        {
+            let margin = ((available - 660) / 2).max(0);
+            page.set_margin_start(margin);
+            page.set_margin_end(margin);
+        }
         if let Some(scroll) = self.stack_scroll.borrow().clone() {
             scroll.set_min_content_width(available.clamp(320, 680));
         }
@@ -2226,27 +1721,8 @@ impl AppState {
         } else {
             "disk_mode_manual"
         };
-        let login = self.user_login_val.borrow().clone();
-        let login_text = if !login.is_empty() {
-            login
-        } else {
-            // Brak loginu: pokaż wpisane imię (jeśli jest), inaczej „—”.
-            let fullname = self.user_fullname_val.borrow().clone();
-            if fullname.is_empty() {
-                "—".to_string()
-            } else {
-                fullname
-            }
-        };
         let desktop = self.selected_de.borrow().clone();
         let de_name = de_display_name(lang, &desktop);
-        let login_mode_text = login_summary_text(lang, &desktop, *self.selected_login.borrow());
-        let extra_packages = self.selected_extra_packages();
-        let extras_text = if extra_packages.is_empty() {
-            t(lang, "summary_packages_none").to_string()
-        } else {
-            extra_packages.join(", ")
-        };
         let bootloader = self.selected_bootloader.borrow().clone();
         let lines = [
             format!("{}: {}", t(lang, "summary_k_language"), lang.label()),
@@ -2257,10 +1733,7 @@ impl AppState {
             ),
             format!("{}: {disk}", t(lang, "summary_k_disk")),
             format!("{}: {}", t(lang, "summary_k_mode"), t(lang, mode_key)),
-            format!("{}: {login_text}", t(lang, "summary_k_user")),
             format!("{}: {de_name}", t(lang, "summary_k_de")),
-            format!("{}: {login_mode_text}", t(lang, "summary_k_login")),
-            format!("{}: {extras_text}", t(lang, "summary_k_packages")),
             format!("{}: {bootloader}", t(lang, "summary_k_bootloader")),
         ];
         if let Some(label) = self.summary_label.borrow().clone() {
@@ -2307,25 +1780,6 @@ impl AppState {
     /// niekompletne (komunikat pokaże `start_install`).
     fn build_install_plan(&self) -> Option<InstallPlan> {
         let disk = self.selected_disk.borrow().clone()?;
-        let fullname = self.user_fullname_val.borrow().trim().to_string();
-        if fullname.is_empty() {
-            return None;
-        }
-        let login = self.user_login_val.borrow().trim().to_lowercase();
-        installer_backend::validate_login(&login).ok()?;
-        let password = self.user_password_val.borrow().clone();
-        if password != *self.user_password_repeat_val.borrow() {
-            return None;
-        }
-        let root_password = if self.separate_root.get() {
-            let root = self.user_root_password_val.borrow().clone();
-            if root.is_empty() {
-                return None;
-            }
-            Some(root)
-        } else {
-            None
-        };
         let lang = self.lang.get();
         let desktop = self.selected_de.borrow().clone();
         let bootloader = if self.selected_bootloader.borrow().as_str() == "Triboot" {
@@ -2336,19 +1790,14 @@ impl AppState {
         Some(InstallPlan {
             target_disk: PathBuf::from(disk),
             bootloader,
-            user: UserPlan {
-                login,
-                fullname,
-                password,
-                root_password,
-            },
+            user: None,
             hostname: "fern-linux".to_string(),
             locale: lang.locale().to_string(),
             keymap: lang.keymap().to_string(),
             timezone: "UTC".to_string(),
             packages: desktop_packages(&desktop),
-            login: *self.selected_login.borrow(),
-            additional_packages: self.selected_extra_packages(),
+            login: LoginMode::Prompt,
+            additional_packages: Vec::new(),
             desktop,
             source_squashfs: PathBuf::from(LIVE_SQUASHFS),
             mountpoint: PathBuf::from("/mnt/fe"),
@@ -2591,7 +2040,7 @@ impl AppState {
             None::<&gtk4::gio::Cancellable>,
             move |result| {
                 if let Ok(1) = result {
-                    state.go_to(7);
+                    state.go_to(5);
                 }
             },
         );
@@ -2633,7 +2082,7 @@ impl AppState {
     }
 
     /// Podświetlenie przycisku aktualnie wybranego języka na ekranie
-    /// powitalnym (zielony `suggested-action`; pozostałe zwykłe białe).
+    /// powitalnym (wyróżniony `suggested-action`; pozostałe zwykłe białe).
     fn refresh_language_buttons(&self) {
         let selected = self.lang.get();
         for (button, lang) in self.lang_buttons.borrow().iter() {
@@ -2645,22 +2094,19 @@ impl AppState {
         }
     }
 
-    /// Odświeżenie oznaczeń i klas CSS kroków paska bocznego (gołe
-    /// etykiety bez pudełek): ukończone „✓ nazwa” (zielone), bieżący
-    /// tylko pogrubiony ciemnozielony tekst (bez symbolu i bez tła),
-    /// przyszłe szare. Na ekranie powitalnym (strona 0) wszystkie kroki
-    /// są przygaszone — żaden nie jest bieżący ani ukończony.
+    /// Wykonane kroki mają znacznik, pozostałe numer. Na ekranie powitalnym
+    /// żaden krok nie jest jeszcze wyróżniony.
     fn refresh_sidebar(&self) {
         let lang = self.lang.get();
         let page = self.page.get();
         for (button, idx) in self.sidebar_steps.borrow().iter() {
             let name = t(lang, sidebar_key(*idx));
             let (text, class) = if page != 0 && *idx < page {
-                (format!("✓ {name}"), "sidebar-step-done")
+                (format!("✓    {name}"), "sidebar-step-done")
             } else if *idx == page {
-                (format!("  {name}"), "sidebar-step-current")
+                (format!("{idx:02}   {name}"), "sidebar-step-current")
             } else {
-                (format!("  {name}"), "sidebar-step-future")
+                (format!("{idx:02}   {name}"), "sidebar-step-future")
             };
             button.set_label(&text);
             button.remove_css_class("sidebar-step-done");
@@ -2956,7 +2402,7 @@ impl AppState {
     }
 
     /// Przejście do strony o indeksie `idx`: stack, duży tytuł (ukryty
-    /// na ekranie powitalnym — tam WITAJ stoi w treści), pasek postępu
+    /// na ekranie powitalnym — tam tytuł jest w treści), pasek postępu
     /// (ułamek `(page+1)/liczba stron`), wrażliwość Wstecz/Dalej, kroki
     /// boczne. Wejście na stronę sieci odświeża jej treść (Ethernet/Wi-Fi),
     /// powitalną startuje sondowanie systemu, podsumowania buduje je
@@ -2971,22 +2417,22 @@ impl AppState {
         }
         if let Some(title) = self.page_title.borrow().clone() {
             title.set_text(t(self.lang.get(), PAGE_TITLE_KEYS[idx]));
-            // Ekran powitalny nie ma nagłówka kolumny — logo i WITAJ
+            // Ekran powitalny nie ma nagłówka kolumny — logo i wybór języka
             // są w jego treści, wyśrodkowane w górnej połowie ekranu.
             title.set_visible(idx != 0);
         }
         if let Some(fern) = self.title_fern.borrow().clone() {
             // Paproć przy nagłówku tylko na Podsumowaniu i Instalacji.
-            fern.set_visible(idx == 6 || idx == 7);
+            fern.set_visible(idx == 4 || idx == 5);
         }
         if let Some(progress) = self.progress.borrow().clone() {
             progress.set_fraction((idx + 1) as f64 / PAGES.len() as f64);
         }
-        // Ekran instalacji (7) blokuje nawigację: w trakcie i po instalacji
+        // Ekran instalacji (5) blokuje nawigację: w trakcie i po instalacji
         // nie wolno wracać w połowie kroków dyskowych ani po błędzie.
         // Spec 1.7: na ekranie instalacji pasek nawigacji jest pusty —
         // Wstecz/Dalej ukryte (Pomoc/Przerwij zostają, Przerwij anuluje).
-        let locked = idx == 7;
+        let locked = idx == 5;
         if let Some(back) = self.back_button.borrow().clone() {
             back.set_sensitive(idx > 0 && !locked);
             back.set_visible(!locked);
@@ -3383,6 +2829,10 @@ fn list_disks() -> Vec<DiskInfo> {
         });
     }
     mark_unavailable_disks(&mut disks);
+    for disk in &mut disks {
+        disk.unavailable |=
+            installer_backend::assert_target_safe(Path::new(&disk.device), false).is_err();
+    }
     disks
 }
 
@@ -3493,18 +2943,6 @@ fn de_display_name(lang: Lang, value: &str) -> &'static str {
     t(lang, key)
 }
 
-/// Tekst sposobu logowania do podsumowania (terminal nie ma greetera).
-fn login_summary_text(lang: Lang, desktop: &str, mode: LoginMode) -> String {
-    if desktop == "terminal" {
-        return t(lang, "login_mode_terminal").to_string();
-    }
-    match mode {
-        LoginMode::Autologin => t(lang, "login_mode_autologin").to_string(),
-        LoginMode::Prompt => t(lang, "login_mode_prompt").to_string(),
-        greeter => fill1(t(lang, "login_mode_greeter"), greeter.greeter_name()),
-    }
-}
-
 /// Klucz krótkiego opisu środowiska pod podglądem (ekran Środowisko).
 fn de_desc_key(value: &str) -> &'static str {
     match value {
@@ -3533,6 +2971,13 @@ fn install_step_texts(lang: Lang, de_value: &str, bootloader: &str) -> Vec<Strin
     ]
 }
 
+// Nazwa pierwszej karty DRM może być inna niż card0, np. po zwolnieniu simpledrm.
+fn is_drm_card(name: &str) -> bool {
+    name.strip_prefix("card").is_some_and(|number| {
+        !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 /// Jedno sprawdzenie sondowania (indeks wg `PROBING_KEYS`): prawdziwe
 /// dane z systemu (lsblk/nmcli/ścieżki /dev) — zwraca (OK, szczegół).
 fn probing_check(idx: usize, lang: Lang) -> (bool, String) {
@@ -3540,6 +2985,9 @@ fn probing_check(idx: usize, lang: Lang) -> (bool, String) {
         0 => {
             let disks = list_disks();
             match disks.first() {
+                Some(first) if disks.len() == 1 => {
+                    (true, format!("{} · {}", first.name, first.size))
+                }
                 Some(first) => (
                     true,
                     fill_n(
@@ -3578,10 +3026,22 @@ fn probing_check(idx: usize, lang: Lang) -> (bool, String) {
             }
         }
         3 => {
-            if Path::new("/dev/dri/card0").exists() {
-                (true, t(lang, "probing_graphics_detail").to_string())
+            let card = std::fs::read_dir("/dev/dri")
+                .ok()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| entry.ok())
+                .find(|entry| is_drm_card(&entry.file_name().to_string_lossy()));
+            if let Some(card) = card {
+                (
+                    true,
+                    fill1(
+                        t(lang, "probing_graphics_detail"),
+                        &card.path().to_string_lossy(),
+                    ),
+                )
             } else {
-                (false, fill1(t(lang, "probing_missing"), "/dev/dri/card0"))
+                (false, fill1(t(lang, "probing_missing"), "/dev/dri/card*"))
             }
         }
         4 => match connectivity_state() {
@@ -3600,265 +3060,10 @@ fn probing_check(idx: usize, lang: Lang) -> (bool, String) {
     }
 }
 
-/// Style aplikacji z `CssProvider` (szkielet w kodzie, bez plików `.css`):
-/// całość JASNA/biała (szkic właściciela): biały pasek boczny i biała
-/// kolumna główna, zielone akcenty Fern. Żadnych szarych elementów
-/// (wymóg właściciela): przyciski, pola, check/radio, panele logu,
-/// scrollbary i pasek postępu mają białe tło i zieloną ramkę #2e7d32
-/// (główny „Dalej” pełny zielony); każda reguła ma jawny `border`
-/// i `background-image: none`, bo inaczej Adwaita przykrywa nasze
-/// kolory swoim gradientem. Animacje: przejścia stron
-/// (stack), hover przycisków/kroków i pulsujący pasek postępu (CSS).
+/// Instalator ma własne, jednolite tło niezależne od tapety pulpitu.
 fn apply_styles() {
     let provider = CssProvider::new();
-    provider.load_from_string(
-        "
-        window, .background { background-color: #ffffff; }
-        .sidebar {
-            background-color: #ffffff;
-            border-right: 1px solid #2e7d32;
-        }
-        .sidebar-logo-text { color: #1b5e20; font-size: 22px; font-weight: bold; }
-        .sidebar-group { color: #2e7d32; font-size: 13px; font-weight: bold; }
-        .sidebar-step {
-            background-color: transparent;
-            background-image: none;
-            border: none;
-            box-shadow: none;
-            color: #5a6b5d;
-            font-size: 15px;
-            padding: 6px 8px;
-            transition: background-color 250ms ease, color 250ms ease;
-        }
-        .sidebar-step:hover { background-color: #e8f3e9; }
-        .sidebar-step-done { color: #2e7d32; }
-        .sidebar-step-current { color: #1b5e20; font-weight: bold; }
-        .sidebar-step-future { color: #5a6b5d; }
-        .sidebar-separator { background-color: #2e7d32; min-height: 1px; }
-        .installer-main { background-color: #ffffff; color: #1d2b1f; }
-        .installer-main label { color: #243028; }
-        .installer-main .page-title { color: #1b5e20; }
-        button,
-        .installer-main button {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-            box-shadow: none;
-            color: #1b5e20;
-            transition: background-color 200ms ease, color 200ms ease, border-color 200ms ease;
-        }
-        button:hover,
-        .installer-main button:hover {
-            background-color: #e8f3e9;
-            background-image: none;
-            border: 1px solid #2e7d32;
-        }
-        button.suggested-action,
-        .installer-main button.suggested-action {
-            background-color: #2e7d32;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #ffffff;
-        }
-        button.suggested-action:hover,
-        .installer-main button.suggested-action:hover {
-            background-color: #1b5e20;
-            background-image: none;
-            border: 1px solid #2e7d32;
-        }
-        button:disabled,
-        .installer-main button:disabled {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #5a6b5d;
-        }
-        button:focus-visible,
-        .installer-main button:focus-visible {
-            outline-color: #2e7d32;
-            outline-width: 3px;
-            outline-offset: 2px;
-        }
-        entry,
-        .installer-main entry {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-            box-shadow: none;
-            color: #1d2b1f;
-        }
-        entry > text,
-        .installer-main entry > text {
-            background-color: transparent;
-            background-image: none;
-            color: #1d2b1f;
-        }
-        entry:disabled,
-        .installer-main entry:disabled {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #5a6b5d;
-        }
-        entry:focus-visible,
-        .installer-main entry:focus-visible {
-            outline-color: #2e7d32;
-            outline-width: 3px;
-            outline-offset: 2px;
-        }
-        .installer-main checkbutton {
-            background-color: transparent;
-            background-image: none;
-            border: none;
-            color: #243028;
-        }
-        .installer-main checkbutton check {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            box-shadow: none;
-            color: #1b5e20;
-        }
-        .installer-main checkbutton check:checked {
-            background-color: #2e7d32;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #ffffff;
-        }
-        .installer-main checkbutton radio,
-        .installer-main radiobutton radio {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            box-shadow: none;
-            color: #2e7d32;
-        }
-        .installer-main checkbutton radio:checked,
-        .installer-main radiobutton radio:checked {
-            background-color: #2e7d32;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #ffffff;
-        }
-        .installer-main checkbutton:disabled { color: #5a6b5d; }
-        .installer-main checkbutton:disabled check,
-        .installer-main checkbutton:disabled radio {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            color: #5a6b5d;
-        }
-        scrollbar,
-        .installer-main scrollbar {
-            background-color: #ffffff;
-            background-image: none;
-            border: none;
-        }
-        scrollbar trough,
-        .installer-main scrollbar trough {
-            background-color: #ffffff;
-            background-image: none;
-            border: none;
-        }
-        scrollbar slider,
-        .installer-main scrollbar slider {
-            background-color: #a5d6a7;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-        }
-        scrollbar slider:hover,
-        .installer-main scrollbar slider:hover {
-            background-color: #2e7d32;
-            background-image: none;
-            border: 1px solid #2e7d32;
-        }
-        scrollbar slider:active,
-        .installer-main scrollbar slider:active {
-            background-color: #1b5e20;
-            background-image: none;
-            border: 1px solid #2e7d32;
-        }
-        .installer-main label.error-text { color: #b3261e; font-weight: bold; }
-        .installer-main label.connected-label { color: #1b5e20; font-weight: bold; }
-        .installer-main label.warn-text { color: #9a6700; font-weight: bold; }
-        .installer-main label.note {
-            background-color: #fff4cf;
-            border: 1px solid #d9a400;
-            border-radius: 6px;
-            color: #6d4c00;
-            padding: 10px;
-        }
-        .installer-main .panel-title { color: #1b5e20; font-weight: bold; font-size: 16px; }
-        .log-panel {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-        }
-        .log-panel label,
-        .installer-main .log-label {
-            background-color: #ffffff;
-            background-image: none;
-            color: #243028;
-            font-family: monospace;
-            font-size: 13px;
-            padding: 8px;
-        }
-        .de-preview-frame {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-            padding: 6px;
-        }
-        .page-title { font-size: 28px; font-weight: bold; }
-        .welcome-title {
-            color: #1b5e20;
-            font-size: 44px;
-            font-weight: bold;
-            letter-spacing: 2px;
-        }
-        .lang-button { min-width: 96px; min-height: 44px; padding: 6px 10px; }
-        /* Typografia wg spec 1.4: tekst podstawowy 15 px, etykiety pól
-           14 px, podpowiedzi min. 13 px (nigdy mniej). */
-        .installer-main { font-size: 15px; }
-        .installer-main entry,
-        .installer-main checkbutton,
-        .installer-main button { font-size: 15px; }
-        .installer-main .field-label { font-size: 14px; }
-        .installer-main .hint-text { font-size: 13px; }
-        checkbutton:focus-visible,
-        .installer-main checkbutton:focus-visible {
-            outline-color: #2e7d32;
-            outline-width: 3px;
-            outline-offset: 2px;
-        }
-        .install-progress trough {
-            background-color: #ffffff;
-            background-image: none;
-            border: 1px solid #2e7d32;
-            border-radius: 6px;
-            min-height: 12px;
-            min-width: 0;
-        }
-        .install-progress progress {
-            background-color: #2e7d32;
-            background-image: none;
-            border: none;
-            color: #ffffff;
-            min-width: 4px;
-            animation: fern-progress-pulse 1.8s ease-in-out infinite;
-        }
-        @keyframes fern-progress-pulse {
-            0% { opacity: 1; }
-            50% { opacity: 0.55; }
-            100% { opacity: 1; }
-        }
-        ",
-    );
+    provider.load_from_string(include_str!("style.css"));
     if let Some(display) = gtk4::gdk::Display::default() {
         gtk4::style_context_add_provider_for_display(
             &display,
@@ -3868,7 +3073,7 @@ fn apply_styles() {
     }
 }
 
-/// Panel logu: biały `GtkScrolledWindow` z zieloną ramką (CSS) i monospace
+/// Panel logu z `GtkScrolledWindow` i monospace
 /// etykietą (selectable, zawijanie). Rejestrowany w stanie pod
 /// kolejnym indeksem LOG_* — linie dokleja `log_line`/`write_log`.
 fn make_log_panel(state: &Rc<AppState>, height: i32) -> gtk4::ScrolledWindow {
@@ -3911,13 +3116,6 @@ fn make_translated_label(state: &Rc<AppState>, key: &'static str) -> Label {
     label
 }
 
-/// Etykieta pola formularza (14 px wg spec 1.4) zapisywana do retranslacji.
-fn make_field_label(state: &Rc<AppState>, key: &'static str) -> Label {
-    let label = make_translated_label(state, key);
-    label.add_css_class("field-label");
-    label
-}
-
 /// Nagłówek grupy kroków w pasku bocznym (zapisywany do retranslacji).
 fn make_sidebar_header(state: &Rc<AppState>, key: &'static str) -> Label {
     let label = Label::builder()
@@ -3947,8 +3145,13 @@ fn set_check_text(check: &CheckButton, text: &str) {
 fn make_step_button(state: &Rc<AppState>, idx: usize) -> Button {
     let button = Button::builder()
         .label(t(state.lang.get(), sidebar_key(idx)))
-        .halign(gtk4::Align::Start)
+        .halign(gtk4::Align::Fill)
         .build();
+    if let Some(label) = button.child().and_downcast::<Label>() {
+        label.set_xalign(0.0);
+        label.set_wrap(true);
+        label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    }
     button.add_css_class("sidebar-step");
     {
         let st = Rc::clone(state);
@@ -3970,8 +3173,6 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         page: Cell::new(0),
         labels: RefCell::new(Vec::new()),
         buttons: RefCell::new(Vec::new()),
-        checks: RefCell::new(Vec::new()),
-        extra_checks: RefCell::new(Vec::new()),
         lang_buttons: RefCell::new(Vec::new()),
         sidebar_steps: RefCell::new(Vec::new()),
         page_title: RefCell::new(None),
@@ -3996,28 +3197,10 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         manual_mode_radio: RefCell::new(None),
         selected_de: RefCell::new("labwc".to_string()),
         selected_bootloader: RefCell::new("GRUB".to_string()),
-        login_radios: RefCell::new(Vec::new()),
-        de_greeter_radio: RefCell::new(None),
-        login_box: RefCell::new(None),
-        login_hint: RefCell::new(None),
-        selected_login: RefCell::new(LoginMode::Autologin),
         de_preview_image: RefCell::new(None),
         de_preview_pixbuf: Rc::new(RefCell::new(None)),
         de_preview_label: RefCell::new(None),
         title_fern: RefCell::new(None),
-        user_password_entry: RefCell::new(None),
-        user_password_repeat_entry: RefCell::new(None),
-        root_password_entry: RefCell::new(None),
-        root_password_label: RefCell::new(None),
-        user_validation_label: RefCell::new(None),
-        show_password_button: RefCell::new(None),
-        password_visible: Cell::new(false),
-        separate_root: Cell::new(false),
-        user_fullname_val: RefCell::new(String::new()),
-        user_login_val: RefCell::new(String::new()),
-        user_password_val: RefCell::new(String::new()),
-        user_password_repeat_val: RefCell::new(String::new()),
-        user_root_password_val: RefCell::new(String::new()),
         summary_label: RefCell::new(None),
         confirm_erase_check: RefCell::new(None),
         summary_warning: RefCell::new(None),
@@ -4070,7 +3253,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .spacing(0)
         .build();
 
-    // --- pasek boczny (~260 px, BIAŁY wg szkicu) ---
+    // --- pasek boczny (~260 px) ---
     let sidebar = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
         .spacing(6)
@@ -4087,31 +3270,28 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     sidebar.set_visible(false);
     *state.sidebar.borrow_mut() = Some(sidebar.clone());
 
-    // Mała paproć (40 px) u góry paska — z wbudowanych bajtów PNG;
-    // fallback etykieta „Fern Linux”, gdyby dekodowanie się nie powiodło.
     let logo_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(0)
-        .halign(gtk4::Align::Start)
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(12)
+        .margin_start(8)
         .build();
-    let sidebar_logo = fern_square_image(40);
-    match &sidebar_logo {
-        Some(logo) => logo_box.append(logo),
-        None => {
-            let fallback = Label::builder().label("Fern Linux").build();
-            fallback.add_css_class("sidebar-logo-text");
-            logo_box.append(&fallback);
-        }
+    let sidebar_logo = fern_square_image(34);
+    if let Some(logo) = &sidebar_logo {
+        logo.add_css_class("sidebar-logo");
+        logo_box.append(logo);
     }
+    let brand = Label::new(Some("Fern Linux"));
+    brand.add_css_class("sidebar-logo-text");
+    logo_box.append(&brand);
     *state.sidebar_logo.borrow_mut() = sidebar_logo;
     sidebar.append(&logo_box);
 
-    // Nagłówek „Instalacja”, potem goła lista kroków (bez pudełek):
-    // Internet … Dodatkowe Programy, cienki separator, Podsumowanie.
+    // Nagłówek „Instalacja”, potem lista kroków:
+    // Internet … Środowisko graficzne, cienki separator, Podsumowanie.
     // Strona Instalacja wpisu w sidebarze nie ma (wybór wg zadania).
     sidebar.append(&make_sidebar_header(&state, "installation"));
     for idx in SIDEBAR_PAGES {
-        if idx == 6 {
+        if idx == 4 {
             // Cienka kreska przed Podsumowaniem (jak w szkicu).
             let separator = gtk4::Separator::builder()
                 .orientation(gtk4::Orientation::Horizontal)
@@ -4201,61 +3381,47 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     // Logo Calamaresa wyśrodkowane w dostępnym obszarze strony (box
     // wypełnia wysokość stacka; równe expandery góra/dół centrują cały
     // blok pionowo, więc logo nie jest przyklejone do góry ekranu),
-    // pod nim duży napis WITAJ (wg języka), poniżej rząd przycisków
+    // pod nim tytuł wyboru języka (wg języka), poniżej rząd przycisków
     // wyboru języka. Klik przycisku języka tylko ustawia język i
     // retranslację (bez wychodzenia z ekranu — użytkownik widzi efekt);
     // dalej prowadzi wspólny przycisk „Dalej” na dole.
     let welcome_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
-        .halign(gtk4::Align::Center)
+        .spacing(8)
+        .halign(gtk4::Align::Fill)
         .valign(gtk4::Align::Fill)
         .build();
     welcome_box.set_vexpand(true);
     // (Sufit szerokości bloku realizują limity dzieci poniżej —
-    // logo 480 px, max_width_chars checklisty/logów; GTK nie ma
+    // logo 216 px, max_width_chars checklisty/logów; GTK nie ma
     // max-width-request, a CSS max-width odrzuca parser GTK4.)
-    // Równe spacery góra/dół: blok treści (logo+WITAJ, języki,
+    // Równe spacery góra/dół: blok treści (logo i wybór języka, języki,
     // sondowanie) ląduje na środku pionowym dostępnego obszaru.
     let top_spacer = gtk4::Box::builder().build();
     top_spacer.set_vexpand(true);
     welcome_box.append(&top_spacer);
 
-    // Kolumna logo+WITAJ owinięta w GtkRevealer: delikatne wejście
+    // Kolumna logo i wybór języka owinięta w GtkRevealer: delikatne wejście
     // (slide-up + fade, 500 ms) po pokazaniu okna.
     let welcome_inner = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(16)
+        .spacing(8)
         .halign(gtk4::Align::Center)
         .build();
     // Logo powitalne Calamaresa z wbudowanych bajtów PNG (bez ścieżek
     // ISO; obraz ma napis „Fern Linux” w sobie — bez osobnej etykiety).
-    // Szerokość 480 px przy proporcji 4:1 źródła (1200×300) daje 120 px
+    // Szerokość 216 px przy proporcji 4:1 źródła (1200×300) daje 54 px
     // wysokości; wyśrodkowane poziomo w kolumnie powitalnej.
-    if let Some(logo) = welcome_logo_drawing(480, 120) {
+    if let Some(logo) = welcome_logo_drawing(216, 54) {
         logo.set_halign(gtk4::Align::Center);
         *state.welcome_logo.borrow_mut() = Some(logo.clone());
         welcome_inner.append(&logo);
     }
-    // Zawijanie zamiast sztywnej jednej linii: długie tłumaczenia (RU
-    // „ДОБРО ПОЖАЛОВАТЬ”) przy 44 px mogą nie zmieścić się w kolumnie
-    // na 1024×600. `max_width_chars` ogranicza naturalną szerokość,
-    // a WordChar łamie tylko na granicy słowa (nie „WITA-J”).
-    let welcome_label = Label::builder()
-        .label(t(Lang::Pl, "welcome"))
-        .halign(gtk4::Align::Fill)
-        .hexpand(true)
-        .justify(gtk4::Justification::Center)
-        .wrap(true)
-        .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .max_width_chars(20)
-        .margin_top(8)
-        .build();
+    // Tytuł opisuje wybór, który użytkownik podejmuje przed przejściem dalej.
+    let welcome_label = make_translated_label(&state, "language_title");
+    welcome_label.set_halign(gtk4::Align::Center);
+    welcome_label.set_justify(gtk4::Justification::Center);
     welcome_label.add_css_class("welcome-title");
-    state
-        .labels
-        .borrow_mut()
-        .push((welcome_label.clone(), "welcome"));
     welcome_inner.append(&welcome_label);
 
     let revealer = gtk4::Revealer::builder()
@@ -4277,7 +3443,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         });
     }
 
-    // Rząd przycisków języka (6 języków); wybrany jest zielony
+    // Rząd przycisków języka (6 języków); wybrany ma wyróżnione obramowanie
     // (`suggested-action`, obsłużone w `refresh_language_buttons`).
     // GtkFlowBox zamiast GtkBox: na szerokim ekranie 6 w jednej linii,
     // a na 1024×600 (kolumna ~668 px) zawija się do dwóch linii zamiast
@@ -4286,8 +3452,8 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .selection_mode(gtk4::SelectionMode::None)
         .max_children_per_line(6)
         .min_children_per_line(1)
-        .row_spacing(10)
-        .column_spacing(10)
+        .row_spacing(6)
+        .column_spacing(6)
         .halign(gtk4::Align::Center)
         .valign(gtk4::Align::Start)
         .build();
@@ -4305,35 +3471,55 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     state.refresh_language_buttons();
     welcome_box.append(&lang_row);
 
-    // Panel „Sondowanie systemu” (styl YaST): checklista sprawdzana
+    // Panel „Sprawdzanie systemu” (styl YaST): checklista sprawdzana
     // sekwencyjnie po wejściu na ekran (go_to(0) woła start_probing),
     // pod nią log sondowania. Pozycje startują jako „… nazwa”.
     let probing_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(6)
-        .halign(gtk4::Align::Center)
+        .spacing(4)
+        .halign(gtk4::Align::Fill)
         .margin_top(4)
         .build();
+    probing_box.add_css_class("probing");
     let probing_title = make_translated_label(&state, "probing_title");
     probing_title.add_css_class("panel-title");
     probing_box.append(&probing_title);
-    for key in PROBING_KEYS {
-        let item = Label::builder()
-            .label(format!("… {}", t(Lang::Pl, key)))
-            .halign(gtk4::Align::Start)
-            // Checklista po sprawdzeniu dokleja szczegół („✓ nazwa —
-            // detal”); bez wrap/limitu długa linia (np. błąd nmcli)
-            // wypychała naturalną szerokość strony powitalnej
-            // poza prawą krawędź przy 1280×800.
+    let checks = gtk4::Grid::builder()
+        .column_spacing(12)
+        .row_spacing(7)
+        .build();
+    for (i, &key) in PROBING_KEYS.iter().enumerate() {
+        let status = Label::new(Some("…"));
+        let name = Label::builder()
+            .label(t(Lang::Pl, key))
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(24)
+            .build();
+        // Długi opis lub błąd nmcli zawija się w swojej kolumnie.
+        let detail = Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
             .wrap(true)
             .wrap_mode(gtk4::pango::WrapMode::WordChar)
-            .max_width_chars(80)
+            .max_width_chars(42)
             .build();
-        state.probing_items.borrow_mut().push((item.clone(), key));
-        probing_box.append(&item);
+        detail.add_css_class("probe-detail");
+        checks.attach(&status, 0, i as i32, 1, 1);
+        checks.attach(&name, 1, i as i32, 1, 1);
+        checks.attach(&detail, 2, i as i32, 1, 1);
+        state.probing_items.borrow_mut().push(ProbeRow {
+            status,
+            name,
+            detail,
+            key,
+        });
     }
+    probing_box.append(&checks);
     // Pierwszy panel logu w stanie = LOG_PROBING (indeks 0).
-    probing_box.append(&make_log_panel(&state, 64));
+    let probe_log = make_log_panel(&state, 64);
+    probe_log.set_max_content_height(100);
+    probing_box.append(&probe_log);
     welcome_box.append(&probing_box);
     // Dolny spacer równy górnemu — razem centrują blok pionowo.
     let bottom_spacer = gtk4::Box::builder().build();
@@ -4401,51 +3587,6 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     net_box.append(&net_log_title);
     net_box.append(&make_log_panel(&state, 110));
     stack.add_named(&net_box, Some("network"));
-
-    // --- ekran: Dodatkowe Programy (realne pakiety z oficjalnych repo) ---
-    // Zaznaczenia trafiają do InstallPlan (additional_packages) i są
-    // instalowane w chroocie po pakietach DE; błąd pobierania nie
-    // przerywa instalacji systemu.
-    let extras_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(12)
-        .build();
-    for (key, package, active) in EXTRA_PACKAGES {
-        // Zawijana etykieta: „LibreOffice (pakiet biurowy)” itd. nie mogą
-        // podnosić minimalnej szerokości stosu powyżej kolumny głównej.
-        let text = Label::builder()
-            .label(t(Lang::Pl, key))
-            .halign(gtk4::Align::Start)
-            .wrap(true)
-            .wrap_mode(gtk4::pango::WrapMode::WordChar)
-            .max_width_chars(60)
-            .build();
-        let check = CheckButton::builder()
-            .child(&text)
-            .active(active)
-            .halign(gtk4::Align::Start)
-            .build();
-        state.checks.borrow_mut().push((check.clone(), key));
-        state
-            .extra_checks
-            .borrow_mut()
-            .push((check.clone(), package));
-        extras_box.append(&check);
-    }
-    let extras_note = Label::builder()
-        .label(t(Lang::Pl, "extras_note"))
-        .halign(gtk4::Align::Start)
-        .wrap(true)
-        .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .max_width_chars(70)
-        .build();
-    extras_note.add_css_class("note");
-    state
-        .labels
-        .borrow_mut()
-        .push((extras_note.clone(), "extras_note"));
-    extras_box.append(&extras_note);
-    stack.add_named(&extras_box, Some("extras"));
 
     // --- ekran: Partycjonowanie (dyski z lsblk + tryb wymazywania) ---
     // Duży tytuł strony pokazuje wspólny nagłówek kolumny głównej,
@@ -4577,7 +3718,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     disk_box.append(&disk_warning);
     stack.add_named(&disk_box, Some("disk"));
 
-    // --- ekran: Środowisko Graficzne (radiobuttony w grupie + podgląd) ---
+    // --- ekran: Środowisko graficzne (radiobuttony w grupie + podgląd) ---
     // Po prawej panel z obrazem schematycznego pulpitu wybranego DE
     // (wbudowane PNG 640×400, flat design) i krótkim opisem; obraz
     // aktualizuje się na connect_toggled radia.
@@ -4629,7 +3770,6 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
                     *st.selected_de.borrow_mut() = value.to_string();
                     st.refresh_install_labels();
                     st.refresh_de_preview();
-                    st.refresh_login_options();
                 }
             });
         }
@@ -4637,100 +3777,9 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         de_radios_box.append(&radio);
     }
 
-    // --- wybór sposobu logowania (zależny od wybranego DE) ---
-    let login_title = Label::builder()
-        .label(t(Lang::Pl, "login_title"))
-        .halign(gtk4::Align::Start)
-        .margin_top(10)
-        .build();
-    login_title.add_css_class("panel-title");
-    state
-        .labels
-        .borrow_mut()
-        .push((login_title.clone(), "login_title"));
-    de_radios_box.append(&login_title);
-
-    let login_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(6)
-        .build();
-    *state.login_box.borrow_mut() = Some(login_box.clone());
-    let mut login_leader: Option<CheckButton> = None;
-    for (mode, key) in [
-        (LoginMode::Autologin, "login_autologin"),
-        (LoginMode::Prompt, "login_prompt"),
-    ] {
-        let text = Label::builder()
-            .label(t(Lang::Pl, key))
-            .halign(gtk4::Align::Start)
-            .wrap(true)
-            .wrap_mode(gtk4::pango::WrapMode::WordChar)
-            .max_width_chars(40)
-            .build();
-        let radio = CheckButton::builder()
-            .child(&text)
-            .active(mode == LoginMode::Autologin)
-            .halign(gtk4::Align::Start)
-            .build();
-        match &login_leader {
-            Some(leader) => radio.set_group(Some(leader)),
-            None => login_leader = Some(radio.clone()),
-        }
-        {
-            let st = Rc::clone(&state);
-            radio.connect_toggled(move |btn| {
-                if btn.is_active() {
-                    *st.selected_login.borrow_mut() = mode;
-                }
-            });
-        }
-        state.login_radios.borrow_mut().push((radio.clone(), key));
-        login_box.append(&radio);
-    }
-    // Greeter środowiska: etykieta dynamiczna (SDDM/GDM/LightDM wg DE),
-    // widoczny tylko dla profili, które go dostarczają.
-    let greeter_text = Label::builder()
-        .halign(gtk4::Align::Start)
-        .wrap(true)
-        .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .max_width_chars(40)
-        .build();
-    let greeter_radio = CheckButton::builder()
-        .child(&greeter_text)
-        .halign(gtk4::Align::Start)
-        .visible(false)
-        .build();
-    if let Some(leader) = &login_leader {
-        greeter_radio.set_group(Some(leader));
-    }
-    {
-        let st = Rc::clone(&state);
-        greeter_radio.connect_toggled(move |btn| {
-            if !btn.is_active() {
-                return;
-            }
-            let desktop = st.selected_de.borrow().clone();
-            if let Some(mode) = de_default_login(&desktop) {
-                *st.selected_login.borrow_mut() = mode;
-            }
-        });
-    }
-    *state.de_greeter_radio.borrow_mut() = Some(greeter_radio.clone());
-    login_box.append(&greeter_radio);
-    de_radios_box.append(&login_box);
-
-    let login_hint = Label::builder()
-        .halign(gtk4::Align::Start)
-        .wrap(true)
-        .wrap_mode(gtk4::pango::WrapMode::WordChar)
-        .max_width_chars(40)
-        .build();
-    login_hint.add_css_class("note");
-    *state.login_hint.borrow_mut() = Some(login_hint.clone());
-    de_radios_box.append(&login_hint);
     de_box.append(&de_radios_box);
 
-    // Panel podglądu: ramka (biała, zielona ramka w CSS) + obrazek DE
+    // Panel podglądu: ramka (jasna ramka w CSS) + obrazek DE
     // + krótki opis pod spodem. Domyślnie labwc (pierwsze radio aktywne).
     let preview_box = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
@@ -4767,164 +3816,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     preview_box.append(&de_desc_label);
     de_box.append(&preview_box);
     state.refresh_de_preview();
-    state.refresh_login_options();
     stack.add_named(&de_box, Some("de"));
-
-    // --- ekran: Użytkownik (formularz GtkGrid + walidacja na żywo) ---
-    // GtkPasswordEntry w GTK4 nie ma set_visibility (widocznością steruje
-    // tylko wbudowana ikonka oka), więc pola haseł to GtkEntry z
-    // input_purpose Password i visibility=false, a przycisk
-    // pokaż/ukryj woła set_visibility jak w specyfikacji zadania.
-    let user_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Vertical)
-        .spacing(10)
-        .build();
-    let grid = gtk4::Grid::builder()
-        .column_spacing(12)
-        .row_spacing(10)
-        .build();
-
-    let fullname_label = make_field_label(&state, "user_fullname");
-    grid.attach(&fullname_label, 0, 0, 1, 1);
-    let fullname_entry = gtk4::Entry::builder().hexpand(true).build();
-    {
-        let st = Rc::clone(&state);
-        fullname_entry.connect_changed(move |entry| {
-            *st.user_fullname_val.borrow_mut() = entry.text().to_string();
-            st.validate_user();
-        });
-    }
-    grid.attach(&fullname_entry, 1, 0, 1, 1);
-
-    let login_label = make_field_label(&state, "user_login");
-    grid.attach(&login_label, 0, 1, 1, 1);
-    let login_entry = gtk4::Entry::builder().hexpand(true).build();
-    {
-        let st = Rc::clone(&state);
-        login_entry.connect_changed(move |entry| {
-            *st.user_login_val.borrow_mut() = entry.text().to_string();
-            st.validate_user();
-        });
-    }
-    grid.attach(&login_entry, 1, 1, 1, 1);
-
-    let password_label = make_field_label(&state, "user_password");
-    grid.attach(&password_label, 0, 2, 1, 1);
-    let password_box = gtk4::Box::builder()
-        .orientation(gtk4::Orientation::Horizontal)
-        .spacing(6)
-        .build();
-    let password_entry = gtk4::Entry::builder()
-        .visibility(false)
-        .input_purpose(gtk4::InputPurpose::Password)
-        .hexpand(true)
-        .build();
-    {
-        let st = Rc::clone(&state);
-        password_entry.connect_changed(move |entry| {
-            *st.user_password_val.borrow_mut() = entry.text().to_string();
-            st.validate_user();
-        });
-    }
-    *state.user_password_entry.borrow_mut() = Some(password_entry.clone());
-    password_box.append(&password_entry);
-    let show_button = Button::with_label(t(Lang::Pl, "user_show_password"));
-    {
-        let st = Rc::clone(&state);
-        show_button.connect_clicked(move |btn| {
-            let visible = !st.password_visible.get();
-            st.password_visible.set(visible);
-            if let Some(entry) = st.user_password_entry.borrow().clone() {
-                entry.set_visibility(visible);
-            }
-            if let Some(entry) = st.user_password_repeat_entry.borrow().clone() {
-                entry.set_visibility(visible);
-            }
-            let key = if visible {
-                "user_hide_password"
-            } else {
-                "user_show_password"
-            };
-            btn.set_label(t(st.lang.get(), key));
-        });
-    }
-    *state.show_password_button.borrow_mut() = Some(show_button.clone());
-    password_box.append(&show_button);
-    grid.attach(&password_box, 1, 2, 1, 1);
-
-    let repeat_label = make_field_label(&state, "user_password_repeat");
-    grid.attach(&repeat_label, 0, 3, 1, 1);
-    let repeat_entry = gtk4::Entry::builder()
-        .visibility(false)
-        .input_purpose(gtk4::InputPurpose::Password)
-        .hexpand(true)
-        .build();
-    {
-        let st = Rc::clone(&state);
-        repeat_entry.connect_changed(move |entry| {
-            *st.user_password_repeat_val.borrow_mut() = entry.text().to_string();
-            st.validate_user();
-        });
-    }
-    *state.user_password_repeat_entry.borrow_mut() = Some(repeat_entry.clone());
-    grid.attach(&repeat_entry, 1, 3, 1, 1);
-
-    let separate_check = CheckButton::builder()
-        .label(t(Lang::Pl, "user_separate_root"))
-        .active(false)
-        .halign(gtk4::Align::Start)
-        .build();
-    state
-        .checks
-        .borrow_mut()
-        .push((separate_check.clone(), "user_separate_root"));
-    {
-        let st = Rc::clone(&state);
-        separate_check.connect_toggled(move |btn| {
-            let active = btn.is_active();
-            st.separate_root.set(active);
-            if let Some(entry) = st.root_password_entry.borrow().clone() {
-                entry.set_sensitive(active);
-            }
-            if let Some(label) = st.root_password_label.borrow().clone() {
-                label.set_sensitive(active);
-            }
-            st.validate_user();
-        });
-    }
-    grid.attach(&separate_check, 0, 4, 2, 1);
-
-    let root_label = make_field_label(&state, "user_root_password");
-    root_label.set_sensitive(false);
-    grid.attach(&root_label, 0, 5, 1, 1);
-    *state.root_password_label.borrow_mut() = Some(root_label);
-    let root_entry = gtk4::Entry::builder()
-        .visibility(false)
-        .input_purpose(gtk4::InputPurpose::Password)
-        .hexpand(true)
-        .sensitive(false)
-        .build();
-    {
-        let st = Rc::clone(&state);
-        root_entry.connect_changed(move |entry| {
-            *st.user_root_password_val.borrow_mut() = entry.text().to_string();
-            st.validate_user();
-        });
-    }
-    *state.root_password_entry.borrow_mut() = Some(root_entry.clone());
-    grid.attach(&root_entry, 1, 5, 1, 1);
-
-    let validation_label = Label::builder()
-        .halign(gtk4::Align::Start)
-        .wrap(true)
-        .max_width_chars(85)
-        .build();
-    *state.user_validation_label.borrow_mut() = Some(validation_label.clone());
-    grid.attach(&validation_label, 0, 6, 2, 1);
-    state.validate_user();
-
-    user_box.append(&grid);
-    stack.add_named(&user_box, Some("user"));
 
     // --- ekran: Podsumowanie (zbudowane w go_to z zebranych wyborów) ---
     let summary_box = gtk4::Box::builder()
@@ -4972,6 +3864,8 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .label(t(Lang::Pl, "bootloader_triboot"))
         .halign(gtk4::Align::Start)
         .build();
+    // Pakiet Triboot dostarcza tylko aplikację UEFI dla x86_64.
+    triboot_radio.set_sensitive(!cfg!(target_arch = "aarch64"));
     triboot_radio.set_group(Some(&grub_radio));
     state
         .radios
@@ -5093,7 +3987,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     *state.stack_scroll.borrow_mut() = Some(stack_scroll.clone());
     main_box.append(&stack_scroll);
 
-    // --- pasek postępu (zielony, ułamek (page+1)/liczba stron) ---
+    // --- pasek postępu (ułamek (page+1)/liczba stron) ---
     let progress = gtk4::ProgressBar::builder().build();
     progress.add_css_class("install-progress");
     progress.set_fraction(1.0 / PAGES.len() as f64);
@@ -5109,6 +4003,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .build();
     *state.nav.borrow_mut() = Some(nav.clone());
 
+    nav.add_css_class("navigation");
     let help = Button::with_label(t(Lang::Pl, "help"));
     {
         let st = Rc::clone(&state);
@@ -5168,7 +4063,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
                 // Ekran dysku: modalne potwierdzenie wymazania przed
                 // przejściem dalej (spec 5; powtarzane na Podsumowaniu).
                 st.confirm_erase_then(3);
-            } else if p == 6 {
+            } else if p == 4 {
                 // Podsumowanie → potwierdzenie wymazania i start instalacji.
                 st.confirm_and_install();
             } else if p + 1 < PAGES.len() {
@@ -5298,7 +4193,7 @@ fn print_cli_help() {
            --log <plik>            (domyślnie {LIVE_LOG})\n\
            --triboot-efi <plik>    (domyślnie {TRIBOOT_EFI})\n\
            --reboot                zrestartuj po udanej instalacji\n\
-           --yes                   potwierdź wymazanie prawdziwego dysku\n\
+           --yes                   potwierdź wymazanie dysku lub obrazu\n\
            -h, --help              ta pomoc",
         env!("CARGO_PKG_VERSION")
     );
@@ -5394,9 +4289,9 @@ fn run_cli(args: &[String]) -> i32 {
     let test_mode = std::fs::symlink_metadata(&options.install_to)
         .map(|meta| meta.is_file())
         .unwrap_or(false);
-    if !test_mode && !options.yes {
+    if !options.yes {
         eprintln!(
-            "fe-installer: {} to prawdziwy dysk — podaj --yes, aby potwierdzić wymazanie",
+            "fe-installer: cel {} — podaj --yes, aby potwierdzić wymazanie",
             options.install_to.display()
         );
         return 2;
@@ -5404,12 +4299,12 @@ fn run_cli(args: &[String]) -> i32 {
     let plan = InstallPlan {
         target_disk: options.install_to,
         bootloader: options.bootloader,
-        user: UserPlan {
+        user: Some(UserPlan {
             login: options.login,
             fullname: String::new(),
             password: options.password,
             root_password: options.root_password,
-        },
+        }),
         hostname: options.hostname,
         locale: options.locale,
         keymap: options.keymap,
@@ -5505,6 +4400,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn karta_drm_nie_musi_miec_numeru_zero() {
+        for name in ["card0", "card1", "card12"] {
+            assert!(is_drm_card(name));
+        }
+        for name in ["card", "card0-HDMI-A-1", "renderD128"] {
+            assert!(!is_drm_card(name));
+        }
+    }
+
+    #[test]
     fn rozmiar_lsblk_w_bajtach() {
         assert_eq!(parse_lsblk_size("512G"), Some(512 * 1024 * 1024 * 1024));
         assert_eq!(parse_lsblk_size("4K"), Some(4 * 1024));
@@ -5571,9 +4476,11 @@ mod tests {
     }
 
     #[test]
-    fn login_summary_matches_mode() {
-        assert!(login_summary_text(Lang::Pl, "labwc", LoginMode::Autologin).contains("Autologin"));
-        assert!(login_summary_text(Lang::Pl, "kde", LoginMode::Sddm).contains("SDDM"));
-        assert!(login_summary_text(Lang::Pl, "terminal", LoginMode::Autologin).contains("getty"));
+    fn konto_powstaje_dopiero_po_instalacji() {
+        assert_eq!(
+            PAGES,
+            ["welcome", "network", "disk", "de", "summary", "install"]
+        );
+        assert_eq!(SIDEBAR_PAGES, [1, 2, 3, 4]);
     }
 }

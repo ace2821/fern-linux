@@ -1,0 +1,127 @@
+/* Inter i niebieskie akcenty jak w sesji labwc. */
+window, .background {
+    font-family: "Inter", "DejaVu Sans", sans-serif;
+    font-size: 15px;
+    background-color: #f5f7fb;
+    color: #233047;
+}
+.sidebar {
+    background-color: #172132;
+    padding: 24px 14px;
+    border-radius: 14px;
+}
+.sidebar-logo { background: white; border-radius: 10px; padding: 4px; }
+.sidebar-logo-text { color: #ffffff; font-size: 21px; font-weight: bold; }
+.sidebar-group { color: #364966; font-size: 14px; font-weight: bold; }
+.sidebar .sidebar-group {
+    color: #adbfd9;
+    margin: 24px 12px 6px;
+    font-size: 12px;
+    letter-spacing: 1.4px;
+    text-transform: uppercase;
+}
+.sidebar-separator { background: #39475e; min-height: 1px; margin: 0 12px; }
+button, entry, passwordentry {
+    background: white;
+    border: 1px solid #c8d1df;
+    border-radius: 8px;
+    box-shadow: none;
+    text-shadow: none;
+    color: #25334b;
+    min-height: 28px;
+    padding: 5px 14px;
+}
+button:hover { background: #eff5ff; border-color: #7999ce; }
+button:active { background: #dde9fc; }
+button.suggested-action {
+    background: #245fcc;
+    border-color: #245fcc;
+    color: #ffffff;
+    font-weight: bold;
+}
+button.suggested-action:hover { background: #194ead; border-color: #194ead; }
+button:disabled, entry:disabled, passwordentry:disabled {
+    background: #e9edf4;
+    border-color: #dce2ed;
+    color: #64728a;
+}
+button:focus-visible, checkbutton:focus-visible, entry:focus-within, passwordentry:focus-within {
+    outline: 2px solid #4176d6;
+    outline-offset: 2px;
+}
+.navigation button { min-width: 68px; }
+.navigation button.suggested-action { min-width: 88px; }
+button.sidebar-step {
+    background: transparent;
+    border: none;
+    padding: 7px 12px;
+    font-size: 14px;
+    color: #d3dded;
+    outline-color: #b6d2ff;
+}
+button.sidebar-step-done { color: #ffffff; }
+button.sidebar-step-done:hover { background: #283952; }
+button.sidebar-step-current { background: #30476c; color: white; font-weight: bold; }
+
+.page-title, .welcome-title { color: #162238; font-size: 27px; font-weight: bold; }
+.welcome-title { margin: 6px 0 4px; font-size: 24px; }
+.lang-button { min-width: 80px; min-height: 30px; padding: 4px 8px; }
+.lang-button.suggested-action, .lang-button.suggested-action:hover {
+    background: #e7f0ff;
+    border-color: #326dd5;
+    color: #174ca6;
+}
+.probing {
+    background: white;
+    border: 1px solid #dce3ed;
+    border-radius: 12px;
+    box-shadow: 0 2px 6px rgba(22,34,56,0.04);
+    padding: 16px 20px;
+    margin-top: 10px;
+    font-size: 14px;
+}
+.panel-title { color: #243552; font-weight: bold; font-size: 17px; margin-bottom: 6px; }
+.probe-detail { color: #51617b; }
+.field-label { font-size: 14px; font-weight: bold; }
+.hint-text { font-size: 13px; color: #51617b; }
+label.error-text { color: #ae252a; font-weight: bold; }
+label.connected-label { color: #13744f; font-weight: bold; }
+label.warn-text { color: #8c4907; font-weight: bold; }
+label.note {
+    background: #fff7e6;
+    border: 1px solid #ebcd91;
+    border-radius: 8px;
+    color: #734209;
+    padding: 12px;
+}
+.log-panel {
+    background: #edf1f7;
+    border: 1px solid #dce3ed;
+    border-radius: 8px;
+    margin-top: 10px;
+}
+.log-label { color: #42526b; font-family: "JetBrains Mono", monospace; font-size: 12px; padding: 10px; }
+.de-preview-frame { background: white; border: 1px solid #dce3ed; border-radius: 12px; padding: 6px; }
+checkbutton check, checkbutton radio {
+    background: white;
+    border: 1px solid #788aa7;
+    box-shadow: none;
+}
+checkbutton check:checked, checkbutton radio:checked {
+    background: #245fcc;
+    border-color: #245fcc;
+    color: white;
+}
+checkbutton:disabled { color: #63738a; }
+scrollbar, scrollbar trough { background: transparent; border: none; }
+scrollbar slider { background: #9eacbf; border-radius: 8px; }
+scrollbar slider:hover { background: #60738e; }
+.install-progress text { color: #344969; font-weight: bold; }
+.install-progress trough, .install-progress progress {
+    background: #dce3ee;
+    border: none;
+    border-radius: 8px;
+    min-height: 5px;
+    min-width: 0;
+}
+.install-progress progress { background: #326dd5; min-width: 4px; }
