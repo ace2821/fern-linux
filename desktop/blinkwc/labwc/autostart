@@ -17,5 +17,5 @@ if [ "${ICONS:-on}" != "off" ]; then
 fi
 
 # Panel i dock BlinkWC.
-/home/oliwier/FernLinux/trinit/target/debug/fern-panel &
-/home/oliwier/FernLinux/trinit/target/debug/fern-panel --dock &
+fern-panel &
+fern-panel --dock &

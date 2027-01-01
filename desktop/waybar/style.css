@@ -1,54 +1,166 @@
-/* Fern Linux — dolny pasek jak XFCE/Windows (etap 10): ciemna belka,
-   przycisk Menu po lewej, przyciski okien, tray po prawej. Bez blurów. */
+/* Minimal monochrome Waybar — no pills, no shadows; blue only on button states */
+
 * {
-    font-family: "DejaVu Sans", sans-serif;
-    font-size: 14px;
+  font-family: "Inter", "JetBrainsMono Nerd Font", sans-serif;
+  font-size: 13px;
+  min-height: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  text-shadow: none;
 }
 
 window#waybar {
-    background-color: #14161a;
-    color: #ececf1;
-    border-top: 1px solid #2a2e36;
+  background: transparent;
+  color: #e8e8e8;
 }
 
-#custom-menu {
-    background-color: #2563a8;
-    background-image: url("/usr/share/icons/hicolor/512x512/apps/fern-linux.png");
-    background-repeat: no-repeat;
-    background-position: 8px center;
-    background-size: 20px 20px;
-    color: #ffffff;
-    font-weight: bold;
-    padding: 0 14px 0 36px;
-    margin: 4px 6px 4px 4px;
-    border-radius: 6px;
+.modules-left,
+.modules-center,
+.modules-right {
+  background: transparent;
+  padding: 0 12px;
 }
 
-#custom-menu:hover {
-    background-color: #2f76c4;
+#custom-launcher {
+  padding: 0 6px 0 0;
+  color: #e8e8e8;
+}
+
+#custom-launcher:hover {
+  color: #3b82f6;
+}
+
+/* workspace buttons — blue accent only on active/hover button text */
+#workspaces button {
+  padding: 0 6px;
+  margin: 0;
+  background: transparent;
+  color: #808080;
+  font-weight: 400;
+}
+
+#workspaces button.active {
+  color: #3b82f6;
+  font-weight: 700;
+}
+
+#workspaces button.urgent {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+#workspaces button:hover {
+  color: #60a5fa;
+  background: transparent;
+}
+
+/* open apps in the dock — icons; blue underline = active, dimmed/dashed = minimized */
+#taskbar {
+  padding: 0 0 0 10px;
+  margin: 0;
+  background: transparent;
 }
 
 #taskbar button {
-    padding: 0 8px;
-    margin: 4px 2px;
-    border-radius: 6px;
-    color: #c9ccd4;
+  padding: 2px 5px;
+  margin: 0 1px;
+  min-width: 22px;
+  background: rgba(18, 18, 18, 0.55);
+  border-bottom: 2px solid transparent;
+  opacity: 0.75;
 }
 
 #taskbar button.active {
-    background-color: #2b3038;
-    color: #ffffff;
-    box-shadow: inset 0 -2px 0 #4da3ff;
+  opacity: 1;
+  background: rgba(18, 18, 18, 0.75);
+  border-bottom-color: #3b82f6;
+}
+
+#taskbar button.minimized {
+  opacity: 0.4;
+  border-bottom: 2px dashed #3b82f6;
 }
 
 #taskbar button:hover {
-    background-color: #23262d;
-}
-
-#network, #pulseaudio, #cpu, #memory, #clock {
-    padding: 0 8px;
+  opacity: 1;
+  background: rgba(18, 18, 18, 0.8);
 }
 
 #clock {
-    font-weight: bold;
+  padding: 0 6px;
+  color: #e8e8e8;
+  font-weight: 500;
 }
+
+#clock:hover {
+  color: #3b82f6;
+}
+
+#custom-power {
+  padding: 0 0 0 6px;
+  color: #e8e8e8;
+}
+
+#custom-power:hover {
+  color: #3b82f6;
+}
+
+#custom-media-title {
+  padding: 0 6px 0 4px;
+  color: #d8d8d8;
+  font-weight: 500;
+}
+
+#custom-media-title.idle {
+  color: #6a6a6a;
+  font-weight: 400;
+}
+
+#custom-media-prev,
+#custom-media-play,
+#custom-media-next {
+  padding: 0 5px;
+  color: #cfcfcf;
+}
+
+#custom-media-prev:hover,
+#custom-media-play:hover,
+#custom-media-next:hover {
+  color: #3b82f6;
+}
+
+tooltip {
+  background: #0f0f0f;
+  border: 1px solid #262626;
+  border-radius: 0;
+}
+
+tooltip label {
+  color: #e8e8e8;
+  padding: 3px;
+}
+
+window#waybar.dock .modules-center {
+  background: rgba(15, 16, 19, 0.94);
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 17px;
+  padding: 3px 8px;
+}
+#custom-nemo, #custom-firefox, #custom-foot {
+  min-width: 46px;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 34px 34px;
+  border-radius: 12px;
+}
+#custom-nemo:hover, #custom-firefox:hover, #custom-foot:hover {
+  background-color: #30343b;
+}
+#taskbar { padding: 0; }
+#taskbar button { padding: 4px 7px; border-radius: 10px; }
+#taskbar button.active { background: #282b31; border-bottom-color: #60a5fa; }
+#custom-launcher, #custom-power { font-size: 19px; }
+#custom-nemo { background-image: url("file:///usr/share/icons/Papirus/48x48/apps/nemo.svg"); }
+#custom-firefox { background-image: url("file:///usr/share/icons/Papirus/48x48/apps/firefox.svg"); }
+#custom-foot { background-image: url("file:///usr/share/icons/Papirus/48x48/apps/foot.svg"); }

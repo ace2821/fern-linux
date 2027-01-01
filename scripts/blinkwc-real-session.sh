@@ -4,8 +4,12 @@
 # Użycie: wybierz „BlinkWC" w SDDM. Do testu w istniejącej sesji:
 #   WLR_BACKENDS=wayland WLR_RENDERER=pixman scripts/blinkwc-real-session.sh
 set -euo pipefail
-cd /home/oliwier/FernLinux
+cd "$(dirname "$0")/.."
 
+# Sesja deweloperska korzysta z lokalnej kompilacji, a poza nią z PATH.
+if [ -x "$PWD/trinit/target/debug/fern-panel" ]; then
+    export PATH="$PWD/trinit/target/debug:$PATH"
+fi
 export GTK_THEME=Adwaita-dark
 export XDG_CURRENT_DESKTOP=BlinkWC
 export XDG_SESSION_DESKTOP=BlinkWC

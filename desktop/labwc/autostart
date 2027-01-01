@@ -1,4 +1,8 @@
 #!/bin/sh
-# Autostart sesji labwc: tapeta swaybg + dolny pasek waybar w tle.
-swaybg -i "$HOME/.config/fern/wallpaper.jpg" -m fill &
+# Autostart sesji labwc: tapeta swaybg + Waybar z górnym panelem i dockiem w tle.
+# Fuzzel zapisuje historię w katalogu cache, który na nowym koncie może nie istnieć.
+mkdir -p -- "${XDG_CACHE_HOME:-$HOME/.cache}"
+wallpaper="$HOME/.config/fern/wallpaper.jpg"
+[ -f "$wallpaper" ] || wallpaper=/usr/share/backgrounds/wallhaven-oglrv9.jpg
+swaybg -i "$wallpaper" -m fill &
 waybar &

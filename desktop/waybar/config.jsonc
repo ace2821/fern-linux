@@ -1,34 +1,121 @@
-{
+[
+  {
     "layer": "top",
-    "position": "bottom",
-    "height": 40,
-    "spacing": 4,
-    "modules-left": ["custom/menu", "wlr/taskbar"],
-    "modules-center": [],
-    "modules-right": ["network", "pulseaudio", "cpu", "memory", "clock"],
-    "custom/menu": {
-        "format": "Menu",
-        "tooltip": false,
-        "on-click": "fuzzel",
-        "class": "menu-btn"
+    "position": "top",
+    "height": 34,
+    "spacing": 6,
+    "modules-left": [
+      "custom/launcher",
+      "ext/workspaces"
+    ],
+    "modules-center": [
+      "custom/media-title",
+      "custom/media-prev",
+      "custom/media-play",
+      "custom/media-next"
+    ],
+    "modules-right": [
+      "clock",
+      "custom/power"
+    ],
+    "custom/launcher": {
+      "format": "󰀻",
+      "tooltip": false,
+      "on-click": "fuzzel"
     },
-    "wlr/taskbar": {
-        "icon-size": 24,
-        "icon-theme": "Adwaita",
-        "tooltip-format": "{title}",
-        "on-click": "activate",
-        "on-double-click": "close"
+    "ext/workspaces": {
+      "format": "{name}",
+      "on-click": "activate",
+      "all-outputs": true
+    },
+    "custom/media-title": {
+      "format": "{}",
+      "hide-empty-text": true,
+      "return-type": "json",
+      "exec": "$HOME/.config/waybar/media.sh title",
+      "interval": 2,
+      "max-length": 70,
+      "tooltip": true,
+      "on-click": "playerctl play-pause"
+    },
+    "custom/media-prev": {
+      "format": "{}",
+      "hide-empty-text": true,
+      "return-type": "json",
+      "exec": "$HOME/.config/waybar/media.sh prev",
+      "interval": 2,
+      "on-click": "playerctl previous",
+      "tooltip": false
+    },
+    "custom/media-play": {
+      "format": "{}",
+      "hide-empty-text": true,
+      "return-type": "json",
+      "exec": "$HOME/.config/waybar/media.sh play",
+      "interval": 2,
+      "on-click": "playerctl play-pause",
+      "tooltip": false
+    },
+    "custom/media-next": {
+      "format": "{}",
+      "hide-empty-text": true,
+      "return-type": "json",
+      "exec": "$HOME/.config/waybar/media.sh next",
+      "interval": 2,
+      "on-click": "playerctl next",
+      "tooltip": false
     },
     "clock": {
-        "format": "{:%H:%M}",
-        "tooltip-format": "{:%Y-%m-%d}"
+      "format": "{:%H:%M  %d.%m.%Y}",
+      "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>",
+      "on-click": "mode"
     },
-    "network": {
-        "format-ethernet": "Sieć {ipaddr}",
-        "format-disconnected": "Offline"
-    },
-    "pulseaudio": {
-        "format": "Audio {volume}%",
-        "format-muted": "Audio wyciszony"
+    "custom/power": {
+      "format": "󰐥",
+      "tooltip": false,
+      "on-click": "$HOME/.config/labwc/power.sh"
     }
-}
+  },
+  {
+    "name": "dock",
+    "layer": "top",
+    "position": "bottom",
+    "height": 56,
+    "margin-bottom": 10,
+    "modules-center": [
+      "custom/nemo",
+      "custom/firefox",
+      "custom/foot",
+      "wlr/taskbar"
+    ],
+    "wlr/taskbar": {
+      "format": "{icon}",
+      "icon-size": 32,
+      "icon-theme": [
+        "Papirus-Dark",
+        "Adwaita",
+        "hicolor"
+      ],
+      "tooltip-format": "{title}\n{name} · {state}",
+      "on-click": "activate",
+      "on-click-middle": "close",
+      "on-click-right": "minimize",
+      "all-outputs": true
+    },
+    "custom/nemo": {
+      "format": "⠀",
+      "tooltip": false,
+      "on-click": "nemo"
+    },
+    "custom/firefox": {
+      "format": "⠀",
+      "tooltip": false,
+      "on-click": "firefox"
+    },
+    "custom/foot": {
+      "format": "⠀",
+      "tooltip": false,
+      "on-click": "foot"
+    }
+  }
+]

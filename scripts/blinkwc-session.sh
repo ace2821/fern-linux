@@ -6,6 +6,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Sesja deweloperska korzysta z lokalnej kompilacji, a poza nią z PATH.
+if [ -x "$PWD/trinit/target/debug/fern-panel" ]; then
+    export PATH="$PWD/trinit/target/debug:$PATH"
+fi
 export GTK_THEME=Adwaita-dark
 export XDG_CURRENT_DESKTOP=BlinkWC
 # Nested: labwc jako okno w bieżącej sesji (Wayland), render software.

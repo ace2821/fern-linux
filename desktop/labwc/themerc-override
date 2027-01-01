@@ -1,0 +1,100 @@
+# Monochrome + blue theme for labwc
+# Palette: neutral greys only; blue only on button states
+#          text #e8e8e8, muted #8b93a1, accent #3b82f6 / #60a5fa
+
+# general
+border.width: 1
+
+window.titlebar.padding.width: 8
+window.titlebar.padding.height: 0
+
+# window border
+window.active.border.color: #3a3a3a
+window.inactive.border.color: #262626
+
+# ToggleKeybinds status indicator
+window.active.indicator.toggled-keybind.color: #e8e8e8
+
+# window titlebar background
+window.active.title.bg.color: #141414
+window.inactive.title.bg.color: #0c0c0c
+window.*.title.bg: Solid
+
+# window titlebar text
+window.active.label.text.color: #f4f4f4
+window.inactive.label.text.color: #808080
+window.label.text.justify: center
+
+# window button width and spacing
+window.button.width: 22
+window.button.height: 26
+window.button.spacing: 0
+
+# window button hover overlay
+window.button.hover.bg.color: #00000000
+window.button.hover.bg.corner-radius: 0
+
+# window buttons
+window.active.button.unpressed.image.color: #c8c8c8
+window.inactive.button.unpressed.image.color: #707070
+window.active.button.hover.image.color: #ffffff
+window.active.button.pressed.image.color: #3b82f6
+window.inactive.button.hover.image.color: #e8e8e8
+window.active.button.close.hover.bg.color: #00000000
+window.active.button.close.hover.image.color: #ffffff
+
+# window drop-shadows
+window.active.shadow.size: 0
+window.inactive.shadow.size: 0
+window.active.shadow.color: #00000080
+window.inactive.shadow.color: #00000055
+
+# menu
+menu.overlap.x: 0
+menu.overlap.y: 0
+menu.width.min: 24
+menu.width.max: 260
+menu.border.width: 1
+menu.border.color: #2a2a2a
+menu.items.bg.color: #101010
+menu.items.text.color: #e8e8e8
+menu.items.active.bg.color: #2a2a2a
+menu.items.active.text.color: #ffffff
+menu.items.padding.x: 10
+menu.items.padding.y: 5
+menu.separator.width: 1
+menu.separator.padding.width: 8
+menu.separator.padding.height: 4
+menu.separator.color: #2a2a2a
+menu.title.bg.color: #161616
+menu.title.text.color: #ffffff
+menu.title.text.justify: Left
+
+# on screen display (window switcher / workspace popup)
+osd.bg.color: #101010
+osd.border.color: #2a2a2a
+osd.border.width: 1
+osd.label.text.color: #e8e8e8
+
+osd.window-switcher.style-classic.width: 620
+osd.window-switcher.style-classic.padding: 4
+osd.window-switcher.style-classic.item.padding.x: 10
+osd.window-switcher.style-classic.item.padding.y: 4
+osd.window-switcher.style-classic.item.active.border.width: 2
+osd.window-switcher.style-classic.item.active.border.color: #e8e8e8
+osd.window-switcher.style-classic.item.active.bg.color: #1c1c1c
+
+osd.window-switcher.preview.border.width: 1
+osd.window-switcher.preview.border.color: #e8e8e8,#101010,#e8e8e8
+
+osd.workspace-switcher.boxes.width: 22
+osd.workspace-switcher.boxes.height: 22
+osd.workspace-switcher.boxes.border.width: 2
+
+# snapping overlays
+snapping.overlay.region.bg.color: #e8e8e833
+snapping.overlay.edge.bg.color: #e8e8e84d
+snapping.overlay.region.border.width: 1
+snapping.overlay.edge.border.width: 1
+snapping.overlay.region.border.color: #e8e8e8
+snapping.overlay.edge.border.color: #ffffff

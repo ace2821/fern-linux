@@ -2510,14 +2510,11 @@ fn page_accounts() -> gtk::Widget {
 
 fn page_about() -> gtk::Widget {
     let page = page("Informacje");
-    let logo_path = "/home/oliwier/FernLinux/branding/FernLinux-logo.png";
-    let logo = if std::path::Path::new(logo_path).exists() {
-        let image = gtk::Image::from_file(logo_path);
-        image.set_pixel_size(120);
-        image
-    } else {
-        gtk::Image::from_icon_name("fern")
+    let logo = match branding_dir().map(|dir| dir.join("FernLinux-logo.png")) {
+        Some(file) if file.is_file() => gtk::Image::from_file(file),
+        _ => gtk::Image::from_icon_name("fern-linux"),
     };
+    logo.set_pixel_size(120);
     logo.set_halign(gtk::Align::Start);
     page.append(&logo);
     page.append(&info_row("DE", "BlinkWC 0.1.0"));
@@ -2814,13 +2811,24 @@ fn relative_files(base: &Path) -> Vec<String> {
     out
 }
 
+/// Podgląd w lokalnej kompilacji bez zaszywania ścieżki autora.
+fn branding_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let repo = exe.parent()?.ancestors().nth(3)?;
+    if !repo.join("trinit/Cargo.toml").is_file() {
+        return None;
+    }
+    Some(repo.join("branding"))
+}
+
 /// Pliki tapet: repo branding + obrazy użytkownika + katalog systemowy.
 fn wallpaper_files() -> Vec<PathBuf> {
-    let mut dirs = vec![
-        PathBuf::from("/home/oliwier/FernLinux/branding/tapety"),
-        PathBuf::from("/usr/share/backgrounds"),
-    ];
+    let mut dirs = vec![PathBuf::from("/usr/share/backgrounds")];
+    if let Some(dir) = branding_dir() {
+        dirs.push(dir.join("tapety"));
+    }
     if let Some(home) = std::env::var_os("HOME") {
+        dirs.push(PathBuf::from(&home).join(".config/fern"));
         dirs.push(PathBuf::from(&home).join("Obrazy/Tapety"));
         dirs.push(PathBuf::from(&home).join("Pictures"));
         dirs.push(PathBuf::from(&home).join(".local/share/backgrounds"));
