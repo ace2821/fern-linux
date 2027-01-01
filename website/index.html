@@ -4,208 +4,39 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fern Linux</title>
-  <meta name="description" content="Fern Linux — lekka dystrybucja oparta na Arch Linux z własnym initem Trinit (Rust) zamiast systemd, usługami w formacie TOML i pulpitem labwc. Projekt hobbystyczny.">
+  <meta name="description" content="Lekka dystrybucja oparta na Arch Linux z własnym initem Trinit i pulpitem labwc.">
+  <link rel="alternate" hreflang="pl" href="index.html">
+  <link rel="alternate" hreflang="en" href="en/index.html">
   <link rel="icon" href="assets/logo.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-
-  <a class="skip-link" href="#main-content">Przejdź do treści</a>
-
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="index.html" aria-label="Fern Linux — strona główna">
-        <img src="assets/logo.png" alt="Logo Fern Linux" width="40" height="40">
-        <span>
-          <strong>Fern Linux</strong>
-          <small>Lekki Arch z własnym initem</small>
-        </span>
-      </a>
-      <nav class="main-nav" aria-label="Nawigacja główna">
-        <ul>
-          <li><a href="index.html" aria-current="page">Home</a></li>
-          <li><a href="downloads.html">Downloads</a></li>
-          <li><a href="docs.html">Docs</a></li>
-          <li><a href="github.html">GitHub</a></li>
-        </ul>
-      </nav>
-    </div>
-  </header>
-
-  <main id="main-content">
-
-    <!-- Hero: duży nagłówek + podgląd produktu po prawej. -->
-    <section class="hero" aria-labelledby="hero-title">
-      <div class="wrap hero-grid">
-        <div class="hero-text">
-          <p class="kicker">Arch Linux · własny init · Wayland</p>
-          <h1 id="hero-title">Lekki Arch. Własny init. Pulpit labwc.</h1>
-          <p class="lead">Dystrybucja oparta na Arch Linux, która zastępuje systemd
-          własnym initem <strong>Trinit</strong> napisanym w Rust (PID 1). Usługi
-          opisujemy w czytelnym TOML, a pakiety Archa działają bez przepisywania.
-          Pulpit to szybki kompozytor labwc bez zbędnych efektów.</p>
-          <div class="hero-actions">
-            <a class="btn btn-primary" href="downloads.html">Pobierz / zbuduj</a>
-            <a class="btn btn-outline" href="docs.html">Dokumentacja</a>
-          </div>
-        </div>
-        <div class="hero-preview">
-          <!-- Podgląd produktu. Teraz placeholder: tapeta pulpitu Fern Linux
-               ze znakiem firmowym. Docelowo duży zrzut pulpitu z QEMU (labwc):
-               wystarczy podmienić <img class="hero-shot"> na zrzut ekranu. -->
-          <figure class="product-preview">
-            <img class="hero-shot" src="assets/wallpaper.jpg"
-                 alt="Tapeta pulpitu Fern Linux"
-                 width="1200" height="798">
-            <div class="preview-chip" aria-hidden="true">
-              <img src="assets/preview-product.png" alt="" width="190" height="48">
-            </div>
-          </figure>
-        </div>
-      </div>
-    </section>
-
-    <div class="wrap">
-
-      <section aria-labelledby="ekran">
-        <h2 id="ekran">Fern Linux na ekranie</h2>
-        <p class="section-intro">Prawdziwy wygląd systemu: wynik polecenia
-        <code>fastfetch</code> z danymi komputera oraz lista usług z
-        <code>trictl status</code>.</p>
-        <div class="screens">
-          <figure>
-            <img src="assets/screen-fastfetch.png" loading="lazy" width="1280" height="752"
-                 alt="Zrzut ekranu z wynikiem polecenia fastfetch: logo paproci w ASCII oraz dane systemu, w tym nazwa systemu, jądro i pamięć">
-          </figure>
-          <figure>
-            <img src="assets/screen-trictl.png" loading="lazy" width="1280" height="752"
-                 alt="Zrzut ekranu z wynikiem polecenia trictl status: lista usług Trinita wraz ze stanem, numerem PID i czasem działania">
-          </figure>
-          <!-- Miejsca na kolejne zrzuty z QEMU. Wklej w tej siatce:
-               <figure><img src="assets/screen-XXX.png" width="1280" height="752" alt="..."></figure>
-               albo puste miejsce w gotowym stylu:
-               <figure class="screen-slot" aria-hidden="true"></figure> -->
-        </div>
-      </section>
-
-      <section aria-labelledby="filary">
-        <h2 id="filary">Trzy filary projektu</h2>
-        <p class="section-intro">Fern Linux nie jest „Archem dla początkujących”. To dystrybucja
-        zbudowana wokół własnego oprogramowania startowego — przy zachowaniu pakietów
-        i repozytoriów Archa.</p>
-        <div class="grid">
-          <article class="card">
-            <span class="tag tag--fern">PID 1 · Rust</span>
-            <h3>Trinit</h3>
-            <p>Własny init napisany w Rust. Mały proces PID 1 osobno, menedżer usług
-            <code>trinitd</code> osobno — jeśli menedżer padnie, PID 1 uruchomi go
-            ponownie. Sterowanie odbywa się komendą <code>trictl</code>.</p>
-          </article>
-          <article class="card">
-            <span class="tag tag--toml">Format TOML</span>
-            <h3>Usługi we własnym formacie</h3>
-            <p>Własne usługi piszemy w czytelnym TOML-u. Pliki <code>.service</code>
-            z pakietów Archa Trinit tylko czyta — dzięki temu pakiety działają bez
-            przepisywania, a pliki pacmana zostają nienaruszone.</p>
-          </article>
-          <article class="card">
-            <span class="tag tag--labwc">Wayland</span>
-            <h3>Pulpit labwc</h3>
-            <p>Kompozytor labwc z dolnym paskiem przypominającym GNOME: górna belka,
-            dock na dole i menu aplikacji. Bez blura i ciężkich efektów — pulpit ma
-            być szybki.</p>
-          </article>
-        </div>
-      </section>
-
-      <section aria-labelledby="roznica">
-        <h2 id="roznica">Czym się różni od zwykłego Archa</h2>
-        <p class="section-intro">Najważniejsza różnica: <strong>systemd nie jest
-        procesem PID 1</strong>. Zastępuje go Trinit. Pakiety Archa nadal działają,
-        bo Trinit rozumie ich pliki <code>.service</code> — czyta je, ale nigdy nie
-        modyfikuje. Własne usługi Fern Linux opisujemy w prostszym formacie TOML.
-        Definicje usług parsujemy raz, na starcie, więc ścieżka krytyczna bootu to
-        najdłuższa zależność, a nie suma czasów startu każdej usługi.</p>
-        <div class="feature-list">
-          <article class="feature">
-            <h3>Szybki start systemu</h3>
-            <p>Równoległe uruchamianie usług według zależności, bez ciężkiego
-            runtime i bez pośredniej powłoki dla każdej usługi.</p>
-          </article>
-          <article class="feature">
-            <h3>Pakiety Archa działają dalej</h3>
-            <p>Trinit czyta pliki <code>.service</code> z pakietów Archa, więc nie
-            trzeba przepisywać usług dla NetworkManagera, DBus i innych pakietów.</p>
-          </article>
-          <article class="feature">
-            <h3>Usługi w TOML</h3>
-            <p>Własne usługi to jeden czytelny plik tekstowy. Literówka w nazwie pola
-            kończy się jasnym błędem z nazwą pola — po polsku.</p>
-          </article>
-          <article class="feature">
-            <h3>Lekki pulpit</h3>
-            <p>labwc z dolnym paskiem, bez blura i ciężkich efektów. Pulpit ma
-            wyglądać znajomo i działać szybko, też w QEMU.</p>
-          </article>
-        </div>
-      </section>
-
-      <section aria-labelledby="status">
-        <h2 id="status">Status projektu</h2>
-        <p class="section-intro">Co działa na dziś — opisane rzeczowo, bez lukrowania:</p>
-        <ul class="status-list">
-          <li><span class="dot" aria-hidden="true"></span><span><strong>Trinit jako PID 1</strong> — działa: PID 1, menedżer usług <code>trinitd</code> i <code>trictl</code> sterują usługami; system testujemy w QEMU.</span></li>
-          <li><span class="dot" aria-hidden="true"></span><span><strong>Repozytorium pakietów [fern]</strong> — działa: pakiet <code>trinit</code> publikujemy na GitHub Pages i instaluje się go pacmanem.</span></li>
-          <li><span class="dot" aria-hidden="true"></span><span><strong>ISO live ze źródeł</strong> — działa: obraz budujemy ze źródeł, bootuje z pulpitem labwc i uruchamiamy go w QEMU.</span></li>
-          <li><span class="dot" aria-hidden="true"></span><span><strong>FE Installer</strong> — własny instalator Fern Linux, dostępny w ISO live.</span></li>
-          <li><span class="dot" aria-hidden="true"></span><span><strong>Triboot</strong> — fork bootloadera rozwijany równolegle.</span></li>
-        </ul>
-        <div class="note">
-          <strong>Podejście do testowania</strong>
-          <p>Wszystko testujemy najpierw w maszynie wirtualnej QEMU. Instrukcje
-          budowania i uruchamiania ISO znajdziesz na stronie
-          <a href="downloads.html">Downloads</a>.</p>
-        </div>
-      </section>
-
-      <section aria-labelledby="szybki-start">
-        <h2 id="szybki-start">Szybki start</h2>
-        <ol class="steps">
-          <li>
-            <h3>Dodaj repozytorium [fern] do pacmana</h3>
-            <p>Dzięki temu możesz zainstalować pakiet <code>trinit</code>
-            z naszego repozytorium. Gotową konfigurację znajdziesz na stronie
-            <a href="downloads.html">Downloads</a>.</p>
-          </li>
-          <li>
-            <h3>Zbuduj ISO ze źródeł</h3>
-            <p>Sklonuj źródła i uruchom skrypt budujący ISO. Obraz trafi do
-            katalogu <code>build/vm/</code>. Dokładne polecenia są na stronie
-            <a href="downloads.html">Downloads</a>.</p>
-          </li>
-          <li>
-            <h3>Uruchom w QEMU</h3>
-            <p>Najpierw przetestuj system w maszynie wirtualnej — tak pracujemy
-            nad Fern Linux na co dzień. Potem zajrzyj do <a href="docs.html">Docs</a>,
-            żeby poznać komendy <code>trictl</code> i format usług TOML.</p>
-          </li>
-        </ol>
-      </section>
-
-    </div>
-  </main>
-
-  <footer class="site-footer">
-    <div class="wrap footer-inner">
-      <p class="footer-copy">Fern Linux — projekt hobbystyczny.</p>
-      <nav class="foot-nav" aria-label="Stopka">
-        <a href="index.html">Home</a>
-        <a href="downloads.html">Downloads</a>
-        <a href="docs.html">Docs</a>
-        <a href="github.html">GitHub</a>
-      </nav>
-    </div>
-  </footer>
-
+<a class="skip" href="#main">Przejdź do treści</a>
+<header><div class="wrap bar">
+  <a class="brand" href="index.html"><img src="assets/logo.png" width="47" height="42" alt="">Fern Linux</a>
+  <nav aria-label="Główna"><a href="index.html" aria-current="page">Start</a><a href="downloads.html">Pobierz</a><a href="docs.html">Dokumentacja</a><a href="github.html">Projekt</a></nav>
+  <div class="tools">
+    <div class="languages" role="group" aria-label="Język"><a href="index.html" lang="pl" hreflang="pl" aria-current="true">PL</a><a href="en/index.html" lang="en" hreflang="en">EN</a></div>
+    <a class="gh" href="https://github.com/ace2821/fern-linux">GitHub <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </div>
+</div></header>
+<main id="main">
+<section class="hero"><div class="wrap">
+  <h1>Fern Linux</h1>
+  <p>Lekka dystrybucja oparta na Arch Linux z własnym initem Trinit i pulpitem labwc.</p>
+  <div class="actions"><a class="button" href="downloads.html"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Pobierz ISO</a>
+  <a class="button secondary" href="docs.html"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6C8 3 5 4 2 4v15c3-1 6-1 10 1 4-2 7-2 10-1V4c-3 0-6-1-10 2v14"/></svg>Dokumentacja</a></div>
+</div></section>
+<div class="wrap features"><article><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M6 9l3 3-3 3m6 0h5"/></svg><h2>Trinit</h2><p>Usługi Ferna zapisujesz w TOML. Ich stan sprawdzisz jednym poleceniem w terminalu.</p><a href="docs.html#trinit">Jak działa Trinit <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></article>
+<article><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M2 8h20M12 18v3m-5 0h10"/></svg><h2>Pulpit labwc</h2><p>Waybar u góry, aplikacje w docku na dole. Naciśnij Super, żeby otworzyć wyszukiwarkę Fuzzel.</p><a href="docs.html#labwc">Skróty klawiszowe <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></article>
+<article><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2.7 7v10l9.3 5 9.3-5V7L12 2Zm0 20V12L3 7m9 5 9-5M7.5 4.5l9.3 5"/></svg><h2>Pacman</h2><p>Pakiety pochodzą z repozytoriów Archa. Narzędzia Ferna znajdziesz w osobnym repozytorium.</p><a href="docs.html#repo-fern">Źródła pakietów <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></article></div>
+<section class="band"><div class="wrap split">
+  <a class="shot" href="assets/desktop.png"><img src="assets/desktop.png" width="1280" height="800" loading="lazy" alt="Pulpit Ferna z panelem i dockiem"></a>
+  <div><h2>Pierwsze uruchomienie</h2>
+  <p>Na obrazie z instalatorem wybierasz język, dysk i środowisko. Konto utworzysz już po starcie z dysku. W tym samym oknie możesz wyszukać pakiety i zaktualizować system.</p>
+  <a href="docs.html#fe-installer">Zobacz przebieg instalacji <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></a></div>
+</div></section>
+</main>
+<footer><div class="wrap bar"><strong>Fern Linux</strong><a href="docs.html">Dokumentacja</a><a href="https://github.com/ace2821/fern-linux/issues">Zgłoś błąd <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div></footer>
 </body>
 </html>

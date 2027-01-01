@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation · Fern Linux</title>
+  <meta name="description" content="From choosing an image to your first login.">
+  <link rel="alternate" hreflang="pl" href="../docs.html">
+  <link rel="alternate" hreflang="en" href="../en/docs.html">
+  <link rel="icon" href="../assets/logo.png">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header><div class="wrap bar">
+  <a class="brand" href="index.html"><img src="../assets/logo.png" width="47" height="42" alt="">Fern Linux</a>
+  <nav aria-label="Main"><a href="index.html">Home</a><a href="downloads.html">Download</a><a href="docs.html" aria-current="page">Documentation</a><a href="github.html">Project</a></nav>
+  <div class="tools">
+    <div class="languages" role="group" aria-label="Language"><a href="../docs.html" lang="pl" hreflang="pl">PL</a><a href="../en/docs.html" lang="en" hreflang="en" aria-current="true">EN</a></div>
+    <a class="gh" href="https://github.com/ace2821/fern-linux">GitHub <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+  </div>
+</div></header>
+<main id="main">
+<div class="head"><div class="wrap"><h1>Documentation</h1><p>From choosing an image to your first login.</p></div></div><div class="wrap docs"><aside><nav aria-label="Contents"><a href="#fe-installer">Graphical installation</a><a href="#setup">First login</a><a href="#minimal">Minimal</a><a href="#labwc">labwc shortcuts</a><a href="#trinit">Trinit</a><a href="#trictl">trictl</a><a href="#toml">TOML services</a><a href="#zgodnosc-arch">Arch compatibility</a><a href="#repo-fern">Packages</a><a href="#triboot">Triboot</a></nav></aside><div><section id="fe-installer"><h2>Graphical installation</h2><p>Boot in UEFI mode. For a first test, use QEMU with OVMF, 4 GB of RAM and an empty 20 GB virtual disk.</p>
+<ol><li>Select a language and wait for the hardware checks.</li><li>Connect to a network or continue offline.</li>
+<li>Check the disk name and size. <strong>The installer erases every partition on the selected disk.</strong></li>
+<li>Select a desktop. The image includes labwc.</li><li>Review your choices, select GRUB and confirm installation.</li>
+<li>Once installation finishes, eject the ISO and boot from disk.</li></ol><a class="shot" href="../assets/installer.png"><img src="../assets/installer.png" width="1280" height="800" loading="lazy" alt="FE Installer"></a></section>
+<section id="setup"><h2>First login</h2><p>In Fern Setup, create a user, set a password and choose a login method. You can search for packages by name and update the system. When setup finishes, sign in with the account you just created.</p><a class="shot" href="../assets/setup.png"><img src="../assets/setup.png" width="1280" height="800" loading="lazy" alt="Fern Setup"></a></section>
+<section id="minimal"><h2>Minimal</h2><p>Minimal boots into a local root shell. There is no wizard or automatic partitioning. Check the network connection, disk names and installation tools first.</p><pre><code>nmcli device status
+lsblk -f
+pacstrap -h</code></pre><p>Running <code>pacstrap</code> with the Arch base packages alone does not configure Trinit. See the Fern source for the service files and boot loader configuration.</p><a href="https://github.com/ace2821/fern-linux/tree/master/services/system">System services <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
+<section id="labwc"><h2>labwc shortcuts</h2><table><tbody><tr><th scope="row"><kbd>Super</kbd></th><td>Fuzzel</td></tr><tr><th scope="row"><kbd>Super + E</kbd></th><td>Nemo</td></tr><tr><th scope="row"><kbd>Ctrl + Alt + T</kbd></th><td>Foot</td></tr><tr><th scope="row"><kbd>Super + B</kbd></th><td>Firefox</td></tr><tr><th scope="row"><kbd>Super + L</kbd></th><td>Lock screen</td></tr><tr><th scope="row"><kbd>Alt + Tab</kbd></th><td>Switch windows</td></tr><tr><th scope="row"><kbd>Ctrl + F1 … F5</kbd></th><td>Switch workspace</td></tr></tbody></table></section>
+<section id="trinit"><h2>Trinit</h2><p>The <code>trinit</code> process runs as PID 1. It mounts virtual filesystems and supervises <code>trinitd</code>. The service manager determines startup order and runs independent services in parallel. Boot messages are in English.</p></section>
+<section id="trictl"><h2>trictl</h2><p>The first command lists all services. The second checks NetworkManager. System service logs are in <code>/run/trinit/log</code>.</p><pre><code>trictl status
+trictl status network-manager.service</code></pre><a href="https://github.com/ace2821/fern-linux/blob/master/docs/komendy.md">Command reference <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
+<section id="toml"><h2>TOML services</h2><p>A one-shot service. <code>After</code> sets the startup order and <code>WantedBy</code> adds the service to a target.</p><pre><code>[Unit]
+After = ["dbus.service"]
+
+[Service]
+Type = "oneshot"
+ExecStart = "/usr/bin/true"
+
+[Install]
+WantedBy = ["multi-user.target"]</code></pre></section>
+<section id="zgodnosc-arch"><h2>Arch compatibility</h2><p>Trinit understands a subset of <code>.service</code> directives. Check services that depend on systemd-specific features after installation. Place local TOML overrides in <code>/etc/fern/services/</code>.</p></section>
+<section id="repo-fern"><h2>Packages</h2><p>Search available packages and check the installed version from the console. Fern package recipes live in a separate repository.</p><pre><code>pacman -Ss firefox
+pacman -Q trinit</code></pre><a href="https://github.com/ace2821/fern-linux-pkgs">fern-linux-pkgs <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
+<section id="triboot"><h2>Triboot</h2><p>An experimental alternative to GRUB for x86_64 UEFI systems. Triboot reads entries in <code>loader/entries</code> on the EFI system partition. The kernel and initramfs must also be on that partition.</p><a href="https://github.com/ace2821/triboot">Triboot <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section></div></div>
+</main>
+<footer><div class="wrap bar"><strong>Fern Linux</strong><a href="docs.html">Documentation</a><a href="https://github.com/ace2821/fern-linux/issues">Report an issue <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div></footer>
+</body>
+</html>
