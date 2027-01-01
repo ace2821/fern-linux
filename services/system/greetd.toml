@@ -13,7 +13,9 @@ Type = "simple"
 # getty-tty1). W zainstalowanym systemie /run/archiso nie istnieje i greetd
 # jest normalnym ekranem logowania. Guard w ExecStart, bo trinit 0.1
 # ignoruje Condition*.
-ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; exec /usr/bin/greetd'"
+# Greetd wymaga VT na stdin. Diagnostyka stderr trafia do dziennika,
+# bo inaczej nadpisuje formularz hasła.
+ExecStart = "/bin/bash -c '[ -d /run/archiso ] && exit 0; if grep -qsx login=sddm /var/lib/fern/setup.done && [ -x /usr/bin/sddm ]; then exec /usr/bin/sddm; fi; exec /usr/bin/greetd 2>>/run/trinit/log/greetd.service.log'"
 Tty = "/dev/tty1"
 Restart = "on-failure"
 RestartSec = 1

@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+[ ! -d /run/archiso ] || exit 0
+if plymouth --ping 2>/dev/null; then plymouth quit; fi
+[ ! -f /var/lib/fern/setup.done ] || exit 0
+
+export XDG_RUNTIME_DIR=/run/fern-firstboot
+install -d -m700 "$XDG_RUNTIME_DIR"
+if grep -qsx QEMU /sys/class/dmi/id/sys_vendor; then
+    export WLR_RENDERER="${WLR_RENDERER:-pixman}" GSK_RENDERER=cairo
+fi
+# Indeksy pochodzą z profilu ISO. Wyszukiwanie działa również bez internetu.
+install -d /var/lib/pacman/sync
+for db in core extra; do
+    if [[ ! -s /var/lib/pacman/sync/$db.db && -s /usr/share/fern/$db.db ]]; then
+        cp "/usr/share/fern/$db.db" /var/lib/pacman/sync/
+    fi
+done
+# Wyjście z kreatora bez zapisu nie może uruchomić pustego ekranu logowania.
+until [ -f /var/lib/fern/setup.done ]; do
+    dbus-run-session -- cage -s -- /usr/bin/fern-setup --gui >>/run/trinit/log/firstboot-setup.service.log 2>&1 || sleep 2
+    [ -f /var/lib/fern/setup.done ] || sleep 1
+done

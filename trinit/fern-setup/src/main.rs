@@ -1,7 +1,6 @@
 //! fern-setup: konfiguracja pierwszego bootu po instalacji Fern Linux.
 //!
-//! Uruchamiany po instalacji (docelowo jako usługa oneshot przed greeterem,
-//! z GUI; teraz CLI): tworzy konto użytkownika, konfiguruje logowanie,
+//! Uruchamiany przez usługę oneshot przed ekranem logowania. Kreator tworzy konto użytkownika, konfiguruje logowanie,
 //! instaluje wybrane pakiety, aktualizuje system (migawka Triboot przez
 //! hook `fpkg`) i zapisuje marker ukończenia. Wszystkie kroki są idempotentne.
 
@@ -118,13 +117,23 @@ impl SetupPlan {
     /// Walidacja przed wykonaniem (defense in depth).
     pub fn validate(&self) -> Result<(), String> {
         validate_login(&self.user)?;
+        if self.password.contains(['\n', '\r', '\0'])
+            || self
+                .root_password
+                .as_deref()
+                .is_some_and(|s| s.contains(['\n', '\r', '\0']))
+        {
+            return Err("hasło zawiera niedozwolony znak końca linii lub NUL".to_string());
+        }
         if self.password.is_empty() && !self.dry_run {
             return Err("puste hasło użytkownika".to_string());
         }
         for package in self.packages.iter().chain(self.aur_packages.iter()) {
-            if !package
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '@'))
+            if package.is_empty()
+                || package.starts_with('-')
+                || !package.chars().all(|ch| {
+                    ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+' | '@')
+                })
             {
                 return Err(format!("nieprawidłowa nazwa pakietu: {package:?}"));
             }
@@ -150,8 +159,8 @@ pub fn validate_login(login: &str) -> Result<(), String> {
     if !chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_') {
         return Err(format!("niedozwolone znaki w loginie: {login:?}"));
     }
-    if login == "root" {
-        return Err("login 'root' jest zarezerwowany".to_string());
+    if matches!(login, "root" | "live" | "admin") {
+        return Err(format!("Nazwa {login} jest zarezerwowana."));
     }
     Ok(())
 }
@@ -171,6 +180,9 @@ pub fn session_command(desktop: &str) -> &'static str {
         "plasma" | "kde" => "dbus-run-session /usr/bin/startplasma-wayland",
         "gnome" => "dbus-run-session /usr/bin/gnome-session",
         "xfce" => "dbus-run-session /usr/bin/startxfce4",
+        "hyprland" => "dbus-run-session /usr/bin/Hyprland",
+        "niri" => "dbus-run-session /usr/bin/niri-session",
+        "cinnamon" => "dbus-run-session /usr/bin/cinnamon-session",
         _ => "/usr/bin/trinit --user",
     }
 }
@@ -192,7 +204,7 @@ pub fn sddm_config(plan: &SetupPlan) -> String {
 /// Zawartość `/etc/greetd/config.toml`.
 pub fn greetd_config(plan: &SetupPlan) -> String {
     let mut text = format!(
-        "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"tuigreet --time --cmd \\\"{}\\\"\"\nuser = \"greeter\"\n",
+        "[terminal]\nvt = 1\n\n[default_session]\ncommand = \"tuigreet --time --remember --cmd \\\"{}\\\"\"\nuser = \"greeter\"\n",
         session_command(&plan.desktop)
     );
     if plan.login == LoginChoice::Autologin {
@@ -251,6 +263,9 @@ fn run(plan: &SetupPlan, program: &str, args: &[&str]) -> Result<(), String> {
         .status()
         .map_err(|error| format!("nie udało się uruchomić `{display}`: {error}"))?;
     if !status.success() {
+        if matches!(program, "pacman" | "fpkg") {
+            return Err("Nie udało się zainstalować pakietów. Sprawdź połączenie i nazwy aplikacji. Możesz wrócić i pominąć pobieranie.".into());
+        }
         return Err(format!(
             "`{display}` zakończyło się kodem {:?}",
             status.code()
@@ -309,8 +324,21 @@ fn user_exists(plan: &SetupPlan, user: &str) -> Result<bool, String> {
 /// Tworzy konto (idempotentnie) i ustawia hasła.
 fn create_user(plan: &SetupPlan) -> Result<(), String> {
     if user_exists(plan, &plan.user)? {
-        println!("konto {} już istnieje", plan.user);
+        if !plan.dry_run
+            && !std::fs::read_to_string("/var/lib/fern/setup.pending")
+                .is_ok_and(|name| name == plan.user)
+        {
+            return Err("To konto już istnieje. Wybierz inną nazwę użytkownika.".into());
+        }
     } else {
+        if !plan.dry_run {
+            std::fs::create_dir_all("/var/lib/fern").map_err(|e| e.to_string())?;
+            if Path::new("/var/lib/fern/setup.pending").exists() {
+                return Err(
+                    "Dokończ konfigurację na koncie utworzonym w poprzedniej próbie.".into(),
+                );
+            }
+        }
         run(
             plan,
             "useradd",
@@ -323,6 +351,10 @@ fn create_user(plan: &SetupPlan) -> Result<(), String> {
                 &plan.user,
             ],
         )?;
+        if !plan.dry_run {
+            write_marker(Path::new("/var/lib/fern/setup.pending"), &plan.user)
+                .map_err(|e| e.to_string())?;
+        }
     }
     run_with_input(
         plan,
@@ -346,7 +378,7 @@ fn configure_login(plan: &SetupPlan) -> Result<(), String> {
         return Ok(());
     }
     match plan.login {
-        LoginChoice::Sddm | LoginChoice::Autologin => {
+        LoginChoice::Sddm => {
             let sddm_dir = Path::new(SDDM_CONF)
                 .parent()
                 .ok_or_else(|| "zła ścieżka SDDM".to_string())?;
@@ -354,9 +386,9 @@ fn configure_login(plan: &SetupPlan) -> Result<(), String> {
             std::fs::write(SDDM_CONF, sddm_config(plan)).map_err(|error| error.to_string())?;
             println!("zapisano {SDDM_CONF}");
         }
-        LoginChoice::Greetd => {}
+        LoginChoice::Greetd | LoginChoice::Autologin => {}
     }
-    if plan.login == LoginChoice::Greetd {
+    if plan.login != LoginChoice::Sddm {
         std::fs::write(GREETD_CONF, greetd_config(plan)).map_err(|error| error.to_string())?;
         println!("zapisano {GREETD_CONF}");
     }
@@ -367,6 +399,9 @@ fn configure_login(plan: &SetupPlan) -> Result<(), String> {
 fn install_packages(plan: &SetupPlan) -> Result<(), String> {
     if plan.packages.is_empty() {
         return Ok(());
+    }
+    if !plan.dry_run && !plan.update && !Path::new("/var/lib/pacman/sync/extra.db").is_file() {
+        return Err("Zaznacz aktualizację systemu, aby pobrać bazę pakietów.".into());
     }
     let mut args: Vec<&str> = vec!["-S", "--needed", "--noconfirm"];
     args.extend(plan.packages.iter().map(String::as_str));
@@ -400,8 +435,8 @@ pub fn start_session(plan: &SetupPlan) {
         return;
     }
     let service = match plan.login {
-        LoginChoice::Sddm | LoginChoice::Autologin => "sddm.service",
-        LoginChoice::Greetd => "greetd.service",
+        LoginChoice::Sddm => "sddm.service",
+        LoginChoice::Greetd | LoginChoice::Autologin => "greetd.service",
     };
     // `start` dla pierwszego bootu; `restart`, gdy usługa już działa.
     if let Err(error) = run(plan, "trictl", &["start", service])
@@ -417,20 +452,39 @@ pub fn run_setup(plan: &SetupPlan) -> Result<bool, String> {
         println!("setup już wykonany ({}), pomijam", plan.marker.display());
         return Ok(false);
     }
+    plan.validate()?;
     if !plan.dry_run && libc_geteuid() != 0 {
         return Err("setup wymaga uprawnień roota".to_string());
     }
+    // Nie zostawiaj częściowo skonfigurowanego konta po utracie sieci.
+    if !plan.dry_run
+        && user_exists(plan, &plan.user)?
+        && !std::fs::read_to_string("/var/lib/fern/setup.pending")
+            .is_ok_and(|name| name == plan.user)
+    {
+        return Err("Ta nazwa użytkownika jest już zajęta.".into());
+    }
+    if plan.update || !plan.packages.is_empty() {
+        run(plan, "pacman-key", &["--init"])?;
+        let keyring = if cfg!(target_arch = "aarch64") {
+            "archlinuxarm"
+        } else {
+            "archlinux"
+        };
+        run(plan, "pacman-key", &["--populate", keyring])?;
+    }
+    update_system(plan)?;
+    install_packages(plan)?;
     create_user(plan)?;
     configure_login(plan)?;
-    install_packages(plan)?;
     install_aur(plan)?;
-    update_system(plan)?;
     if plan.dry_run {
         println!("[DRY-RUN] zapis markera {}", plan.marker.display());
         println!("[DRY-RUN] marker:\n{}", marker_content(plan));
         return Ok(true);
     }
     write_marker(&plan.marker, &marker_content(plan)).map_err(|error| error.to_string())?;
+    let _ = std::fs::remove_file("/var/lib/fern/setup.pending");
     println!("setup zakończony: {}", plan.marker.display());
     start_session(plan);
     Ok(true)
@@ -571,9 +625,20 @@ mod tests {
     }
 
     #[test]
+    fn odrzuca_flage_zamiast_pakietu_i_wielowierszowe_haslo() {
+        let mut plan = plan();
+        plan.packages.push("--help".into());
+        assert!(plan.validate().is_err());
+        plan.packages.clear();
+        plan.password = "ok\nroot:inne".into();
+        assert!(plan.validate().is_err());
+    }
+
+    #[test]
     fn waliduje_login_jak_instalator() {
         assert_eq!(validate_login("fern_1"), Ok(()));
         assert!(validate_login("root").is_err());
+        assert!(validate_login("live").is_err());
         assert!(validate_login("Fern").is_err());
         assert!(validate_login("1fern").is_err());
         assert!(validate_login("").is_err());

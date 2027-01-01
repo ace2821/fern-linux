@@ -5,12 +5,12 @@
 
 pkgname=fern-setup
 pkgver=0.1.0
-pkgrel=2
+pkgrel=4
 pkgdesc="Fern Linux first-boot setup: user, login, packages, system update"
-arch=('x86_64')
+arch=('x86_64' 'aarch64')
 url="https://github.com/ace2821/fern-linux-pkgs"
 license=('MIT')
-depends=('pacman' 'shadow' 'util-linux')
+depends=('gtk4' 'pacman' 'shadow' 'util-linux')
 optdepends=('fern-snap: aktualizacja systemu z migawką Triboot'
             'paru: instalacja pakietów AUR'
             'sddm: greeter domyślny')

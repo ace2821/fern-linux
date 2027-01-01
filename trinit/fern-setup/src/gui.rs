@@ -16,7 +16,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use crate::{start_session, LoginChoice, SetupPlan, MARKER_PATH};
+use crate::{LoginChoice, SetupPlan, MARKER_PATH};
 
 /// Maksymalny rozmiar karty kreatora (format 4:3).
 const MAX_CARD_W: i32 = 960;
@@ -39,7 +39,17 @@ pub fn run(self_test: bool) -> gtk::glib::ExitCode {
 
 /// Buduje okno setupu: tapeta na pełny ekran + karta 4:3 pośrodku.
 fn build(app: &gtk::Application, self_test: bool) {
-    let settings = read_settings_map();
+    let mut settings = read_settings_map();
+    settings
+        .entry("theme".into())
+        .or_insert_with(|| "black".into());
+    settings
+        .entry("accent".into())
+        .or_insert_with(|| "#60a5fa".into());
+    let desktop =
+        std::fs::read_to_string("/var/lib/fern/desktop").unwrap_or_else(|_| "labwc".into());
+    let desktop = desktop.trim().to_owned();
+    let terminal = desktop == "terminal";
     let black = theme_black_from(&settings);
     let accent = accent_from(&settings);
     apply_styles(black, &accent);
@@ -126,6 +136,11 @@ fn build(app: &gtk::Application, self_test: bool) {
 
     // Krok 2: logowanie.
     let (login_page, sddm_btn, greetd_btn, autologin_btn) = page_login();
+    if terminal {
+        autologin_btn.set_sensitive(false);
+        sddm_btn.set_visible(false);
+        greetd_btn.set_label(Some("Konsola tekstowa"));
+    }
     stack.add_named(&login_page, Some(STEP_NAMES[1]));
 
     // Krok 3: pakiety (wyszukiwarka pacman/paru + lista wybranych).
@@ -163,7 +178,7 @@ fn build(app: &gtk::Application, self_test: bool) {
     let finish_button = gtk::Button::with_label("Zakończ konfigurację");
     finish_button.add_css_class("suggested-action");
     finish_button.set_visible(false);
-    let desktop_button = gtk::Button::with_label("Przejdź do pulpitu");
+    let desktop_button = gtk::Button::with_label("Rozpocznij sesję");
     desktop_button.add_css_class("suggested-action");
     desktop_button.set_visible(false);
     footer.append(&back_button);
@@ -199,7 +214,6 @@ fn build(app: &gtk::Application, self_test: bool) {
 
     // --- Stan kreatora ---
     let step: Rc<Cell<usize>> = Rc::new(Cell::new(0));
-    let plan_slot: Rc<RefCell<Option<SetupPlan>>> = Rc::new(RefCell::new(None));
 
     // Podsumowanie kroku „Gotowe" (odświeżane przy wejściu na krok).
     let refresh_summary: Rc<dyn Fn()> = {
@@ -229,14 +243,21 @@ fn build(app: &gtk::Application, self_test: bool) {
                 "Konto: {user_text}\n\
                  Logowanie: {}\n\
                  Pakiety z repozytoriów: {}\n\
-                 Pakiety AUR: {}\n\
                  Aktualizacja systemu: {}\n\n\
                  Kliknij „Zakończ konfigurację”, aby zapisać ustawienia.",
-                login_label(&sddm, &greetd, &autologin),
+                if terminal {
+                    "Konsola tekstowa"
+                } else {
+                    login_label(&sddm, &greetd, &autologin)
+                },
                 list_text(&repo.borrow()),
-                list_text(&aur.borrow()),
                 if update.is_active() { "tak" } else { "nie" },
             );
+            let text = if paru_available() {
+                format!("{text}\nAUR: {}", list_text(&aur.borrow()))
+            } else {
+                text
+            };
             summary.set_text(&text);
         })
     };
@@ -307,7 +328,6 @@ fn build(app: &gtk::Application, self_test: bool) {
         let back_button = back_button.clone();
         let desktop_button = desktop_button.clone();
         let window = window.clone();
-        let plan_slot = Rc::clone(&plan_slot);
         let login_entry = login_entry.clone();
         let password_entry = password_entry.clone();
         let repeat_entry = repeat_entry.clone();
@@ -329,7 +349,7 @@ fn build(app: &gtk::Application, self_test: bool) {
                 password: password_entry.text().to_string(),
                 root_password: (!root_password.is_empty()).then(|| root_password.to_string()),
                 login: login_choice(&sddm, &greetd, &autologin),
-                desktop: "labwc".to_string(),
+                desktop: desktop.clone(),
                 packages: repo.borrow().iter().cloned().collect(),
                 aur_packages: aur.borrow().iter().cloned().collect(),
                 update: update.is_active(),
@@ -343,8 +363,7 @@ fn build(app: &gtk::Application, self_test: bool) {
             }
             button.set_sensitive(false);
             back_button.set_sensitive(false);
-            status.set_text("Konfiguruję… to może potrwać (aktualizacja systemu).");
-            *plan_slot.borrow_mut() = Some(plan.clone());
+            status.set_text("Trwa konfiguracja. Nie wyłączaj komputera.");
             let (tx, rx) = mpsc::channel();
             std::thread::spawn(move || {
                 let result = crate::run_setup(&plan);
@@ -357,7 +376,7 @@ fn build(app: &gtk::Application, self_test: bool) {
             let window = window.clone();
             gtk::glib::timeout_add_local(Duration::from_millis(300), move || match rx.try_recv() {
                 Ok(Ok(_)) => {
-                    status.set_text("Gotowe! Możesz przejść do pulpitu.");
+                    status.set_text("Konfiguracja zakończona. Możesz rozpocząć sesję.");
                     button.set_visible(false);
                     back_button.set_sensitive(false);
                     desktop_button.set_visible(true);
@@ -381,14 +400,8 @@ fn build(app: &gtk::Application, self_test: bool) {
         });
     }
     {
-        let plan_slot = Rc::clone(&plan_slot);
         let window = window.clone();
         desktop_button.connect_clicked(move |_| {
-            if let Some(plan) = plan_slot.borrow().clone() {
-                let mut plan = plan;
-                plan.start_session = true;
-                start_session(&plan);
-            }
             window.close();
         });
     }
@@ -459,6 +472,10 @@ fn page_account() -> (
 ) {
     let (page, content) = wizard_page("Konto użytkownika");
     let login = gtk::Entry::new();
+    if let Ok(name) = std::fs::read_to_string("/var/lib/fern/setup.pending") {
+        login.set_text(&name);
+        login.set_editable(false);
+    }
     login.set_placeholder_text(Some("Nazwa użytkownika (małe litery)"));
     append_field(&content, "Nazwa użytkownika", &login.clone().upcast());
     let password = gtk::PasswordEntry::new();
@@ -478,7 +495,7 @@ fn page_account() -> (
         &root_password.clone().upcast(),
     );
     let note = gtk::Label::new(Some(
-        "Hasło roota zostaw puste, jeśli root ma korzystać z konta użytkownika (sudo).",
+        "Pozostaw puste, by zablokować hasło roota. Do administracji użyjesz swojego hasła i sudo.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -496,17 +513,17 @@ fn page_login() -> (
 ) {
     let (page, content) = wizard_page("Sposób logowania");
     let sddm = gtk::CheckButton::with_label("SDDM (graficzny ekran logowania)");
-    let greetd = gtk::CheckButton::with_label("greetd + tuigreet");
-    let autologin = gtk::CheckButton::with_label("Autologin do pulpitu");
+    let greetd = gtk::CheckButton::with_label("Logowanie z hasłem");
+    let autologin = gtk::CheckButton::with_label("Logowanie automatyczne");
     greetd.set_group(Some(&sddm));
     autologin.set_group(Some(&sddm));
-    sddm.set_active(true);
+    sddm.set_visible(Path::new("/usr/bin/sddm").is_file());
+    greetd.set_active(true);
     content.append(&sddm);
     content.append(&greetd);
     content.append(&autologin);
     let note = gtk::Label::new(Some(
-        "SDDM jest domyślny; greetd to sprawdzony fallback, autologin pomija ekran logowania. \
-         Pulpit Fern (labwc) uruchamia się po zalogowaniu niezależnie od wyboru.",
+        "Przy logowaniu automatycznym każdy, kto włączy komputer, uzyska dostęp do Twoich plików.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -520,12 +537,10 @@ fn page_update() -> (gtk::ScrolledWindow, gtk::CheckButton) {
     let (page, content) = wizard_page("Aktualizacja systemu");
     let update =
         gtk::CheckButton::with_label("Zaktualizuj system (migawka Triboot przed aktualizacją)");
-    update.set_active(true);
+    update.set_active(false);
     content.append(&update);
     let note = gtk::Label::new(Some(
-        "Aktualizacja pobiera najnowsze pakiety Archa i kernela. Przed nią hook fpkg \
-         robi migawkę Triboot, więc w razie kłopotów da się wrócić do poprzedniego stanu. \
-         Może potrwać kilka minut — prędzej dalej.",
+        "Aktualizacja wymaga internetu. Możesz pominąć ją teraz i wykonać później poleceniem sudo fpkg -Syu.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -567,8 +582,7 @@ struct PackagesWidgets {
 fn page_packages() -> PackagesWidgets {
     let (page, content) = wizard_page("Pakiety");
     let note = gtk::Label::new(Some(
-        "Szukaj pakietów w repozytoriach Arch (i w AUR, jeśli paru działa bez roota). \
-         Zaznaczone pakiety zainstalują się po zakończeniu konfiguracji.",
+        "Wyszukaj aplikacje i zaznacz je na liście. Pobieranie wymaga internetu. Bez sieci pozostaw listę pustą.",
     ));
     note.set_wrap(true);
     note.set_xalign(0.0);
@@ -579,7 +593,7 @@ fn page_packages() -> PackagesWidgets {
     let search_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let search_entry = gtk::Entry::new();
     search_entry.set_hexpand(true);
-    search_entry.set_placeholder_text(Some("Szukaj pakietów, np. git, firefox, htop"));
+    search_entry.set_placeholder_text(Some("Szukaj w pacmanie, np. vlc, gimp, htop"));
     let search_button = gtk::Button::with_label("Szukaj");
     search_button.add_css_class("suggested-action");
     search_row.append(&search_entry);
@@ -665,6 +679,10 @@ fn page_packages() -> PackagesWidgets {
     aur_selected_heading.set_halign(gtk::Align::Start);
     content.append(&aur_selected_heading);
     content.append(&aur_selected_box);
+    aur_heading.set_visible(paru_ok);
+    aur_scroll.set_visible(paru_ok);
+    aur_selected_box.set_visible(paru_ok);
+    aur_selected_heading.set_visible(paru_ok);
 
     // Odtwarza obie listy wybranych po każdej zmianie zaznaczenia.
     let rebuild_selected: Rc<dyn Fn()> = {
@@ -737,8 +755,9 @@ fn page_packages() -> PackagesWidgets {
                     set_list_placeholder(&aur_results, "Szukam w AUR…");
                 }
                 let (tx, rx) = mpsc::channel();
+                let search_term = query.to_lowercase();
                 std::thread::spawn(move || {
-                    let repo = run_capture("pacman", &["-Ss", &query]);
+                    let repo = run_capture("pacman", &["-Ss", "--", &query]);
                     let aur = if paru_ok {
                         Some(run_capture("paru", &["-Ss", &query]))
                     } else {
@@ -760,7 +779,11 @@ fn page_packages() -> PackagesWidgets {
                             search_button.set_sensitive(true);
                             match repo_result {
                                 Ok(text) => {
-                                    let hits = parse_pacman_ss(&text);
+                                    let mut hits = parse_pacman_ss(&text);
+                                    let query = search_term.clone();
+                                    hits.sort_by_key(|h| {
+                                        (h.name != query, !h.name.starts_with(&query))
+                                    });
                                     let note = "Brak wyników dla frazy w repozytoriach Arch.";
                                     fill_package_results(
                                         &repo_results,
@@ -1149,6 +1172,9 @@ fn run_capture(program: &str, args: &[&str]) -> Result<String, String> {
         .args(args)
         .output()
         .map_err(|error| format!("nie udało się uruchomić {program}: {error}"))?;
+    if output.status.code() == Some(1) && output.stderr.is_empty() {
+        return Ok(String::new());
+    }
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let first = stderr.lines().next().unwrap_or("").trim();
@@ -1206,7 +1232,7 @@ fn login_label(
     match login_choice(sddm, greetd, autologin) {
         // (sddm jest tu tylko dla symetrii z login_choice)
         LoginChoice::Sddm => "SDDM",
-        LoginChoice::Greetd => "greetd + tuigreet",
+        LoginChoice::Greetd => "Logowanie z hasłem",
         LoginChoice::Autologin => "autologin",
     }
 }
@@ -1341,7 +1367,7 @@ fn setup_css(black: bool, accent: &str) -> String {
         trough,
     ) = if black {
         (
-            "#000000", "#ffffff", "#2e2e2e", "#a3a3ab", "#111113", "#4a4a52", "#161618", "#262628",
+            "#17181b", "#f4f4f5", "#38393d", "#a3a3ab", "#111113", "#4a4a52", "#161618", "#262628",
             "#404045", "#262628",
         )
     } else {
@@ -1352,9 +1378,9 @@ fn setup_css(black: bool, accent: &str) -> String {
     };
     format!(
         "
-        window {{ background-color: #000000; }}
+        window {{ font-family: Inter, sans-serif; background-color: #000000; }}
         .wallpaper-bg {{ background-color: #141416; }}
-        .wallpaper-dim {{ background-color: rgba(0, 0, 0, 0.55); }}
+        .wallpaper-dim {{ background-color: rgba(0, 0, 0, 0.50); }}
         .setup-card {{ background-color: {bg}; color: {fg};
                        border: 1px solid {border}; border-radius: 16px; }}
         .setup-title {{ color: {fg}; font-size: 26px; font-weight: 800; }}
@@ -1374,10 +1400,11 @@ fn setup_css(black: bool, accent: &str) -> String {
                                    border-color: {accent}; }}
         entry, passwordentry {{ background-color: {entry_bg}; color: {fg};
                                 border: 1px solid {entry_border}; border-radius: 8px; padding: 6px 8px; }}
+        entry:focus-within, passwordentry:focus-within {{ border-color: {accent}; }}
         checkbutton {{ color: {fg}; }}
         .package-list {{ background-color: transparent; }}
         .setup-progress {{ color: {muted}; font-size: 11px; }}
-        .setup-progress trough {{ background-color: {trough}; min-height: 10px; border-radius: 5px; }}
+        .setup-progress trough {{ background-color: {trough}; min-height: 5px; border-radius: 5px; }}
         .setup-progress progress {{ background-color: {accent}; border-radius: 5px; }}
         separator {{ background-color: {border}; }}
         "
@@ -1412,26 +1439,25 @@ fn resolve_wallpaper(map: &BTreeMap<String, String>) -> Option<PathBuf> {
         }
     }
     candidates.push(config_dir().join("wallpaper.jpg"));
+    candidates.push(PathBuf::from("/usr/share/backgrounds/wallhaven-oglrv9.jpg"));
     candidates.push(PathBuf::from("/usr/share/fern/branding/wallpaper.jpg"));
-    candidates.push(PathBuf::from("branding/tapety/wallhaven-j3515p.jpg"));
-    candidates.push(PathBuf::from("../branding/tapety/wallhaven-j3515p.jpg"));
-    candidates.push(PathBuf::from("../../branding/tapety/wallhaven-j3515p.jpg"));
+    candidates.push(PathBuf::from("branding/tapety/wallhaven-oglrv9.jpg"));
+    candidates.push(PathBuf::from("../branding/tapety/wallhaven-oglrv9.jpg"));
+    candidates.push(PathBuf::from("../../branding/tapety/wallhaven-oglrv9.jpg"));
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for ancestor in dir.ancestors().take(5) {
-                candidates.push(ancestor.join("branding/tapety/wallhaven-j3515p.jpg"));
-                candidates.push(ancestor.join("../branding/tapety/wallhaven-j3515p.jpg"));
+                candidates.push(ancestor.join("branding/tapety/wallhaven-oglrv9.jpg"));
+                candidates.push(ancestor.join("../branding/tapety/wallhaven-oglrv9.jpg"));
             }
         }
     }
     candidates.into_iter().find(|path| path.is_file())
 }
 
-/// Tapeta jako tekstura: małą miniaturę rozciągamy na cały ekran, co daje
-/// efekt rozmycia (GTK nie ma CSS `backdrop-filter`); przyciemnienie robi
-/// warstwa `.wallpaper-dim` nad obrazem.
+/// Tło jest przyciemniane osobną warstwą nad teksturą tapety.
 fn load_wallpaper_texture(path: &Path) -> Option<gtk::gdk::Texture> {
-    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 120, 120, true)
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 1920, 1080, true)
         .or_else(|_| gtk::gdk_pixbuf::Pixbuf::from_file(path))
         .ok()?;
     Some(gtk::gdk::Texture::for_pixbuf(&pixbuf))
