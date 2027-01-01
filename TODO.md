@@ -4,7 +4,40 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
-Stan na dziś: **zadania 1–17, etap 11 i strona WWW (21) zrobione; zadanie 11 (pomiar bootu) i 19 (klik test Calamares) otwarte; etap 12 (FE Installer) w trakcie (zad. 20); Triboot-migawki w trakcie (zad. 22)**.
+## [x] Strona PL/EN i profile ISO — 2027-01-01
+
+Sprawdź przełącznik języków na każdej podstronie, zdjęcie lasu w nagłówku
+i linki w sekcji pobierania. Warianty obrazów i wymagania dla ARM opisuje README.
+W Minimal po starcie ma być konsola, w pełnej wersji okno FE bez tapety.
+Dziennik startowy Trinita powinien być po angielsku. W terminalu sprawdź
+biało-zielone FE w Fastfetch i małe F w pfetch. Opcjonalny Neofetch
+korzysta z oddzielnego pliku z kolorami i takim samym FE jak Fastfetch.
+
+## [x] Pulpit, Plymouth i kreator pierwszego startu — 2027-01-01
+
+W QEMU zainstaluj profil labwc i odłącz ISO. Po pierwszym rozruchu powinna
+pojawić się karta fern-setup. Wyszukaj htop, zaznacz aktualizację i zakończ
+konfigurację. Po zalogowaniu sprawdź dock, Super, Super+E i menu pulpitu.
+Po restarcie ma wystąpić tylko ekran logowania. Wyniki są w [AUDYT.md](AUDYT.md).
+
+**[ ] Przed publikacją** sprawdzić licencję tapety, podpisać
+pakiety, przetestować Wi-Fi i pozostałe profile pulpitów.
+
+## [x] Audyt, poprawki startu i instalacji oraz nowy wygląd Fern — 2026-12-31
+
+Wyniki i otwarte decyzje opisuje [AUDYT.md](AUDYT.md). Przeszło 313 testów
+Rust. W QEMU sprawdzono start ISO w UEFI i BIOS, instalację offline w UEFI,
+logowanie do labwc, Menu, okna i trwałość zapisów po restarcie.
+
+**Jak sprawdzić** — uruchom testowe ISO w QEMU z OVMF i pustym dyskiem,
+zainstaluj labwc z GRUB bez dodatków, odłącz ISO, zaloguj się i otwórz Foot
+z Menu. Szczegóły są w części 4 audytu.
+
+**[ ] Przed wydaniem** uzgodnić podpisy, publikację i aktualizacje pakietów
+Fern oraz ograniczenie dostępu diagnostycznego w live. Test Calamaresa
+z zadania 19 nie opisuje obecnej ścieżki FE. Poniżej historyczne wpisy
+z kolejnych etapów prac.
+
 
 ---
 

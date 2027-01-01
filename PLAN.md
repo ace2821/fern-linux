@@ -1,5 +1,21 @@
 # PLAN.md — etapy Fern Linux od zera do działającego systemu w QEMU
 
+## Aktualizacja z 1 stycznia 2027
+
+Profile pełne i Minimal mają osobne listy pakietów x86_64 oraz AArch64.
+Minimal uruchamia lokalną konsolę do ręcznej instalacji. Celem ARM64
+jest QEMU virt z UEFI i GRUB-em. Warianty ARM używają SquashFS z gzip.
+Opis budowy i uruchomienia znajduje się w README.
+
+Profil labwc wzorowany na konfiguracji właściciela ma górny Waybar
+i osobny dolny dock w tym samym procesie. Skróty opisuje README.
+Instalator graficzny przekazuje wybrany pulpit przez `/var/lib/fern/desktop`.
+Przy pierwszym starcie usługę `firstboot-setup` obsługuje Cage z istniejącym
+`fern-setup`. Konfigurator tworzy konto, ustawia logowanie, instaluje
+wybrane pakiety i opcjonalnie aktualizuje system. Starsze opisy układu
+i zakładania konta przez FE poniżej dotyczą poprzednich etapów.
+
+
 Kolejność jest **obowiązkowa** (ustalona przez właściciela). Nie przeskakujemy
 etapów. Każdy etap kończy się czymś, co da się zobaczyć lub uruchomić.
 
