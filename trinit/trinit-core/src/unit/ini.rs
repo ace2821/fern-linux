@@ -69,7 +69,7 @@ impl IniError {
 
 impl fmt::Display for IniError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "linia {}: {}", self.line, self.message)
+        write!(f, "line {}: {}", self.line, self.message)
     }
 }
 
@@ -85,7 +85,7 @@ pub enum LoadError {
 impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            LoadError::Io(e) => write!(f, "nie udało się wczytać pliku: {e}"),
+            LoadError::Io(e) => write!(f, "cannot load file: {e}"),
             LoadError::Ini(e) => write!(f, "{e}"),
         }
     }
@@ -169,14 +169,11 @@ pub fn parse(text: &str) -> Result<IniFile, IniError> {
         // Nagłówek sekcji: [Nazwa]
         if line.starts_with('[') {
             if !line.ends_with(']') {
-                return Err(IniError::new(
-                    line_no,
-                    "nagłówek sekcji musi kończyć się znakiem `]`",
-                ));
+                return Err(IniError::new(line_no, "section header must end with `]`"));
             }
             let name = line[1..line.len() - 1].trim().to_string();
             if name.is_empty() {
-                return Err(IniError::new(line_no, "nazwa sekcji nie może być pusta"));
+                return Err(IniError::new(line_no, "section name cannot be empty"));
             }
             // Zamykamy poprzednią sekcję.
             if let Some(section) = current.take() {
@@ -195,7 +192,7 @@ pub fn parse(text: &str) -> Result<IniFile, IniError> {
         let Some(eq) = line.find('=') else {
             return Err(IniError::new(
                 line_no,
-                format!("oczekiwano `klucz=wartość`, a jest: `{line}`"),
+                format!("expected `key=value`, got `{line}`"),
             ));
         };
 
@@ -203,24 +200,21 @@ pub fn parse(text: &str) -> Result<IniFile, IniError> {
         let value = line[eq + 1..].trim();
 
         if key.is_empty() {
-            return Err(IniError::new(
-                line_no,
-                "klucz przed znakiem `=` nie może być pusty",
-            ));
+            return Err(IniError::new(line_no, "key before `=` cannot be empty"));
         }
         // Klucze systemd to litery, cyfry, `-` i `_`. Spacja w środku
         // prawie zawsze oznacza literówkę, więc od razu zgłaszamy błąd.
         if key.chars().any(|c| c.is_whitespace()) {
             return Err(IniError::new(
                 line_no,
-                format!("klucz `{key}` nie może zawierać spacji"),
+                format!("key `{key}` cannot contain spaces"),
             ));
         }
 
         let Some(section) = current.as_mut() else {
             return Err(IniError::new(
                 line_no,
-                format!("klucz `{key}` występuje przed pierwszą sekcją, np. przed `[Unit]`"),
+                format!("key `{key}` appears before the first section (e.g. `[Unit]`)"),
             ));
         };
 
@@ -406,21 +400,21 @@ mod tests {
     fn blad_gdy_brak_znaku_rownosci() {
         let err = parse("[Unit]\nDescription\n").unwrap_err();
         assert_eq!(err.line, 2);
-        assert!(err.message.contains("klucz=wartość"), "{}", err.message);
+        assert!(err.message.contains("key=value"), "{}", err.message);
     }
 
     #[test]
     fn blad_gdy_klucz_przed_sekcja() {
         let err = parse("Description=Test\n").unwrap_err();
         assert_eq!(err.line, 1);
-        assert!(err.message.contains("przed pierwszą sekcją"));
+        assert!(err.message.contains("before the first section"));
     }
 
     #[test]
     fn blad_gdy_nazwa_sekcji_pusta() {
         let err = parse("[   ]\n").unwrap_err();
         assert_eq!(err.line, 1);
-        assert!(err.message.contains("nazwa sekcji"));
+        assert!(err.message.contains("section name"));
     }
 
     #[test]

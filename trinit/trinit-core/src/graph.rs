@@ -56,6 +56,8 @@ use crate::unit::service::Unit;
 pub struct Plan {
     /// Fala 0, 1, 2... — każda to lista nazw usług.
     pub waves: Vec<Vec<String>>,
+    /// Krawędzie kolejności po rozcięciu cykli, także dla celów pośrednich.
+    pub predecessors: BTreeMap<String, BTreeSet<String>>,
     /// Cele pośrednie (`basic.target` itd.), które tylko porządkują start.
     /// Nie są uruchamiane — menedżer ich nie dotyka.
     pub anchors: Vec<String>,
@@ -92,7 +94,7 @@ pub enum PlanError {
 impl fmt::Display for PlanError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            PlanError::NoUnits => write!(f, "brak usług do zaplanowania"),
+            PlanError::NoUnits => write!(f, "no services to schedule"),
         }
     }
 }
@@ -178,7 +180,7 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
     }
     for name in duplicates {
         warnings.push(format!(
-            "usługa `{name}` występuje więcej niż raz — używamy pierwszej"
+            "duplicate service `{name}`, using the first definition"
         ));
     }
 
@@ -242,14 +244,14 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
             if nodes.contains(dependency) {
                 if dependency == &unit.name {
                     warnings.push(format!(
-                        "`{}` ma `After=` samo na siebie — pomijam",
+                        "ignoring self-reference in `After=` for `{}`",
                         unit.name
                     ));
                 } else {
                     add_edge(
                         dependency.clone(),
                         unit.name.clone(),
-                        format!("`{}` ma `After={dependency}`", unit.name),
+                        format!("`{}` has `After={dependency}`", unit.name),
                     );
                 }
             } else if !dependency.ends_with(".target") {
@@ -262,14 +264,14 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
             if nodes.contains(dependency) {
                 if dependency == &unit.name {
                     warnings.push(format!(
-                        "`{}` ma `Before=` samo na siebie — pomijam",
+                        "ignoring self-reference in `Before=` for `{}`",
                         unit.name
                     ));
                 } else {
                     add_edge(
                         unit.name.clone(),
                         dependency.clone(),
-                        format!("`{}` ma `Before={dependency}`", unit.name),
+                        format!("`{}` has `Before={dependency}`", unit.name),
                     );
                 }
             } else if !dependency.ends_with(".target") {
@@ -322,7 +324,7 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
             };
             let predecessor = predecessors
                 .get(&stuck)
-                .and_then(|set| set.iter().next().cloned());
+                .and_then(|set| set.iter().find(|name| indegree[*name] > 0).cloned());
 
             match predecessor {
                 Some(predecessor) => {
@@ -339,9 +341,9 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
                     let reason = reasons
                         .get(&(predecessor.clone(), stuck.clone()))
                         .cloned()
-                        .unwrap_or_else(|| format!("zależność `{predecessor}` -> `{stuck}`"));
+                        .unwrap_or_else(|| format!("dependency `{predecessor}` -> `{stuck}`"));
                     warnings.push(format!(
-                        "cykl zależności: pomijam {reason}, żeby usługi mogły wystartować"
+                        "dependency cycle: ignoring {reason} to allow startup"
                     ));
 
                     if indegree.get(&stuck).copied().unwrap_or(0) == 0 {
@@ -399,6 +401,7 @@ pub fn build_plan(units: &[Unit]) -> Result<Plan, PlanError> {
 
     Ok(Plan {
         waves,
+        predecessors,
         anchors: anchors.into_iter().collect(),
         missing: missing.into_iter().collect(),
         warnings,
@@ -507,6 +510,27 @@ mod tests {
     }
 
     #[test]
+    fn cykl_nie_usuniety_kosztem_wykonanego_poprzednika() {
+        let units = vec![
+            unit("a.service", "[Service]\nExecStart=/bin/true\n"),
+            unit(
+                "b.service",
+                "[Unit]\nAfter=a.service c.service\n[Service]\nExecStart=/bin/true\n",
+            ),
+            unit(
+                "c.service",
+                "[Unit]\nAfter=b.service\n[Service]\nExecStart=/bin/true\n",
+            ),
+        ];
+        let plan = build_plan(&units).unwrap();
+        assert_eq!(
+            plan.predecessors["b.service"],
+            BTreeSet::from(["a.service".into()])
+        );
+        assert_eq!(plan.flat(), ["a.service", "b.service", "c.service"]);
+    }
+
+    #[test]
     fn cykl_jest_przerywany_z_ostrzezeniem() {
         // systemd w takiej sytuacji nie pada — loguje cykl i pomija jedną
         // zależność. My robimy tak samo, deterministycznie.
@@ -526,7 +550,7 @@ mod tests {
         assert!(plan
             .warnings
             .iter()
-            .any(|warning| warning.contains("cykl zależności")));
+            .any(|warning| warning.contains("dependency cycle")));
         assert_eq!(plan.waves, vec![vec!["a.service"], vec!["b.service"]]);
     }
 
@@ -542,7 +566,7 @@ mod tests {
         assert!(plan
             .warnings
             .iter()
-            .any(|warning| warning.contains("samo na siebie")));
+            .any(|warning| warning.contains("self-reference")));
     }
 
     #[test]
@@ -596,6 +620,6 @@ mod tests {
         assert!(plan
             .warnings
             .iter()
-            .any(|warning| warning.contains("więcej niż raz")));
+            .any(|warning| warning.contains("duplicate service")));
     }
 }

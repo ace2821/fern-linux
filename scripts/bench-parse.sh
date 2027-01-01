@@ -14,7 +14,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # Build release, bo debug mierzy kompilator, nie nasz kod.
-cargo build --release -q --manifest-path trinit/Cargo.toml -p trinit-parse -p trinit
+cargo build --release --locked -q --manifest-path trinit/Cargo.toml -p trinit-parse -p trinit
 
 if [ "$#" -gt 0 ]; then
     files=("$@")
@@ -35,12 +35,12 @@ measure() {
     local label="$1"; shift
     local samples=()
     # Rozgrzewka: pierwsza próba płaci za cache i leniwe ładowanie stron.
-    "$@" >/dev/null 2>&1 || true
-    "$@" >/dev/null 2>&1 || true
+    "$@" >/dev/null
+    "$@" >/dev/null
     for _ in 1 2 3 4 5 6 7; do
         local start end
         start=$(date +%s%N)
-        "$@" >/dev/null 2>&1 || true
+        "$@" >/dev/null
         end=$(date +%s%N)
         samples+=( $(( (end - start) / 1000 )) )
     done
@@ -59,7 +59,14 @@ measure() {
 }
 
 measure "parse" trinit/target/release/trinit-parse "${files[@]}"
-measure "start trinit" trinit/target/release/trinit
+# Poza PID 1 mierzymy tylko start procesu do kontroli PID.
+# Inny kod wyjścia oznacza błąd testu. Czas bootu mierzymy w QEMU.
+check_pid_guard() {
+    local rc=0
+    trinit/target/release/trinit 2>/dev/null || rc=$?
+    [[ "$rc" == 1 ]]
+}
+measure "kontrola PID" check_pid_guard
 
 # Plan startu (graf + sortowanie) na tych samych plikach.
 if [ "${#files[@]}" -gt 1 ]; then

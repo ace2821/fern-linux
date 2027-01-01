@@ -15,6 +15,8 @@
 //! Etap 5b: typy simple/exec/idle/oneshot/forking/notify/notify-reload/dbus,
 //! `User=`/`Group=`, `Restart=`, watchdog, warunki, BindsTo/OnFailure.
 
+#[path = "../../console.rs"]
+mod console;
 mod control;
 mod manager;
 

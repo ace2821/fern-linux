@@ -130,7 +130,7 @@ fn restart_on_failure_wstaje_po_awarii() {
         count_occurrences(&output, "[RESTART] flaky.service") >= 2,
         "oczekiwano 2 restartów: {output}"
     );
-    assert!(output.contains("[ KONIEC] flaky.service"), "{output}");
+    assert!(output.contains("[ DONE ] flaky.service"), "{output}");
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn limit_restartow_nie_zapetla() {
 
     let (ok, output) = run_manager(&dir);
     assert!(!ok, "exit == 0 dla zawsze padającej usługi: {output}");
-    assert!(output.contains("przekroczono limit restartów"), "{output}");
+    assert!(output.contains("restart limit exceeded"), "{output}");
     // Start początkowy + 5 restartów = 6 uruchomień.
     assert_eq!(
         count_occurrences(&output, "[START ] bad.service"),
@@ -178,7 +178,7 @@ fn oneshot_wykonuje_polecenia_po_kolei() {
     assert!(ok, "exit != 0: {output}");
     let content = fs::read_to_string(&marker).unwrap_or_default();
     assert_eq!(content, "12", "kolejność oneshot: {content}");
-    assert!(output.contains("[ KONIEC] seq.service"), "{output}");
+    assert!(output.contains("[ DONE ] seq.service"), "{output}");
 }
 
 #[test]
@@ -206,7 +206,7 @@ fn forking_czeka_na_pidfile() {
     let (ok, output) = run_manager(&dir);
     assert!(ok, "exit != 0: {output}");
     assert!(output.contains("[ READY ] fork.service"), "{output}");
-    assert!(output.contains("[ KONIEC] fork.service"), "{output}");
+    assert!(output.contains("[ DONE ] fork.service"), "{output}");
 }
 
 #[test]
@@ -219,8 +219,8 @@ fn warunek_niespelniony_pomija_a_asercja_failluje() {
     );
     let (ok, output) = run_manager(&dir);
     assert!(ok, "warunek to pominięcie, nie błąd: {output}");
-    assert!(output.contains("[ POMIN] cond.service"), "{output}");
-    assert!(output.contains("warunek niespełniony"), "{output}");
+    assert!(output.contains("[ SKIP ] cond.service"), "{output}");
+    assert!(output.contains("condition not met"), "{output}");
 
     let dir2 = test_dir("asercja");
     write(
@@ -231,7 +231,7 @@ fn warunek_niespelniony_pomija_a_asercja_failluje() {
     let (ok, output) = run_manager(&dir2);
     assert!(!ok, "asercja powinna failować: {output}");
     assert!(output.contains("[ FAIL ] assert.service"), "{output}");
-    assert!(output.contains("asercja niespełniona"), "{output}");
+    assert!(output.contains("assertion failed"), "{output}");
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn user_root_jako_zwykly_uzytkownik_jest_odrzucany() {
     );
     let (ok, output) = run_manager(&dir);
     assert!(!ok, "User=root bez roota powinien failować: {output}");
-    assert!(output.contains("wymaga roota"), "{output}");
+    assert!(output.contains("requires root"), "{output}");
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn success_exit_status_liczy_jako_sukces() {
     );
     let (ok, output) = run_manager(&dir);
     assert!(ok, "kod 3 z SuccessExitStatus to sukces: {output}");
-    assert!(output.contains("[ KONIEC] code3.service"), "{output}");
+    assert!(output.contains("[ DONE ] code3.service"), "{output}");
 }
 
 #[test]
@@ -314,8 +314,8 @@ fn binds_to_zatrzymuje_zalezna_po_awarii() {
 
     let (ok, output) = run_manager(&dir);
     assert!(!ok, "awaria a.service to fail: {output}");
-    assert!(output.contains("BindsTo a.service padła"), "{output}");
-    assert!(output.contains("[ ZATRZYMANY] b.service"), "{output}");
+    assert!(output.contains("BindsTo a.service failed"), "{output}");
+    assert!(output.contains("[ STOPPED ] b.service"), "{output}");
 }
 
 #[test]
@@ -336,7 +336,7 @@ fn on_failure_startuje_usluge_ratunkowa() {
     let (ok, output) = run_manager_args(&dir, &["--target", "multi-user.target"]);
     assert!(!ok, "bad padła, więc exit != 0: {output}");
     assert!(output.contains("OnFailure ratunkowa.service"), "{output}");
-    assert!(output.contains("[ KONIEC] ratunkowa.service"), "{output}");
+    assert!(output.contains("[ DONE ] ratunkowa.service"), "{output}");
 }
 
 #[test]
@@ -420,8 +420,8 @@ fn sigterm_zatrzymanie_to_zatrzymany_nie_blad() {
     let code = wait_child(&mut child, Duration::from_secs(7));
     let output = fs::read_to_string(&out_file).unwrap_or_default();
     assert_eq!(code, Some(0), "SIGTERM-stop to sukces: {output}");
-    assert!(output.contains("[ ZATRZYMANY] sleeper.service"), "{output}");
-    assert!(output.contains("0 błędów"), "{output}");
+    assert!(output.contains("[ STOPPED ] sleeper.service"), "{output}");
+    assert!(output.contains("0 failed"), "{output}");
 }
 
 #[test]
@@ -476,7 +476,7 @@ fn dbus_bezwbusname_startuje_jak_simple() {
 
 #[test]
 fn prawdziwy_setuid_jako_root() {
-    // Prawdziwa zmiana tożsamości wymaga roota. Biegając jako zwykły
+    // Prawdziwa zmiana tożsamości requires root. Biegając jako zwykły
     // użytkownik test się pomija (odrzucenie bez uprawnień pokrywa
     // user_root_jako_zwykly_uzytkownik_jest_odrzucany). Uruchomienie
     // pakietu pod sudo pokazuje tu realny uid=... (nobody) w logu `id`.

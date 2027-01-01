@@ -164,10 +164,13 @@ def main(argv):
         if not candidates:
             print("brak ISO w build/vm — najpierw scripts/qemu/build-iso.sh", file=sys.stderr)
             return 2
-        iso_path = candidates[-1]
+        iso_path = max(candidates, key=os.path.getmtime)
         install_disk = os.path.join(REPO, "build/vm/install.img")
+        if os.path.islink(install_disk) or (os.path.exists(install_disk) and not os.path.isfile(install_disk)):
+            print(f"Nieprawidłowy plik obrazu: {install_disk}", file=sys.stderr)
+            return 2
         if not os.path.exists(install_disk):
-            with open(install_disk, "wb") as handle:
+            with open(install_disk, "xb") as handle:
                 handle.truncate(20 * 1024 ** 3)
     else:
         iso_path = None
@@ -189,7 +192,7 @@ def main(argv):
 
     if iso_mode:
         boot_args = [
-            "-cdrom", iso_path, "-boot", "order=d",
+            "-machine", "q35", "-cdrom", iso_path, "-boot", "order=d",
             "-drive", f"file={install_disk},if=virtio,format=raw",
         ]
     else:
@@ -207,7 +210,7 @@ def main(argv):
             "-display", "none",
             "-serial", f"unix:{SOCK},server,nowait",
             "-monitor", f"unix:{MONITOR_SOCK},server,nowait",
-            "-vga", "std",
+            "-vga", "virtio" if iso_mode else "std",
             "-nic", "user,model=e1000",
             "-device", "intel-hda", "-device", "hda-duplex",
             "-no-reboot",

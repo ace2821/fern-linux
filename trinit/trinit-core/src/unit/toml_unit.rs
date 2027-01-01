@@ -183,7 +183,7 @@ impl Unit {
         validate_sections_and_keys(text)?;
 
         let raw: RawUnit = toml::from_str(text)
-            .map_err(|error| UnitError::Toml(format!("błąd składni TOML: {error}")))?;
+            .map_err(|error| UnitError::Toml(format!("invalid TOML: {error}")))?;
 
         let ini = into_ini(raw)?;
         let unit = Unit::from_ini(name, &ini);
@@ -191,7 +191,7 @@ impl Unit {
         // Dodatkowa kontrola spójności — walidacja typów jest w `into_ini`.
         if unit.service.exec_start.is_none() {
             return Err(UnitError::Toml(
-                "sekcja [Service] musi mieć niepuste `ExecStart`".to_string(),
+                "[Service] requires a non-empty `ExecStart`".to_string(),
             ));
         }
 
@@ -227,19 +227,19 @@ impl Unit {
 /// Robimy to na poziomie tekstu (TOML → drzewo wartości), bo `serde`
 /// potrafi tylko powiedzieć po angielsku „unknown field”.
 fn validate_sections_and_keys(text: &str) -> Result<(), UnitError> {
-    let value: toml::Value = toml::from_str(text)
-        .map_err(|error| UnitError::Toml(format!("błąd składni TOML: {error}")))?;
+    let value: toml::Value =
+        toml::from_str(text).map_err(|error| UnitError::Toml(format!("invalid TOML: {error}")))?;
 
     let Some(table) = value.as_table() else {
         return Err(UnitError::Toml(
-            "plik musi być tabelą TOML, np. zaczynać się od `[Unit]`".to_string(),
+            "expected a TOML table such as `[Unit]`".to_string(),
         ));
     };
 
     for (section, section_value) in table {
         if !ALLOWED_SECTIONS.contains(&section.as_str()) {
             return Err(UnitError::Toml(format!(
-                "nieznana sekcja [{section}]; dozwolone: {}",
+                "unknown section [{section}], expected one of: {}",
                 ALLOWED_SECTIONS.join(", ")
             )));
         }
@@ -253,7 +253,7 @@ fn validate_sections_and_keys(text: &str) -> Result<(), UnitError> {
 
         let Some(section_table) = section_value.as_table() else {
             return Err(UnitError::Toml(format!(
-                "[{section}] musi być tabelą, np. `[{}]` z kluczami",
+                "[{section}] must be a table, e.g. `[{}]` with keys",
                 section
             )));
         };
@@ -263,7 +263,7 @@ fn validate_sections_and_keys(text: &str) -> Result<(), UnitError> {
                 section == "Unit" && (key.starts_with("Condition") || key.starts_with("Assert"));
             if !allowed.contains(&key.as_str()) && !is_condition_key {
                 return Err(UnitError::Toml(format!(
-                    "nieznany klucz `{key}` w sekcji [{section}]; dozwolone: {}",
+                    "unknown key `{key}` in [{section}], expected one of: {}",
                     allowed.join(", ")
                 )));
             }
@@ -271,9 +271,7 @@ fn validate_sections_and_keys(text: &str) -> Result<(), UnitError> {
     }
 
     if !table.contains_key("Service") {
-        return Err(UnitError::Toml(
-            "brak sekcji [Service] — bez niej nie ma czego uruchomić".to_string(),
-        ));
+        return Err(UnitError::Toml("missing [Service] section".to_string()));
     }
 
     Ok(())
@@ -319,7 +317,7 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     if let Some(service_type) = raw.service.service_type {
         if !ALLOWED_TYPES.contains(&service_type.as_str()) {
             return Err(UnitError::Toml(format!(
-                "nieznany `Type = \"{service_type}\"`; dozwolone: {}",
+                "unknown `Type = \"{service_type}\"`, expected one of: {}",
                 ALLOWED_TYPES.join(", ")
             )));
         }
@@ -328,7 +326,7 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
 
     let Some(exec_start) = raw.service.exec_start.filter(|v| !v.trim().is_empty()) else {
         return Err(UnitError::Toml(
-            "brak pola `ExecStart` w sekcji [Service]".to_string(),
+            "missing `ExecStart` in [Service]".to_string(),
         ));
     };
     push(&mut service_section, "ExecStart", exec_start);
@@ -346,7 +344,7 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     if let Some(restart) = raw.service.restart {
         if !ALLOWED_RESTART.contains(&restart.as_str()) {
             return Err(UnitError::Toml(format!(
-                "nieznany `Restart = \"{restart}\"`; dozwolone: {}",
+                "unknown `Restart = \"{restart}\"`, expected one of: {}",
                 ALLOWED_RESTART.join(", ")
             )));
         }
@@ -360,7 +358,7 @@ fn into_ini(raw: RawUnit) -> Result<IniFile, UnitError> {
     for item in &raw.service.environment {
         if !item.contains('=') {
             return Err(UnitError::Toml(format!(
-                "wpis `Environment` = \"{item}\" nie ma postaci NAZWA=wartość"
+                "invalid `Environment` entry \"{item}\", expected NAME=value"
             )));
         }
         push(&mut service_section, "Environment", quote(item));
@@ -613,7 +611,7 @@ WantedBy = ["multi-user.target"]
             "[Service]\nExecStart = \"/bin/true\"\nEnvironment = [\"BEZROWNA\"]\n",
         )
         .unwrap_err();
-        assert!(error.to_string().contains("NAZWA=wartość"), "{error}");
+        assert!(error.to_string().contains("NAME=value"), "{error}");
     }
 
     #[test]

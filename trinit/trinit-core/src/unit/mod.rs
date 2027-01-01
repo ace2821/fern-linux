@@ -30,7 +30,7 @@ pub enum UnitError {
 impl fmt::Display for UnitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            UnitError::Io(error) => write!(f, "błąd wejścia/wyjścia: {error}"),
+            UnitError::Io(error) => write!(f, "I/O error: {error}"),
             UnitError::Ini(error) => write!(f, "{error}"),
             UnitError::Toml(message) => write!(f, "{message}"),
         }

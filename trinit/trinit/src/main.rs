@@ -49,12 +49,15 @@ enum Event {
     ChildChanged,
 }
 
+#[path = "../../console.rs"]
+mod console;
 fn log_line(text: &str) {
     // Bez panic przy problemach z konsolą: ignorujemy wynik zapisu.
     // Prefiks czasu (od startu PID 1) służy późniejszym pomiarom bootu.
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let elapsed = START.get_or_init(Instant::now).elapsed().as_secs_f64();
     let stdout = std::io::stdout();
+    let text = console::status(text, &stdout);
     let mut handle = stdout.lock();
     let _ = writeln!(handle, "[{elapsed:8.3}s] {text}");
     let _ = handle.flush();
@@ -77,12 +80,12 @@ fn mount(source: &str, target: &str, fstype: &str, flags: nix::mount::MsFlags, d
     // Initramfs mógł już zamontować ten system (wtedy mount daje EBUSY) —
     // traktujemy to jako sukces, nie błąd.
     if already_mounted(target) {
-        log_line(&format!("[  OK  ] mount {target} (już zamontowany)"));
+        log_line(&format!("[  OK  ] mount {target} (already mounted)"));
         return;
     }
     match nix::mount::mount(Some(source), target, Some(fstype), flags, Some(data)) {
         Ok(()) => log_line(&format!("[  OK  ] mount {target} ({fstype})")),
-        Err(error) => log_line(&format!("[ UWAGA] mount {target} nieudany: {error}")),
+        Err(error) => log_line(&format!("[ WARN ] failed to mount {target}: {error}")),
     }
 }
 
@@ -139,7 +142,7 @@ fn create_directories() {
         "/tmp",
     ] {
         if let Err(error) = std::fs::create_dir_all(dir) {
-            log_line(&format!("[ UWAGA] katalog {dir}: {error}"));
+            log_line(&format!("[ WARN ] directory {dir}: {error}"));
         }
     }
     // /run/shm: 1777 jak w tmpfiles (shm_open tworzy tu pliki użytkowników).
@@ -163,7 +166,7 @@ fn set_hostname_from_file() {
     };
     match nix::unistd::sethostname(hostname) {
         Ok(()) => log_line(&format!("[  OK  ] hostname {hostname}")),
-        Err(error) => log_line(&format!("[ UWAGA] hostname {hostname}: {error}")),
+        Err(error) => log_line(&format!("[ WARN ] hostname {hostname}: {error}")),
     }
 }
 
@@ -183,7 +186,7 @@ fn ensure_machine_id() {
         .and_then(|mut file| file.read_exact(&mut bytes))
         .is_ok();
     if !filled {
-        log_line("[ UWAGA] /dev/urandom niedostępny — machine-id z czasu i pid");
+        log_line("[ WARN ] /dev/urandom unavailable, generating machine-id from time and PID");
         let seed = format!(
             "{}-{}-{}",
             std::time::SystemTime::now()
@@ -202,8 +205,8 @@ fn ensure_machine_id() {
         hex.push_str(&format!("{byte:02x}"));
     }
     match std::fs::write(path, format!("{hex}\n")) {
-        Ok(()) => log_line("[  OK  ] /etc/machine-id wygenerowany"),
-        Err(error) => log_line(&format!("[ UWAGA] /etc/machine-id: {error}")),
+        Ok(()) => log_line("[  OK  ] generated /etc/machine-id"),
+        Err(error) => log_line(&format!("[ WARN ] /etc/machine-id: {error}")),
     }
 }
 
@@ -230,13 +233,13 @@ fn spawn_manager() -> Result<u32, String> {
         .env("HOME", "/root");
     match command.spawn() {
         Ok(child) => Ok(child.id()),
-        Err(error) => Err(format!("nie mogę uruchomić {MANAGER_BIN}: {error}")),
+        Err(error) => Err(format!("cannot start {MANAGER_BIN}: {error}")),
     }
 }
 
 fn signal_manager(pid: u32, signal: nix::sys::signal::Signal) -> Result<(), String> {
     let Ok(raw) = i32::try_from(pid) else {
-        return Err(format!("PID menedżera {pid} nie mieści się w i32"));
+        return Err(format!("manager PID {pid} exceeds i32 range"));
     };
     match nix::sys::signal::kill(nix::unistd::Pid::from_raw(raw), signal) {
         Ok(()) => Ok(()),
@@ -255,7 +258,7 @@ fn reap_children(manager_pid: Option<u32>) -> Option<String> {
             Ok(status) => status,
             Err(nix::errno::Errno::ECHILD) => return None,
             Err(error) => {
-                log_line(&format!("[ UWAGA] waitpid: {error}"));
+                log_line(&format!("[ WARN ] waitpid: {error}"));
                 return None;
             }
         };
@@ -266,20 +269,29 @@ fn reap_children(manager_pid: Option<u32>) -> Option<String> {
         };
         let pid_raw = pid.as_raw();
         let description = match status {
-            WaitStatus::Exited(_, code) => format!("kod {code}"),
-            WaitStatus::Signaled(_, signal, _) => format!("sygnał {signal}"),
-            WaitStatus::Stopped(_, signal) => format!("zatrzymany sygnałem {signal}"),
-            WaitStatus::Continued(_) => "kontynuowany".to_string(),
-            WaitStatus::StillAlive => unreachable!("pid() zwrócił Some dla StillAlive"),
-            _ => "nieznany stan".to_string(),
+            WaitStatus::Exited(_, code) => format!("exit code {code}"),
+            WaitStatus::Signaled(_, signal, _) => format!("signal {signal}"),
+            WaitStatus::Stopped(_, signal) => format!("stopped by signal {signal}"),
+            WaitStatus::Continued(_) => "continued".to_string(),
+            WaitStatus::StillAlive => unreachable!("pid() returned Some for StillAlive"),
+            _ => "unknown state".to_string(),
         };
 
         if Some(pid_raw as u32) == manager_pid {
             return Some(description);
         }
-        log_line(&format!(
-            "[ZBIER] {pid_raw}: {description} (osierocony potomek)"
-        ));
+        // Po uruchomieniu greetd stdout PID 1 może nadal wskazywać tty1.
+        // Komunikat o zebraniu potomka nie powinien nadpisywać formularza.
+        let message = format!("[ REAP ] {pid_raw}: {description} (orphaned child)");
+        if let Ok(mut log) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open("/run/trinit/log/trinit.log")
+        {
+            let _ = writeln!(log, "{message}");
+        } else {
+            log_line(&message);
+        }
     }
 }
 
@@ -297,12 +309,15 @@ fn reboot_forever(kind: ShutdownKind) {
         ShutdownKind::PowerOff => (nix::sys::reboot::RebootMode::RB_POWER_OFF, "RB_POWER_OFF"),
         ShutdownKind::Reboot => (nix::sys::reboot::RebootMode::RB_AUTOBOOT, "RB_AUTOBOOT"),
     };
-    log_line(&format!("[STOP  ] wyłączam maszynę (reboot {label})"));
+    log_line(&format!("[STOP  ] shutting down ({label})"));
     let _ = std::io::stdout().flush();
+    // reboot(2) nie zapisuje buforowanych danych. Po zatrzymaniu usług
+    // czekamy na zapis również przy natychmiastowym restarcie i poweroff.
+    nix::unistd::sync();
     match nix::sys::reboot::reboot(mode) {
         Ok(never) => match never {},
         Err(error) => {
-            log_line(&format!("[ FAIL ] reboot({label}) nieudany: {error}"));
+            log_line(&format!("[ FAIL ] reboot({label}) failed: {error}"));
             // Jądro wciąż żyje — parkujemy na zawsze, zamiast wyjść.
             loop {
                 thread::sleep(Duration::from_secs(3600));
@@ -394,7 +409,7 @@ fn ack_vt_switch(arg: i32, runtime: &Path) {
     let _ = std::fs::create_dir_all(runtime.join("fern"));
     let line = match &result {
         Ok(()) => format!("VT_RELDISP({arg}) OK\n"),
-        Err(error) => format!("VT_RELDISP({arg}) BŁĄD: {error}\n"),
+        Err(error) => format!("VT_RELDISP({arg}) failed: {error}\n"),
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
@@ -427,14 +442,14 @@ fn become_session_leader() {
     let rc = unsafe { nix::libc::ioctl(tty.as_raw_fd(), 0x540E_u64, 1_i32) };
     if rc != 0 {
         log_line(&format!(
-            "[ UWAGA] TIOCSCTTY: {}",
+            "[ WARN ] TIOCSCTTY: {}",
             std::io::Error::last_os_error()
         ));
     }
 }
 
 fn user_session(args: &[String]) -> ! {
-    log_line("Trinit --user — sesja użytkownika (etap 8)");
+    log_line("Trinit --user - user session");
     close_inherited_fds();
     become_session_leader();
     let runtime = ensure_runtime_dir();
@@ -518,7 +533,7 @@ fn user_session(args: &[String]) -> ! {
                                 .spawn(move || {
                                     let description = match child.wait() {
                                         Ok(status) => format!("{status}"),
-                                        Err(error) => format!("błąd wait: {error}"),
+                                        Err(error) => format!("wait failed: {error}"),
                                     };
                                     let _ = waiter_tx.send(UserEvent::ManagerExited(description));
                                 });
@@ -527,7 +542,7 @@ fn user_session(args: &[String]) -> ! {
                             attempts += 1;
                             let delay = backoff(attempts);
                             log_line(&format!(
-                                "[ FAIL ] trinitd --user: {error} (ponawiam za {delay:?})"
+                                "[ FAIL ] trinitd --user: {error} (retrying in {delay:?})"
                             ));
                             restart_at = Some(Instant::now() + delay);
                         }
@@ -540,7 +555,7 @@ fn user_session(args: &[String]) -> ! {
                 }
                 shutting_down = true;
                 restart_at = None;
-                log_line("[STOP  ] sesja: sygnał wyłączenia — przekazuję do trinitd --user");
+                log_line("[STOP  ] forwarding shutdown request to trinitd --user");
                 match manager_pid {
                     Some(pid) => {
                         let _ = signal_manager(pid, nix::sys::signal::Signal::SIGTERM);
@@ -554,15 +569,13 @@ fn user_session(args: &[String]) -> ! {
             Some(UserEvent::ManagerExited(description)) => {
                 manager_pid = None;
                 if shutting_down {
-                    log_line(&format!(
-                        "[STOP  ] trinitd --user zakończył pracę ({description})"
-                    ));
+                    log_line(&format!("[STOP  ] trinitd --user exited ({description})"));
                     std::process::exit(0);
                 }
                 attempts += 1;
                 let delay = backoff(attempts);
                 log_line(&format!(
-                    "[ FAIL ] trinitd --user zakończył się ({description}); ponawiam za {delay:?}"
+                    "[ FAIL ] trinitd --user exited ({description}), retrying in {delay:?}"
                 ));
                 restart_at = Some(Instant::now() + delay);
             }
@@ -575,7 +588,11 @@ fn main() {
     if cli_args.iter().any(|arg| arg == "--user") {
         user_session(&cli_args);
     }
-    log_line("Trinit 0.1 — PID 1 (Fern Linux, etap 6)");
+    if std::process::id() != 1 {
+        eprintln!("trinit: system mode requires PID 1");
+        std::process::exit(1);
+    }
+    log_line("Trinit 0.1 - PID 1 (Fern Linux)");
 
     mount_virtual_filesystems();
     create_directories();
@@ -604,14 +621,14 @@ fn main() {
                     }
                 })
             {
-                log_line(&format!("[ UWAGA] wątek sygnałów niedostępny: {error}"));
+                log_line(&format!("[ WARN ] signal thread unavailable: {error}"));
             }
         }
         Err(error) => {
             // Bez obsługi sygnałów PID 1 i tak nie może zginąć od nich
             // (jądro je ignoruje), a reap/self-shutdown tracimy —
             // logujemy i jedziemy dalej tylko z waitpid w pętli terminów.
-            log_line(&format!("[ UWAGA] obsługa sygnałów niedostępna: {error}"));
+            log_line(&format!("[ WARN ] signal handling unavailable: {error}"));
         }
     }
 
@@ -655,7 +672,7 @@ fn main() {
                         Err(message) => {
                             restart_attempt += 1;
                             let delay = backoff(restart_attempt);
-                            log_line(&format!("[ FAIL ] {message} (ponawiam za {delay:?})"));
+                            log_line(&format!("[ FAIL ] {message} (retrying in {delay:?})"));
                             restart_at = Some(Instant::now() + delay);
                         }
                     }
@@ -666,12 +683,12 @@ fn main() {
                     continue;
                 }
                 shutdown = Some(ShutdownKind::PowerOff);
-                log_line("[STOP  ] sygnał wyłączenia (poweroff) — przekazuję do trinitd");
+                log_line("[STOP  ] forwarding poweroff request to trinitd");
                 restart_at = None;
                 match manager_pid {
                     Some(pid) => {
                         if let Err(error) = signal_manager(pid, nix::sys::signal::Signal::SIGTERM) {
-                            log_line(&format!("[ UWAGA] SIGTERM do menedżera: {error}"));
+                            log_line(&format!("[ WARN ] SIGTERM to service manager: {error}"));
                         }
                     }
                     None => reboot_forever(ShutdownKind::PowerOff),
@@ -682,14 +699,14 @@ fn main() {
                     continue;
                 }
                 shutdown = Some(ShutdownKind::Reboot);
-                log_line("[STOP  ] żądanie rebootu — przekazuję do trinitd");
+                log_line("[STOP  ] forwarding reboot request to trinitd");
                 restart_at = None;
                 match manager_pid {
                     Some(pid) => {
                         // Reboot przekazujemy jako SIGUSR2, żeby menedżer
                         // znał właściwy rodzaj wyłączenia (SIGTERM = poweroff).
                         if let Err(error) = signal_manager(pid, nix::sys::signal::Signal::SIGUSR2) {
-                            log_line(&format!("[ UWAGA] SIGUSR2 do menedżera: {error}"));
+                            log_line(&format!("[ WARN ] SIGUSR2 to service manager: {error}"));
                         }
                     }
                     None => reboot_forever(ShutdownKind::Reboot),
@@ -697,16 +714,15 @@ fn main() {
             }
             Some(Event::ChildChanged) => {
                 if let Some(description) = reap_children(manager_pid) {
-                    let was_manager = manager_pid.take();
-                    let _ = was_manager;
+                    manager_pid = None;
                     if let Some(kind) = shutdown {
-                        log_line(&format!("[STOP  ] trinitd zakończył pracę ({description})"));
+                        log_line(&format!("[STOP  ] trinitd exited ({description})"));
                         reboot_forever(kind);
                     }
                     restart_attempt += 1;
                     let delay = backoff(restart_attempt);
                     log_line(&format!(
-                        "[ FAIL ] trinitd zakończył się ({description}); ponawiam za {delay:?}"
+                        "[ FAIL ] trinitd exited ({description}), retrying in {delay:?}"
                     ));
                     restart_at = Some(Instant::now() + delay);
                 }

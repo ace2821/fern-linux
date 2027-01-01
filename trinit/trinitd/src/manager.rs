@@ -17,7 +17,7 @@
 //! - `Condition*` (pomijanie) i `Assert*` (błąd), `BindsTo=` (stop
 //!   zależnych po awarii), `OnFailure=` (start usługi po awarii),
 //! - `ExecStop`/`ExecStopPost` przy zatrzymywaniu,
-//! - logi `[START ]`, `[  OK  ]`, `[ FAIL ]`, `[ POMIN]`, `[ READY ]`,
+//! - logi `[START ]`, `[  OK  ]`, `[ FAIL ]`, `[ SKIP ]`, `[ READY ]`,
 //!   `[RESTART]`, `[ ZATRZYMANY]`, `[ POST ]` + plik na usługę,
 //! - na `SIGTERM`/`SIGINT` zatrzymuje usługi w odwrotnej kolejności
 //!   startu: `SIGTERM`, po 5 s `SIGKILL`.
@@ -38,6 +38,13 @@
 //!   jeszcze istnieje — daemon nie jest naszym dzieckiem, więc nie da
 //!   się na niego czekać przez `waitpid`,
 //! - oczekiwanie na `PIDFile` (maks. 5 s) w wątku startowym usługi.
+
+macro_rules! boot_status {
+    ($($arg:tt)*) => { println!("{}",crate::console::status(&format!($($arg)*), &std::io::stdout())) };
+}
+macro_rules! boot_error {
+    ($($arg:tt)*) => { eprintln!("{}",crate::console::status(&format!($($arg)*), &std::io::stderr())) };
+}
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -91,12 +98,12 @@ pub enum ManagerError {
 impl fmt::Display for ManagerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ManagerError::Load(error) => write!(f, "wczytywanie usług: {error}"),
-            ManagerError::Plan(error) => write!(f, "plan startu: {error}"),
-            ManagerError::Io(error) => write!(f, "błąd wejścia/wyjścia: {error}"),
-            ManagerError::Signals(error) => write!(f, "obsługa sygnałów: {error}"),
+            ManagerError::Load(error) => write!(f, "loading services: {error}"),
+            ManagerError::Plan(error) => write!(f, "startup plan: {error}"),
+            ManagerError::Io(error) => write!(f, "I/O error: {error}"),
+            ManagerError::Signals(error) => write!(f, "signal handling: {error}"),
             ManagerError::NoUnitsForTarget(target) => {
-                write!(f, "żadna usługa nie jest podpięta pod target `{target}`")
+                write!(f, "no services configured for target `{target}`")
             }
         }
     }
@@ -212,13 +219,13 @@ impl ExitOutcome {
 
     fn describe(&self) -> String {
         if let Some(error) = &self.error {
-            format!("błąd oczekiwania: {error}")
+            format!("wait failed: {error}")
         } else if let Some(signal) = self.signal {
-            format!("przerwany sygnałem {signal}")
+            format!("terminated by signal {signal}")
         } else if let Some(code) = self.code {
-            format!("kod {code}")
+            format!("exit code {code}")
         } else {
-            "nieznany wynik".to_string()
+            "unknown status".to_string()
         }
     }
 }
@@ -418,7 +425,7 @@ fn resolve_identity(
             }
         } else {
             let Some(&(uid, gid)) = maps.passwd.get(spec) else {
-                return Err(format!("nie ma użytkownika `{spec}`"));
+                return Err(format!("unknown user `{spec}`"));
             };
             user_name = Some(spec.to_string());
             target_uid = Some(uid);
@@ -432,7 +439,7 @@ fn resolve_identity(
             target_gid = Some(gid);
         } else {
             let Some(&gid) = maps.groups_by_name.get(spec) else {
-                return Err(format!("nie ma grupy `{spec}`"));
+                return Err(format!("unknown group `{spec}`"));
             };
             target_gid = Some(gid);
         }
@@ -446,7 +453,7 @@ fn resolve_identity(
     }
     if euid != 0 {
         return Err(format!(
-            "User=/Group= wymaga roota (meneżder ma uid={euid}, usługa chce uid={uid} gid={gid})"
+            "User=/Group= requires root (manager uid={euid}, requested uid={uid} gid={gid})"
         ));
     }
 
@@ -544,7 +551,7 @@ fn spawn_command(
                     .map_err(|error| {
                         std::io::Error::new(
                             std::io::ErrorKind::PermissionDenied,
-                            format!("zmiana tożsamości nieudana: {error}"),
+                            format!("failed to change identity: {error}"),
                         )
                     })
             });
@@ -558,8 +565,8 @@ fn spawn_command(
         match read_environment_file(&file.path) {
             Ok(pairs) => environment.extend(pairs),
             Err(error) if file.optional => {
-                println!(
-                    "[ UWAGA] {}: opcjonalny plik środowiska {}: {error}",
+                boot_status!(
+                    "[ WARN ] {}: optional environment file {}: {error}",
                     unit.name,
                     file.path.display()
                 );
@@ -614,7 +621,7 @@ fn spawn_command(
             .map_err(|error| {
                 std::io::Error::new(
                     error.kind(),
-                    format!("nie mogę otworzyć konsoli {}: {error}", tty_path.display()),
+                    format!("cannot open console {}: {error}", tty_path.display()),
                 )
             })?;
         process.stdin(Stdio::from(tty_file.try_clone()?));
@@ -686,10 +693,10 @@ enum Signal {
 
 fn signal_process(pid: u32, signal: Signal) -> Result<(), String> {
     if pid == 0 {
-        return Err("brak PID (proces jeszcze nie wystartował)".to_string());
+        return Err("no PID (process has not started yet)".to_string());
     }
     let Ok(pid) = i32::try_from(pid) else {
-        return Err(format!("PID {pid} nie mieści się w i32"));
+        return Err(format!("PID {pid} exceeds i32 range"));
     };
     let signal = match signal {
         Signal::Term => nix::sys::signal::Signal::SIGTERM,
@@ -775,11 +782,34 @@ struct Runner<'a> {
 }
 
 impl<'a> Runner<'a> {
+    fn predecessors_ready(&self, plan: &Plan, name: &str) -> bool {
+        plan.predecessors
+            .get(name)
+            .into_iter()
+            .flatten()
+            .all(|dep| {
+                match self.status_map.get(dep) {
+                    // Wirtualne cele przekazują kolejność między usługami.
+                    None => self.predecessors_ready(plan, dep),
+                    Some(UnitStatus::NotStarted | UnitStatus::PendingRestart) => false,
+                    Some(UnitStatus::Running) => self.running.get(dep).is_some_and(|state| {
+                        state.ready
+                            && !matches!(
+                                self.by_name[dep].service.service_type,
+                                ServiceType::Oneshot
+                            )
+                    }),
+                    // Samo After nie wymaga sukcesu. Requires oceni try_start_unit.
+                    _ => true,
+                }
+            })
+    }
+
     fn start_by_name(&mut self, name: &str, attempts: u32) -> StartVerdict {
         let Some(unit) = self.by_name.get(name).copied() else {
             self.summary.skipped += 1;
-            println!("[ POMIN] {name}: nie ma takiej usługi w katalogu");
-            return StartVerdict::Skipped("nie ma takiej usługi".to_string());
+            boot_status!("[ SKIP ] {name}: service not found in directory");
+            return StartVerdict::Skipped("service not found".to_string());
         };
         match self.try_start_unit(unit, attempts) {
             StartOutcome::Started {
@@ -787,6 +817,7 @@ impl<'a> Runner<'a> {
                 ready,
                 ready_deadline,
             } => {
+                self.unavailable.remove(name);
                 self.summary.started += 1;
                 self.ever_started.insert(name.to_string());
                 self.next_seq += 1;
@@ -818,7 +849,7 @@ impl<'a> Runner<'a> {
             }
             StartOutcome::Skipped(reason) => {
                 self.summary.skipped += 1;
-                println!("[ POMIN] {}: {reason}", unit.name);
+                boot_status!("[ SKIP ] {}: {reason}", unit.name);
                 self.unavailable.insert(name.to_string());
                 self.status_map
                     .insert(name.to_string(), UnitStatus::Skipped);
@@ -826,7 +857,7 @@ impl<'a> Runner<'a> {
             }
             StartOutcome::Failed(reason) => {
                 self.summary.failed += 1;
-                println!("[ FAIL ] {}: {reason}", unit.name);
+                boot_status!("[ FAIL ] {}: {reason}", unit.name);
                 self.unavailable.insert(name.to_string());
                 self.status_map.insert(name.to_string(), UnitStatus::Failed);
                 self.after_terminal_failure(name);
@@ -839,7 +870,15 @@ impl<'a> Runner<'a> {
         let name = unit.name.clone();
 
         if name.ends_with("@.service") {
-            return StartOutcome::Skipped("szablon @.service — potrzebna instancja".to_string());
+            return StartOutcome::Skipped("template @.service requires an instance".to_string());
+        }
+
+        if let Some(missing) = unit
+            .requires
+            .iter()
+            .find(|dep| self.unavailable.contains(*dep))
+        {
+            return StartOutcome::Skipped(format!("Requires={missing} unavailable"));
         }
 
         // BindsTo: zależna usługa bez dostępnej wymaganej nie startuje.
@@ -849,27 +888,27 @@ impl<'a> Runner<'a> {
             .find(|dependency| self.unavailable.contains(*dependency))
         {
             return StartOutcome::Skipped(format!(
-                "BindsTo={missing} niedostępna (padła albo została pominięta)"
+                "BindsTo={missing} unavailable (failed or skipped)"
             ));
         }
 
         // Condition* / Assert*
         let verdict = conditions::evaluate_conditions(&unit.conditions);
         for unknown in &verdict.unknown {
-            println!("[ UWAGA] {name}: nie rozumiem warunku {unknown} — traktuję jako spełniony");
+            boot_status!("[ WARN ] {name}: unknown condition {unknown}, assuming true");
         }
         if !verdict.satisfied {
             let reason = verdict
                 .failed
-                .unwrap_or_else(|| "warunek niespełniony".to_string());
-            return StartOutcome::Skipped(format!("warunek niespełniony: {reason}"));
+                .unwrap_or_else(|| "unspecified condition".to_string());
+            return StartOutcome::Skipped(format!("condition not met: {reason}"));
         }
         if let Some(failed) = conditions::evaluate_asserts(&unit.asserts) {
-            return StartOutcome::Failed(format!("asercja niespełniona: {failed}"));
+            return StartOutcome::Failed(format!("assertion failed: {failed}"));
         }
 
         let Some(command) = unit.service.exec_start.clone() else {
-            return StartOutcome::Skipped("brak ExecStart".to_string());
+            return StartOutcome::Skipped("missing ExecStart".to_string());
         };
 
         match unit.service.service_type {
@@ -880,11 +919,11 @@ impl<'a> Runner<'a> {
             ServiceType::Notify => self.start_simple_like(unit, &command, true),
             ServiceType::Dbus => self.start_dbus(unit, &command),
             ServiceType::Idle => {
-                println!("[ UWAGA] {name}: Type=idle traktowany jak simple (bez kolejki zadań)");
+                boot_status!("[ WARN ] {name}: treating Type=idle as simple (no job queue)");
                 self.start_simple_like(unit, &command, false)
             }
             ServiceType::Other(ref other) => {
-                println!("[ UWAGA] {name}: nieznany Type={other} — traktowany jak simple");
+                boot_status!("[ WARN ] {name}: unknown Type={other}, treating as simple");
                 self.start_simple_like(unit, &command, false)
             }
             _ => self.start_simple_like(unit, &command, false),
@@ -907,8 +946,8 @@ impl<'a> Runner<'a> {
                     path.to_string_lossy().into_owned(),
                 ));
             } else if needs_ready {
-                println!(
-                    "[ UWAGA] {}: nie mogę utworzyć NOTIFY_SOCKET — startuję bez czekania na READY",
+                boot_status!(
+                    "[ WARN ] {}: cannot create NOTIFY_SOCKET, starting without waiting for READY",
                     unit.name
                 );
             }
@@ -917,11 +956,11 @@ impl<'a> Runner<'a> {
         match spawn_command(unit, command, &self.ctx, LogMode::Truncate, &extra_env) {
             Ok(child) => {
                 let pid = child.id();
-                println!("[START ] {} (pid {pid})", unit.name);
+                boot_status!("[START ] {} (pid {pid})", unit.name);
                 if spawn_waiter(&unit.name, child, self.tx.clone()).is_err() {
                     self.stop_notify(&unit.name);
                     let _ = signal_process(pid, Signal::Term);
-                    return StartOutcome::Failed("nie mogę utworzyć wątku oczekiwania".to_string());
+                    return StartOutcome::Failed("cannot start wait thread".to_string());
                 }
                 let ready_deadline = if needs_ready && !extra_env.is_empty() {
                     Some(Instant::now() + NOTIFY_TIMEOUT)
@@ -937,23 +976,26 @@ impl<'a> Runner<'a> {
             Err(error) => {
                 self.stop_notify(&unit.name);
                 if command.ignore_failure {
-                    println!(
-                        "[ UWAGA] {}: nie udało się uruchomić ({error}), ale ExecStart ma `-`",
+                    boot_status!(
+                        "[ WARN ] {}: failed to start ({error}), ignoring due to ExecStart prefix `-`",
                         unit.name
                     );
-                    StartOutcome::Skipped("ExecStart z `-`: błąd zignorowany".to_string())
+                    StartOutcome::Skipped("ExecStart prefix `-`: error ignored".to_string())
                 } else {
-                    StartOutcome::Failed(format!("nie mogę uruchomić: {error}"))
+                    StartOutcome::Failed(format!("failed to start: {error}"))
                 }
             }
         }
     }
 
     fn start_dbus(&mut self, unit: &Unit, command: &ExecCommand) -> StartOutcome {
-        println!(
-            "[ UWAGA] {}: Type=dbus — czekam na nazwę {} w busie (przez busctl)",
+        boot_status!(
+            "[ WARN ] {}: Type=dbus, waiting for bus name {} via busctl",
             unit.name,
-            unit.service.bus_name.as_deref().unwrap_or("(brak BusName)")
+            unit.service
+                .bus_name
+                .as_deref()
+                .unwrap_or("(missing BusName)")
         );
         let outcome = self.start_simple_like(unit, command, false);
         match outcome {
@@ -979,7 +1021,7 @@ impl<'a> Runner<'a> {
 
     fn start_oneshot(&mut self, unit: &Unit, attempts: u32) -> StartOutcome {
         let _ = attempts;
-        println!("[START ] {} (oneshot)", unit.name);
+        boot_status!("[START ] {} (oneshot)", unit.name);
         let unit_owned = unit.clone();
         let ctx = self.ctx.clone();
         let tx = self.tx.clone();
@@ -1020,7 +1062,7 @@ impl<'a> Runner<'a> {
                 outcome: final_outcome,
             });
         }) {
-            return StartOutcome::Failed(format!("nie mogę utworzyć wątku oneshot: {error}"));
+            return StartOutcome::Failed(format!("cannot start oneshot thread: {error}"));
         }
         StartOutcome::Started {
             pid: 0,
@@ -1033,7 +1075,7 @@ impl<'a> Runner<'a> {
         match spawn_command(unit, command, &self.ctx, LogMode::Truncate, &[]) {
             Ok(mut child) => {
                 let pid = child.id();
-                println!("[START ] {} (pid {pid}, forking)", unit.name);
+                boot_status!("[START ] {} (pid {pid}, forking)", unit.name);
                 let unit_owned = unit.clone();
                 let command_owned = command.clone();
                 let tx = self.tx.clone();
@@ -1052,7 +1094,7 @@ impl<'a> Runner<'a> {
                                 outcome: ExitOutcome {
                                     code: None,
                                     signal: None,
-                                    error: Some("brak PIDFile".to_string()),
+                                    error: Some("missing PIDFile".to_string()),
                                 },
                             });
                             return;
@@ -1084,7 +1126,7 @@ impl<'a> Runner<'a> {
                                         code: None,
                                         signal: None,
                                         error: Some(format!(
-                                            "proces-rodzic wyszedł, ale nie pojawił się PIDFile {}",
+                                            "parent exited without creating PIDFile {}",
                                             pid_file.display()
                                         )),
                                     },
@@ -1094,9 +1136,7 @@ impl<'a> Runner<'a> {
                     })
                 {
                     let _ = signal_process(pid, Signal::Term);
-                    return StartOutcome::Failed(format!(
-                        "nie mogę utworzyć wątku forking: {error}"
-                    ));
+                    return StartOutcome::Failed(format!("cannot start forking thread: {error}"));
                 }
                 let _ = attempts;
                 StartOutcome::Started {
@@ -1107,9 +1147,9 @@ impl<'a> Runner<'a> {
             }
             Err(error) => {
                 if command.ignore_failure {
-                    StartOutcome::Skipped("ExecStart z `-`: błąd zignorowany".to_string())
+                    StartOutcome::Skipped("ExecStart prefix `-`: error ignored".to_string())
                 } else {
-                    StartOutcome::Failed(format!("nie mogę uruchomić: {error}"))
+                    StartOutcome::Failed(format!("failed to start: {error}"))
                 }
             }
         }
@@ -1126,7 +1166,7 @@ impl<'a> Runner<'a> {
         let socket = match UnixDatagram::bind(&path) {
             Ok(socket) => socket,
             Err(error) => {
-                println!("[ UWAGA] {unit_name}: NOTIFY_SOCKET: {error}");
+                boot_status!("[ WARN ] {unit_name}: NOTIFY_SOCKET: {error}");
                 return None;
             }
         };
@@ -1166,7 +1206,7 @@ impl<'a> Runner<'a> {
                 let _ = std::fs::remove_file(&thread_path);
             })
         {
-            println!("[ UWAGA] {unit_name}: nie mogę utworzyć wątku NOTIFY_SOCKET: {error}");
+            boot_status!("[ WARN ] {unit_name}: cannot start NOTIFY_SOCKET thread: {error}");
             let _ = std::fs::remove_file(&path);
             return None;
         }
@@ -1207,8 +1247,8 @@ impl<'a> Runner<'a> {
         if self.shutdown_kind.is_none() {
             self.shutdown_kind = Some(kind);
         }
-        println!(
-            "[STOP  ] sygnał — zatrzymuję {} usług (odwrotna kolejność)",
+        boot_status!(
+            "[STOP  ] stopping services in reverse order (count: {})",
             self.running.len()
         );
 
@@ -1226,7 +1266,7 @@ impl<'a> Runner<'a> {
             let pid = self.running.get(name).map(|state| state.pid).unwrap_or(0);
             if pid > 0 {
                 if let Err(error) = signal_process(pid, Signal::Term) {
-                    eprintln!("[ UWAGA] {name}: nie mogę wysłać SIGTERM: {error}");
+                    boot_error!("[ WARN ] {name}: cannot send SIGTERM: {error}");
                 }
             }
             self.spawn_exec_stop(name);
@@ -1246,7 +1286,7 @@ impl<'a> Runner<'a> {
         let cancelled = self.pending_restart.len();
         self.pending_restart.clear();
         if cancelled > 0 {
-            println!("[ UWAGA] anulowano restartów: {cancelled}");
+            boot_status!("[ WARN ] cancelled restarts: {cancelled}");
         }
         self.stop_deadline = Some(Instant::now() + STOP_GRACE);
     }
@@ -1320,17 +1360,17 @@ impl<'a> Runner<'a> {
             if unit.service.notify_reload && state.pid > 0 {
                 match signal_process(state.pid, Signal::User1) {
                     Ok(()) => {
-                        println!("[RELOAD] {name}: wysłano SIGUSR1");
+                        boot_status!("[RELOAD] {name}: sent SIGUSR1");
                         reloaded += 1;
                     }
                     Err(error) => {
-                        eprintln!("[ UWAGA] {name}: nie mogę wysłać SIGUSR1: {error}");
+                        boot_error!("[ WARN ] {name}: cannot send SIGUSR1: {error}");
                     }
                 }
             }
         }
         if reloaded == 0 {
-            println!("[ UWAGA] brak uruchomionych usług notify-reload do przeładowania");
+            boot_status!("[ WARN ] no running notify-reload services to reload");
         }
         reloaded
     }
@@ -1339,7 +1379,7 @@ impl<'a> Runner<'a> {
 
     fn on_exited(&mut self, name: &str, outcome: ExitOutcome) {
         let Some(state) = self.running.remove(name) else {
-            println!("[ UWAGA] {name}: późne zakończenie po rozliczeniu — ignoruję");
+            boot_status!("[ WARN ] {name}: ignoring late exit event");
             return;
         };
         self.stop_notify(name);
@@ -1366,7 +1406,7 @@ impl<'a> Runner<'a> {
             );
             self.status_map
                 .insert(name.to_string(), UnitStatus::PendingRestart);
-            println!("[RESTART] {name} (ręczny, próba {attempts}/{MAX_RESTARTS})");
+            boot_status!("[RESTART] {name} (manual, attempt {attempts}/{MAX_RESTARTS})");
             return;
         }
 
@@ -1374,7 +1414,7 @@ impl<'a> Runner<'a> {
             self.summary.stopped += 1;
             self.status_map
                 .insert(name.to_string(), UnitStatus::Stopped);
-            println!("[ ZATRZYMANY] {name}: {}", outcome.describe());
+            boot_status!("[ STOPPED ] {name}: {}", outcome.describe());
             self.schedule_posts(name, unit);
             return;
         }
@@ -1386,7 +1426,7 @@ impl<'a> Runner<'a> {
         let is_oneshot = matches!(unit.service.service_type, ServiceType::Oneshot);
 
         if success && is_oneshot && unit.service.remain_after_exit {
-            println!("[ KONIEC] {name}: kod 0 (pozostaje aktywna)");
+            boot_status!("[ DONE ] {name}: exit code 0 (remains active)");
             self.status_map
                 .insert(name.to_string(), UnitStatus::ActiveExited);
             self.remained.push(name.to_string());
@@ -1407,8 +1447,8 @@ impl<'a> Runner<'a> {
             );
             self.status_map
                 .insert(name.to_string(), UnitStatus::PendingRestart);
-            println!(
-                "[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}) po {}: {}",
+            boot_status!(
+                "[RESTART] {name} (attempt {attempts}/{MAX_RESTARTS}) after {}: {}",
                 format_duration(unit.service.restart_sec),
                 outcome.describe()
             );
@@ -1418,23 +1458,23 @@ impl<'a> Runner<'a> {
         if success {
             self.status_map
                 .insert(name.to_string(), UnitStatus::Inactive);
-            println!("[ KONIEC] {name}: {}", outcome.describe());
+            boot_status!("[ DONE ] {name}: {}", outcome.describe());
         } else {
             self.summary.failed += 1;
             self.status_map.insert(name.to_string(), UnitStatus::Failed);
             self.unavailable.insert(name.to_string());
             if is_restart_outcome(&unit.service, outcome.code, outcome.signal, success) {
-                println!(
-                    "[ FAIL ] {name}: {} (przekroczono limit restartów: {MAX_RESTARTS})",
+                boot_status!(
+                    "[ FAIL ] {name}: {} (restart limit exceeded: {MAX_RESTARTS})",
                     outcome.describe()
                 );
             } else if premature {
-                println!(
-                    "[ FAIL ] {name}: {} (zakończyła się przed gotowością: READY/nazwa w busie)",
+                boot_status!(
+                    "[ FAIL ] {name}: {} (exited before READY or bus name registration)",
                     outcome.describe()
                 );
             } else {
-                println!("[ FAIL ] {name}: {}", outcome.describe());
+                boot_status!("[ FAIL ] {name}: {}", outcome.describe());
             }
             self.schedule_posts(name, unit);
             self.after_terminal_failure(name);
@@ -1445,7 +1485,7 @@ impl<'a> Runner<'a> {
 
     fn on_daemon_gone(&mut self, name: &str) {
         let Some(state) = self.running.remove(name) else {
-            println!("[ UWAGA] {name}: daemon zniknął po rozliczeniu — ignoruję");
+            boot_status!("[ WARN ] {name}: ignoring late daemon exit");
             return;
         };
         self.stop_notify(name);
@@ -1456,7 +1496,7 @@ impl<'a> Runner<'a> {
             self.summary.stopped += 1;
             self.status_map
                 .insert(name.to_string(), UnitStatus::Stopped);
-            println!("[ ZATRZYMANY] {name}: daemon zatrzymany");
+            boot_status!("[ STOPPED ] {name}: daemon stopped");
             self.schedule_posts(name, unit);
             return;
         }
@@ -1472,12 +1512,14 @@ impl<'a> Runner<'a> {
             );
             self.status_map
                 .insert(name.to_string(), UnitStatus::PendingRestart);
-            println!("[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}): daemon zniknął");
+            boot_status!(
+                "[RESTART] {name} (attempt {attempts}/{MAX_RESTARTS}): daemon disappeared"
+            );
             return;
         }
         self.status_map
             .insert(name.to_string(), UnitStatus::Inactive);
-        println!("[ KONIEC] {name}: daemon zakończył działanie (kod nieznany)");
+        boot_status!("[ DONE ] {name}: daemon exited (unknown status)");
         self.schedule_posts(name, unit);
     }
 
@@ -1488,7 +1530,7 @@ impl<'a> Runner<'a> {
         self.stop_notify(name);
         if state.pid > 0 {
             if let Err(error) = signal_process(state.pid, Signal::Term) {
-                eprintln!("[ UWAGA] {name}: nie mogę wysłać SIGTERM: {error}");
+                boot_error!("[ WARN ] {name}: cannot send SIGTERM: {error}");
             }
         }
         let Some(unit) = self.by_name.get(name).copied() else {
@@ -1506,13 +1548,13 @@ impl<'a> Runner<'a> {
             );
             self.status_map
                 .insert(name.to_string(), UnitStatus::PendingRestart);
-            println!("[RESTART] {name} (próba {attempts}/{MAX_RESTARTS}): {reason}");
+            boot_status!("[RESTART] {name} (attempt {attempts}/{MAX_RESTARTS}): {reason}");
             return;
         }
         self.summary.failed += 1;
         self.status_map.insert(name.to_string(), UnitStatus::Failed);
         self.unavailable.insert(name.to_string());
-        println!("[ FAIL ] {name}: {reason}");
+        boot_status!("[ FAIL ] {name}: {reason}");
         self.schedule_posts(name, unit);
         self.after_terminal_failure(name);
     }
@@ -1523,16 +1565,16 @@ impl<'a> Runner<'a> {
         let dependents = self.bind_dependents.get(name).cloned().unwrap_or_default();
         for dependent in dependents {
             if self.pending_restart.remove(&dependent).is_some() {
-                println!("[ UWAGA] {dependent}: anulowano restart (BindsTo {name} padła)");
+                boot_status!("[ WARN ] {dependent}: restart cancelled (BindsTo {name} failed)");
                 self.unavailable.insert(dependent.clone());
             }
             if let Some(state) = self.running.get_mut(&dependent) {
                 state.stopped_by_us = true;
                 let pid = state.pid;
-                println!("[STOP  ] {dependent}: BindsTo {name} padła — zatrzymuję");
+                boot_status!("[STOP  ] {dependent}: BindsTo {name} failed, stopping");
                 if pid > 0 {
                     if let Err(error) = signal_process(pid, Signal::Term) {
-                        eprintln!("[ UWAGA] {dependent}: SIGTERM: {error}");
+                        boot_error!("[ WARN ] {dependent}: SIGTERM: {error}");
                     }
                 }
             }
@@ -1551,10 +1593,10 @@ impl<'a> Runner<'a> {
                 continue;
             }
             if self.by_name.contains_key(&target) && !target.ends_with("@.service") {
-                println!("[ UWAGA] {name} padła — startuję OnFailure {target}");
+                boot_status!("[ WARN ] {name} failed, starting OnFailure {target}");
                 self.start_by_name(&target, 0);
             } else {
-                println!("[ UWAGA] {name}: OnFailure={target} niedostępna — pomijam");
+                boot_status!("[ WARN ] {name}: OnFailure={target} unavailable, skipping");
             }
         }
     }
@@ -1762,9 +1804,9 @@ impl<'a> Runner<'a> {
                 state.stop_kill_at = None;
             }
             if pid > 0 {
-                println!("[STOP  ] {name}: po grace SIGKILL");
+                boot_status!("[STOP  ] {name}: grace period expired, sending SIGKILL");
                 if let Err(error) = signal_process(pid, Signal::Kill) {
-                    eprintln!("[ UWAGA] {name}: SIGKILL: {error}");
+                    boot_error!("[ WARN ] {name}: SIGKILL: {error}");
                 }
             }
         }
@@ -1778,7 +1820,7 @@ impl<'a> Runner<'a> {
         for (name, attempts) in due_restarts {
             self.pending_restart.remove(&name);
             if self.stopping {
-                println!("[ UWAGA] {name}: pomijam restart (zatrzymywanie)");
+                boot_status!("[ WARN ] {name}: skipping restart during shutdown");
                 continue;
             }
             self.start_by_name(&name, attempts);
@@ -1799,7 +1841,7 @@ impl<'a> Runner<'a> {
         for name in due_ready {
             self.force_failure(
                 &name,
-                "timeout oczekiwania na gotowość (READY/nazwa w busie)",
+                "timed out waiting for READY or bus name registration",
             );
         }
 
@@ -1815,13 +1857,13 @@ impl<'a> Runner<'a> {
             .map(|(name, _)| name.clone())
             .collect();
         for name in due_watchdog {
-            self.force_failure(&name, "timeout watchdog (brak WATCHDOG=1)");
+            self.force_failure(&name, "watchdog timeout (missing WATCHDOG=1)");
         }
     }
 
     fn kill_all_after_grace(&mut self) {
-        println!(
-            "[STOP  ] po {} s usługi nie wyszły — SIGKILL",
+        boot_status!(
+            "[STOP  ] services still running after {} s, sending SIGKILL",
             STOP_GRACE.as_secs()
         );
         // Zbieramy PID-y, żeby nie trzymać pożyczek.
@@ -1833,7 +1875,7 @@ impl<'a> Runner<'a> {
         for (name, pid) in targets {
             if pid > 0 {
                 if let Err(error) = signal_process(pid, Signal::Kill) {
-                    eprintln!("[ UWAGA] {name}: nie mogę wysłać SIGKILL: {error}");
+                    boot_error!("[ WARN ] {name}: cannot send SIGKILL: {error}");
                 }
             }
         }
@@ -1899,8 +1941,8 @@ fn spawn_dbus_monitor(name: String, bus_name: String, tx: mpsc::Sender<Event>) {
                         }
                     }
                     Err(error) => {
-                        println!(
-                            "[ UWAGA] {name}: busctl niedostępny ({error}) — uznaję za gotową"
+                        boot_status!(
+                            "[ WARN ] {name}: busctl unavailable ({error}), assuming ready"
                         );
                         let _ = tx.send(Event::Ready { name });
                         return;
@@ -1917,8 +1959,8 @@ fn run_command_blocking(unit: &Unit, command: &ExecCommand, ctx: &SpawnCtx) {
         Ok(mut child) => {
             let outcome = ExitOutcome::from_wait(child.wait());
             if !outcome.is_success_for(unit) && !command.ignore_failure {
-                println!(
-                    "[ UWAGA] {}: {} zakończyło się: {}",
+                boot_status!(
+                    "[ WARN ] {}: {} exited: {}",
                     unit.name,
                     command.as_line(),
                     outcome.describe()
@@ -1926,8 +1968,8 @@ fn run_command_blocking(unit: &Unit, command: &ExecCommand, ctx: &SpawnCtx) {
             }
         }
         Err(error) => {
-            println!(
-                "[ UWAGA] {}: nie mogę uruchomić {}: {error}",
+            boot_status!(
+                "[ WARN ] {}: cannot start {}: {error}",
                 unit.name,
                 command.as_line()
             );
@@ -1975,14 +2017,14 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
     std::fs::create_dir_all(&log_dir)?;
 
     match &options.target {
-        Some(target) => println!(
-            "trinitd 0.1 — target {target}: {} usług, {} fal, logi: {}",
+        Some(target) => boot_status!(
+            "trinitd 0.1 - target {target}: services: {}, startup groups: {}, logs: {}",
             plan.unit_count(),
             plan.waves.len(),
             log_dir.display()
         ),
-        None => println!(
-            "trinitd 0.1 — {} usług, {} fal, logi: {}",
+        None => boot_status!(
+            "trinitd 0.1 - services: {}, startup groups: {}, logs: {}",
             plan.unit_count(),
             plan.waves.len(),
             log_dir.display()
@@ -2059,12 +2101,12 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
         let euid = nix::unistd::Uid::effective().as_raw();
         match crate::control::spawn_server(&path, tx.clone(), euid) {
             Ok(()) => {
-                println!("Gniazdo sterowania: {}", path.display());
+                boot_status!("Control socket: {}", path.display());
                 Some(path)
             }
             Err(error) => {
-                println!(
-                    "[ UWAGA] nie mogę utworzyć gniazda sterowania {}: {error} — działam bez niego",
+                boot_status!(
+                    "[ WARN ] cannot create control socket {}: {error}, continuing without it",
                     path.display()
                 );
                 None
@@ -2095,23 +2137,33 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
         stop_deadline: None,
     };
 
-    // Start fal. W obrębie fali nie ma kolejności — lecimy równolegle.
-    let waves = plan.waves.clone();
-    for wave in &waves {
-        for name in wave {
-            runner.start_by_name(name, 0);
-        }
-    }
-    runner.summary.started_ms = started_at.elapsed().as_millis();
-    println!(
-        "[  OK  ] plan wykonany: {} uruchomionych, {} pominiętych, {} ms",
-        runner.summary.started, runner.summary.skipped, runner.summary.started_ms
-    );
-
-    // Pętla zdarzeń: kanał + najbliższy termin. Bez odpytywania w kółko.
-    // W trybie stay-alive (pod PID 1) po zrealizowaniu planu czekamy
-    // dalej na komendy/sygnały, dopóki nie zacznie się shutdown.
+    // Czekamy tylko na rzeczywistych poprzedników. Niezależne gałęzie
+    // wykonują się równolegle, a podczas startu nadal obsługujemy sygnały.
+    let mut pending = plan.flat();
+    let mut boot_finished = false;
     loop {
+        if !boot_finished && !runner.stopping {
+            pending.retain(|&name| {
+                if runner.status_map.get(name) != Some(&UnitStatus::NotStarted) {
+                    return false;
+                }
+                if !runner.predecessors_ready(&plan, name) {
+                    return true;
+                }
+                runner.start_by_name(name, 0);
+                false
+            });
+            if pending.is_empty() {
+                boot_finished = true;
+                runner.summary.started_ms = started_at.elapsed().as_millis();
+                boot_status!(
+                    "[  OK  ] Startup complete: {} started, {} skipped, {} ms",
+                    runner.summary.started,
+                    runner.summary.skipped,
+                    runner.summary.started_ms
+                );
+            }
+        }
         let work_left = !runner.running.is_empty()
             || !runner.pending_restart.is_empty()
             || !runner.pending_posts.is_empty();
@@ -2146,9 +2198,9 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                     state.pid = pid;
                     state.ready = true;
                     state.ready_deadline = None;
-                    println!("[ READY ] {name} (pid {pid})");
+                    boot_status!("[ READY ] {name} (pid {pid})");
                 }
-                None => println!("[ UWAGA] {name}: ForkedReady po rozliczeniu — ignoruję"),
+                None => boot_status!("[ WARN ] {name}: ignoring late ForkedReady"),
             },
             Some(Event::DaemonGone { name }) => runner.on_daemon_gone(&name),
             Some(Event::Ready { name }) => match runner.running.get_mut(&name) {
@@ -2158,12 +2210,12 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                     state.ready_deadline = None;
                     state.last_watchdog = Some(Instant::now());
                     if first {
-                        println!("[ READY ] {name}");
+                        boot_status!("[ READY ] {name}");
                     } else {
-                        println!("[ READY ] {name} (ponowne)");
+                        boot_status!("[ READY ] {name} (again)");
                     }
                 }
-                None => println!("[ UWAGA] {name}: READY po rozliczeniu — ignoruję"),
+                None => boot_status!("[ WARN ] {name}: ignoring late READY"),
             },
             Some(Event::WatchdogTick { name }) => {
                 if let Some(state) = runner.running.get_mut(&name) {
@@ -2171,7 +2223,7 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                 }
             }
             Some(Event::Reloading { name }) => {
-                println!("[ UWAGA] {name}: RELOADING=1 — czekam na READY=1");
+                boot_status!("[ WARN ] {name}: RELOADING=1, waiting for READY=1");
             }
             Some(Event::PostDone { name }) => {
                 if let Some(count) = runner.pending_posts.get_mut(&name) {
@@ -2180,7 +2232,7 @@ pub fn run(dir: &Path, options: Options) -> Result<Summary, ManagerError> {
                         runner.pending_posts.remove(&name);
                     }
                 }
-                println!("[ POST ] {name}: ExecStop/ExecStopPost zakończony");
+                boot_status!("[ POST ] {name}: ExecStop/ExecStopPost completed");
             }
             Some(Event::Shutdown) => runner.begin_shutdown(ShutdownKind::PowerOff),
             Some(Event::ShutdownReboot) => runner.begin_shutdown(ShutdownKind::Reboot),
@@ -2242,18 +2294,18 @@ fn notify_pid1(kind: ShutdownKind) {
         ShutdownKind::Reboot => "reboot",
     };
     match nix::sys::signal::kill(nix::unistd::Pid::from_raw(1), signal) {
-        Ok(()) => println!("[STOP  ] powiadomiłem PID 1: {label}"),
-        Err(error) => eprintln!("[ UWAGA] nie mogę powiadomić PID 1 ({label}): {error}"),
+        Ok(()) => boot_status!("[STOP  ] notified PID 1: {label}"),
+        Err(error) => boot_error!("[ WARN ] cannot notify PID 1 ({label}): {error}"),
     }
 }
 
 fn print_plan_warnings(plan: &Plan) {
     for warning in &plan.warnings {
-        println!("[ UWAGA] {warning}");
+        boot_status!("[ WARN ] {warning}");
     }
     if !plan.missing.is_empty() {
-        println!(
-            "[ UWAGA] brakujące nazwy ({}), pomijam w grafie: {}",
+        boot_status!(
+            "[ WARN ] ignoring missing dependencies ({}): {}",
             plan.missing.len(),
             summarize_list(&plan.missing, 5)
         );
@@ -2264,25 +2316,30 @@ fn summarize_list(items: &[String], limit: usize) -> String {
     let shown: Vec<&str> = items.iter().take(limit).map(String::as_str).collect();
     let mut text = shown.join(", ");
     if items.len() > limit {
-        text.push_str(&format!(" ... i {} więcej", items.len() - limit));
+        text.push_str(&format!(" ... and {} more", items.len() - limit));
     }
     text
 }
 
 fn print_summary(summary: &Summary) {
     println!();
-    println!(
-        "Podsumowanie: {} uruchomionych, {} błędów, {} pominiętych, {} restartów, {} zatrzymanych",
-        summary.started, summary.failed, summary.skipped, summary.restarts, summary.stopped
+    boot_status!(
+        "Summary: {} started, {} failed, {} skipped, {} restarts, {} stopped",
+        summary.started,
+        summary.failed,
+        summary.skipped,
+        summary.restarts,
+        summary.stopped
     );
-    println!(
-        "Czas: start fal {} ms, całość {} ms",
-        summary.started_ms, summary.total_ms
+    boot_status!(
+        "Time: group startup {} ms, total {} ms",
+        summary.started_ms,
+        summary.total_ms
     );
     if summary.failed == 0 {
-        println!("[  OK  ] menedżer zakończył pracę bez błędów");
+        boot_status!("[  OK  ] Service manager exited successfully");
     } else {
-        println!("[ FAIL ] menedżer zakończył pracę z błędami");
+        boot_status!("[ FAIL ] Service manager exited with errors");
     }
 }
 
@@ -2341,7 +2398,7 @@ mod tests {
     fn tozsamosc_innego_uzytkownika_wymaga_roota() {
         let maps = maps_fixture();
         let error = resolve_identity(Some("root"), None, false, &maps, 1000, 1000).unwrap_err();
-        assert!(error.contains("wymaga roota"), "{error}");
+        assert!(error.contains("requires root"), "{error}");
     }
 
     #[test]
@@ -2368,7 +2425,7 @@ mod tests {
     fn nieznany_uzytkownik_to_blad() {
         let maps = maps_fixture();
         let error = resolve_identity(Some("nie-ma-takiego"), None, false, &maps, 0, 0).unwrap_err();
-        assert!(error.contains("nie ma użytkownika"), "{error}");
+        assert!(error.contains("unknown user"), "{error}");
     }
 
     #[test]

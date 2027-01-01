@@ -179,7 +179,7 @@ fn sterowanie_status_start_stop_restart_poweroff() {
     let output = fs::read_to_string(&out_file).unwrap_or_default();
     assert_eq!(code, Some(0), "manager po poweroff: {output}");
     assert!(
-        output.contains("[ ZATRZYMANY] sleeper.service"),
+        output.contains("[ STOPPED ] sleeper.service"),
         "sleeper zatrzymany przez poweroff: {output}"
     );
 }

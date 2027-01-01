@@ -66,18 +66,12 @@ fn trzy_uslugi_startuja_w_falach() {
 
     // c zaczyna się tuż po starcie fal 1, więc całość nie może być
     // sumą 3 × 0,2 s (= 0,6 s). Równolegność daje ~0,2 s + niedokładność.
-    if let Some(pos) = output.find("start fal ") {
-        let after = &output[pos..];
-        let value = after
-            .split_whitespace()
-            .nth(2)
-            .unwrap_or("")
-            .trim_end_matches("ms");
-        let parsed = value.parse::<f64>();
-        if let Ok(ms) = parsed {
-            assert!(ms < 500.0, "start fal = {ms} ms, długie: {output}");
-        }
-    }
+    let ms = output
+        .split_once("Time: group startup ")
+        .and_then(|(_, tail)| tail.split_whitespace().next())
+        .and_then(|value| value.parse::<f64>().ok())
+        .unwrap_or_else(|| panic!("Brak czasu startu: {output}"));
+    assert!(ms < 500.0, "start fal = {ms} ms, długie: {output}");
 }
 
 #[test]
@@ -110,7 +104,7 @@ fn nadpisanie_z_etc_wygrywa_przy_starcie() {
     let (ok, output) = run_manager_with_overrides(&base, &[&override_dir]);
     assert!(ok, "exit != 0: {output}");
     assert!(output.contains("[START ] getty-tty1.service"), "{output}");
-    assert!(output.contains("[ KONIEC] getty-tty1.service"), "{output}");
+    assert!(output.contains("[ DONE ] getty-tty1.service"), "{output}");
     assert!(
         !output.contains("[ FAIL ] getty-tty1.service"),
         "wersja z bazy nie może wystartować: {output}"
@@ -135,7 +129,14 @@ fn szablon_z_ogon_ma_plik_jako_pominany() {
 
     let (ok, output) = run_manager(&dir);
     assert!(ok, "szablon to pominięcie, nie błąd: {output}");
-    assert!(output.contains("pominięty"));
+    assert!(
+        output.contains("[ SKIP ] foo@.service: template @.service requires an instance"),
+        "{output}"
+    );
+    assert!(
+        output.contains("Summary: 0 started, 0 failed, 1 skipped"),
+        "{output}"
+    );
 }
 
 #[test]
@@ -153,10 +154,97 @@ fn notify_startuje_po_ready() {
         script.display()
     );
     write_service(&dir, "notify.toml", &body);
+    write_service(
+        &dir,
+        "client.service",
+        "[Unit]\nAfter=notify.service\n[Service]\nExecStart=/bin/true\n",
+    );
 
     let (ok, output) = run_manager(&dir);
     assert!(ok, "exit != 0: {output}");
     assert!(output.contains("[START ] notify.service"), "{output}");
     assert!(output.contains("[ READY ] notify.service"), "{output}");
-    assert!(output.contains("[ KONIEC] notify.service"), "{output}");
+    assert!(output.contains("[ DONE ] notify.service"), "{output}");
+    assert!(
+        output.find("[ READY ] notify.service").unwrap()
+            < output.find("[START ] client.service").unwrap(),
+        "{output}"
+    );
+}
+
+#[test]
+fn logowanie_czeka_na_zakonczenie_montowania() {
+    let dir = test_dir("montowanie");
+    write_service(&dir, "mount.service",
+        "[Unit]\nBefore=login.service\n[Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart=/bin/sleep 0.12\n");
+    write_service(&dir, "login.service", "[Service]\nExecStart=/bin/true\n");
+    let (ok, output) = run_manager(&dir);
+    assert!(ok, "{output}");
+    assert!(
+        output.find("[ DONE ] mount.service").unwrap()
+            < output.find("[START ] login.service").unwrap(),
+        "{output}"
+    );
+}
+
+#[test]
+fn po_awarii_oneshot_tylko_requires_blokuje_start() {
+    let dir = test_dir("requires");
+    write_service(
+        &dir,
+        "a.service",
+        "[Service]\nType=oneshot\nExecStart=/bin/false\n",
+    );
+    write_service(
+        &dir,
+        "b.service",
+        "[Unit]\nAfter=a.service\nRequires=a.service\n[Service]\nExecStart=/bin/true\n",
+    );
+    write_service(
+        &dir,
+        "c.service",
+        "[Unit]\nAfter=a.service\nWants=a.service\n[Service]\nExecStart=/bin/true\n",
+    );
+    let (ok, output) = run_manager(&dir);
+    assert!(!ok && !output.contains("[START ] b.service"), "{output}");
+    assert!(output.contains("[START ] c.service"), "{output}");
+}
+
+#[test]
+fn komunikaty_startu_i_bledy_konfiguracji_sa_po_angielsku() {
+    let dir = test_dir("boot-language");
+    write_service(
+        &dir,
+        "example.service",
+        "[Unit]\nAfter=example.service\n[Service]\nExecStart=/bin/true\n",
+    );
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_trinitd"))
+            .arg(&dir)
+            .arg("--no-control-sock")
+            .env("LANG", "pl_PL.UTF-8")
+            .output()
+            .expect("nie można uruchomić trinitd")
+    };
+    let result = run();
+    let output = String::from_utf8_lossy(&result.stdout);
+    assert!(result.status.success(), "{output}");
+    for message in [
+        "[ WARN ] ignoring self-reference",
+        "[START ] example.service",
+        "[  OK  ] Startup complete: 1 started, 0 skipped",
+        "[ DONE ] example.service: exit code 0",
+        "Summary: 1 started, 0 failed",
+    ] {
+        assert!(output.contains(message), "{output}");
+    }
+
+    write_service(&dir, "example.service", "[Service]\ninvalid\n");
+    let result = run();
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success());
+    assert!(
+        error.contains("loading services: line 2: expected `key=value`"),
+        "{error}"
+    );
 }
