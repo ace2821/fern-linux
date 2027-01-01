@@ -5,6 +5,7 @@
 
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::FileTypeExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -40,16 +41,33 @@ impl DiskLayout {
     /// Czy ścieżki nadal wyglądają na ten sam dysk (ponowna walidacja
     /// przed kolejnymi krokami destrukcyjnymi).
     pub fn revalidate(&self) -> Result<()> {
-        for part in [&self.esp, &self.root] {
-            if !part.exists() {
+        for (index, part) in [(1, &self.esp), (2, &self.root)] {
+            if part != &partition_path(&self.disk, index)
+                || !fs::symlink_metadata(part)?.file_type().is_block_device()
+                || !is_partition_of(part, &self.disk, index)?
+            {
                 return Err(BackendError::new(format!(
-                    "partycja {} zniknęła w trakcie instalacji",
+                    "nie można potwierdzić pochodzenia partycji {}",
                     part.display()
                 )));
             }
         }
         Ok(())
     }
+}
+
+/// Porównujemy katalogi sysfs, także gdy urządzenie to loop lub NVMe.
+fn is_partition_of(part: &Path, disk: &Path, index: u32) -> Result<bool> {
+    let sysfs = |path: &Path| -> Result<PathBuf> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| BackendError::new("brak nazwy urządzenia"))?;
+        Ok(fs::canonicalize(Path::new("/sys/class/block").join(name))?)
+    };
+    let part = sysfs(part)?;
+    let parent = sysfs(disk)?;
+    Ok(part.parent() == Some(parent.as_path())
+        && fs::read_to_string(part.join("partition"))?.trim() == index.to_string())
 }
 
 /// Wymazanie dysku, utworzenie GPT (ESP + root) i mkfs.vfat na ESP.
@@ -118,19 +136,19 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
     // 4. Ponowna walidacja po zmianie tablicy, przed mkfs.
     assert_target_safe(disk, plan.test_mode)?;
 
-    // 5. ESP: FAT32. Root: btrfs w btrfs_subvolumes::setup.
-    run(
-        ctx,
-        "mkfs.vfat",
-        &["-F", "32", "-n", "FERNESP", path_str(&esp)?],
-    )?;
-
     let layout = DiskLayout {
         disk: disk.clone(),
         esp,
         root,
     };
     layout.revalidate()?;
+    // 5. ESP: FAT32. Root: btrfs w btrfs_subvolumes::setup.
+    run(
+        ctx,
+        "mkfs.vfat",
+        &["-F", "32", "-n", "FERNESP", path_str(&layout.esp)?],
+    )?;
+
     ctx.log(&format!(
         "Partycje: ESP={} root={}",
         layout.esp.display(),
@@ -207,14 +225,6 @@ fn wait_for_path(path: &Path, timeout: Duration) -> Result<()> {
 fn path_str(path: &Path) -> Result<&str> {
     path.to_str()
         .ok_or_else(|| BackendError::new(format!("ścieżka nie jest UTF-8: {}", path.display())))
-}
-
-/// Czy dysk ma już tablicę GPT (test pomocniczy; nieużywane w instalacji).
-#[allow(dead_code)]
-pub fn has_gpt(disk: &Path) -> bool {
-    fs::read(disk)
-        .map(|bytes| bytes.len() > 512 && &bytes[512..520] == b"EFI PART")
-        .unwrap_or(false)
 }
 
 #[cfg(test)]

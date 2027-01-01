@@ -23,6 +23,7 @@ pub const SUBVOLUMES: [(&str, &str); 6] = [
 
 /// Formatowanie roota i przygotowanie drzewa montowań pod przyszły system.
 pub fn setup(ctx: &Ctx, plan: &InstallPlan, layout: &DiskLayout) -> Result<()> {
+    crate::installer_backend::assert_target_safe(&layout.disk, plan.test_mode)?;
     layout.revalidate()?;
     let root = layout.root.to_str().unwrap_or_default();
     let mountpoint = &plan.mountpoint;

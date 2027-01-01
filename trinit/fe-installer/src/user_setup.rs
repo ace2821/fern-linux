@@ -105,7 +105,7 @@ pub fn greetd_config(login: &str, desktop: &str, mode: LoginMode) -> String {
 const GETTY_SERVICE: &str = "# FE Installer: konsola tekstowa na tty1 (profil terminal).\n\
 [Unit]\n\
 Description = \"Konsola logowania (tty1)\"\n\
-After = [\"udev-trigger.service\"]\n\
+After = [\"udev-trigger.service\", \"firstboot-setup.service\"]\n\
 \n\
 [Service]\n\
 Type = \"simple\"\n\
@@ -132,13 +132,17 @@ pub fn configure(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     // --- w chroocie ---
     // locale-gen (potrzebuje locale.gen z wpisu powyżej)
     chroot_run(ctx, target, "locale-gen", &[])?;
-    create_user(ctx, plan)?;
-    set_passwords(ctx, plan)?;
+    if let Some(user) = &plan.user {
+        create_user(ctx, plan, user)?;
+        set_passwords(ctx, plan, user)?;
+        if plan.desktop != "terminal" {
+            write_greetd_config(ctx, plan, user)?;
+        }
+    } else {
+        chroot_run(ctx, target, "passwd", &["-l", "root"])?;
+    }
     write_sudoers(ctx, plan)?;
     apply_desktop_services(ctx, plan)?;
-    if plan.desktop != "terminal" {
-        write_greetd_config(ctx, plan)?;
-    }
 
     // Bindy chrootowe (/proc, /sys, /dev, /run) zostają do końca instalacji:
     // pacman, mkinitcpio i GRUB działają w chroocie. Odmontowanie robi
@@ -175,7 +179,7 @@ pub fn uncomment_locale(text: &str, locale: &str) -> String {
     let mut lines = Vec::new();
     for line in text.lines() {
         let trimmed = line.trim_start_matches('#');
-        let enabled = trimmed.starts_with(locale);
+        let enabled = trimmed.split_whitespace().next() == Some(locale);
         if enabled && line.starts_with('#') {
             lines.push(trimmed.to_string());
         } else {
@@ -190,7 +194,7 @@ pub fn uncomment_locale(text: &str, locale: &str) -> String {
 fn write_locale(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     let target = &plan.mountpoint;
     let locale_gen_path = target.join("etc/locale.gen");
-    let text = fs::read_to_string(&locale_gen_path).unwrap_or_default();
+    let text = fs::read_to_string(&locale_gen_path)?;
     let mut text = uncomment_locale(&text, &plan.locale);
     // en_US.UTF-8 jako zapas dla narzędzi oczekujących angielskiego locale.
     text = uncomment_locale(&text, "en_US.UTF-8");
@@ -249,9 +253,13 @@ fn existing_groups(target: &Path) -> Vec<String> {
         .collect()
 }
 
-fn create_user(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+fn create_user(
+    ctx: &Ctx,
+    plan: &InstallPlan,
+    user: &crate::installer_backend::UserPlan,
+) -> Result<()> {
     let target = &plan.mountpoint;
-    let login = &plan.user.login;
+    let login = &user.login;
     // Czy user już istnieje (idempotencja przy ponowieniu)?
     if chroot_capture(ctx, target, "id", &["-u", login]).is_ok() {
         ctx.log(&format!(
@@ -261,10 +269,10 @@ fn create_user(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     }
     let groups = existing_groups(target);
     let groups_joined = groups.join(",");
-    let fullname = if plan.user.fullname.trim().is_empty() {
+    let fullname = if user.fullname.trim().is_empty() {
         login.clone()
     } else {
-        plan.user.fullname.trim().to_string()
+        user.fullname.trim().to_string()
     };
     let mut args: Vec<&str> = vec!["-m", "-s", "/bin/bash", "-c", &fullname];
     if !groups_joined.is_empty() {
@@ -279,20 +287,24 @@ fn create_user(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     Ok(())
 }
 
-fn set_passwords(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+fn set_passwords(
+    ctx: &Ctx,
+    plan: &InstallPlan,
+    user: &crate::installer_backend::UserPlan,
+) -> Result<()> {
     let target = &plan.mountpoint;
-    let login = &plan.user.login;
+    let login = &user.login;
     // Hasło użytkownika: puste = logowanie bez hasła (passwd -d).
-    if plan.user.password.is_empty() {
+    if user.password.is_empty() {
         chroot_run(ctx, target, "passwd", &["-d", login])?;
         ctx.log(&format!("Hasło {login}: puste (logowanie bez hasła)"));
     } else {
-        let input = format!("{login}:{}\n", plan.user.password);
+        let input = format!("{login}:{}\n", user.password);
         chroot_run_with_input(ctx, target, "chpasswd", &[], input.as_bytes())?;
         ctx.log(&format!("Hasło {login}: ustawione"));
     }
     // Root: hasło tylko gdy podane; inaczej konto zablokowane (sudo z wheel).
-    match &plan.user.root_password {
+    match &user.root_password {
         Some(password) if !password.is_empty() => {
             let input = format!("root:{password}\n");
             chroot_run_with_input(ctx, target, "chpasswd", &[], input.as_bytes())?;
@@ -326,7 +338,7 @@ fn apply_desktop_services(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     let target = &plan.mountpoint;
     let services = target.join("etc/fern/services");
     fs::create_dir_all(&services)?;
-    disable_greetd(ctx, target)?;
+    disable_service(ctx, target, "greetd")?;
     fs::write(services.join("getty-tty1.toml"), GETTY_SERVICE)?;
     ctx.log("Terminal: getty na tty1 włączone");
     Ok(())
@@ -334,15 +346,16 @@ fn apply_desktop_services(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
 
 /// Zapis `/etc/greetd/config.toml` wg wybranego sposobu logowania
 /// (autologin/prompt; greeter DE dostaje prompt jako fallback).
-fn write_greetd_config(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
+fn write_greetd_config(
+    ctx: &Ctx,
+    plan: &InstallPlan,
+    user: &crate::installer_backend::UserPlan,
+) -> Result<()> {
     let path = plan.mountpoint.join("etc/greetd/config.toml");
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(
-        &path,
-        greetd_config(&plan.user.login, &plan.desktop, plan.login),
-    )?;
+    fs::write(&path, greetd_config(&user.login, &plan.desktop, plan.login))?;
     ctx.log(&format!(
         "Logowanie: {} (greetd config: {})",
         plan.login.label(),
@@ -367,17 +380,13 @@ fn override_service(target: &Path, name: &str) -> PathBuf {
         .join(format!("{name}.toml"))
 }
 
-/// Wyłączenie greetd: plik bazowy i ewentualne nadpisanie tracą
-/// rozszerzenie `.toml` (trinit czyta tylko `*.toml`).
-fn disable_greetd(ctx: &Ctx, target: &Path) -> Result<()> {
-    for path in [
-        base_service(target, "greetd"),
-        override_service(target, "greetd"),
-    ] {
+/// Trinit czyta tylko *.toml. Zachowujemy definicje na wypadek
+/// ponowienia instalacji z innym wyborem logowania.
+fn disable_service(ctx: &Ctx, target: &Path, name: &str) -> Result<()> {
+    for path in [base_service(target, name), override_service(target, name)] {
         if path.exists() {
-            let disabled = path.with_extension("toml.disabled");
-            fs::rename(&path, &disabled)?;
-            ctx.log(&format!("greetd: wyłączony ({})", disabled.display()));
+            fs::rename(&path, path.with_extension("toml.disabled"))?;
+            ctx.log(&format!("{name}: wyłączony ({})", path.display()));
         }
     }
     Ok(())
@@ -450,40 +459,26 @@ fn dm_service(description: &str, binary: &str) -> String {
 pub fn finalize_login(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     let target = &plan.mountpoint;
 
+    // Usługa bazowa również zajmuje tty1, nawet po usunięciu nadpisania.
+    for name in ["sddm", "gdm", "lightdm"] {
+        disable_service(ctx, target, name)?;
+    }
     if plan.desktop == "terminal" {
-        // Konsola tekstowa: getty z configure zostaje, greeters precz.
-        disable_greetd(ctx, target)?;
-        for name in ["sddm", "gdm", "lightdm"] {
-            let path = override_service(target, name);
-            if path.exists() {
-                fs::remove_file(&path)?;
-            }
-        }
-        return Ok(());
+        return disable_service(ctx, target, "greetd");
     }
 
-    // Graficzne logowanie: tty1 nie może należeć do getty.
     let getty = override_service(target, "getty-tty1");
     if getty.exists() {
         fs::remove_file(&getty)?;
         ctx.log("getty-tty1: usunięty (tty1 dla greetera)");
     }
-    // Najpierw usuwamy wszystkie usługi greeterów DE z poprzednich przebiegów.
-    for name in ["sddm", "gdm", "lightdm"] {
-        let path = override_service(target, name);
-        if path.exists() {
-            fs::remove_file(&path)?;
-            ctx.log(&format!("Usługa {name}: usunięta"));
-        }
-    }
-
     let Some(binary) = plan.login.dm_binary() else {
         enable_greetd(ctx, target)?;
         return Ok(());
     };
 
     if target.join("usr/bin").join(binary).exists() {
-        disable_greetd(ctx, target)?;
+        disable_service(ctx, target, "greetd")?;
         let (name, description) = match plan.login {
             LoginMode::Sddm => ("sddm", "SDDM (greeter KDE Plasma)"),
             LoginMode::Gdm => ("gdm", "GDM (greeter GNOME)"),
@@ -507,6 +502,34 @@ pub fn finalize_login(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     Ok(())
 }
 
+/// GUI przekazuje profil do fern-setup. Tylko przy jawnym koncie CLI
+/// oznaczamy konfigurację jako ukończoną po weryfikacji celu.
+pub fn mark_setup_done(plan: &InstallPlan) -> Result<()> {
+    let dir = plan.mountpoint.join("var/lib/fern");
+    fs::create_dir_all(&dir)?;
+    let Some(user) = &plan.user else {
+        if dir.join("setup.done").try_exists()? {
+            return Err(BackendError::new("Nieoczekiwany znacznik konfiguracji"));
+        }
+        fs::write(dir.join("desktop"), &plan.desktop)?;
+        return Ok(());
+    };
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    let contents = format!(
+        "version=1\nunix_time={seconds}\nuser={}\nlogin={}\ndesktop={}\n",
+        user.login,
+        plan.login.as_str(),
+        plan.desktop
+    );
+    let tmp = dir.join("setup.done.tmp");
+    fs::write(&tmp, contents)?;
+    fs::rename(tmp, dir.join("setup.done"))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,6 +541,15 @@ mod tests {
         assert!(result.contains("\npl_PL.UTF-8 UTF-8"));
         assert!(result.contains("#de_DE.UTF-8 UTF-8"));
         assert!(!result.contains("#pl_PL.UTF-8"));
+    }
+
+    #[test]
+    fn locale_prefix_does_not_enable_another_variant() {
+        let text = "#pl_PL.UTF-8 UTF-8\n#pl_PL ISO-8859-2\n";
+        assert_eq!(
+            uncomment_locale(text, "pl_PL"),
+            "#pl_PL.UTF-8 UTF-8\npl_PL ISO-8859-2\n"
+        );
     }
 
     #[test]
@@ -630,10 +662,10 @@ mod tests {
         let mut plan = InstallPlan {
             target_disk: std::path::PathBuf::from("/dev/vdb"),
             bootloader: crate::installer_backend::Bootloader::Grub,
-            user: crate::installer_backend::UserPlan {
+            user: Some(crate::installer_backend::UserPlan {
                 login: "jan".to_string(),
                 ..crate::installer_backend::UserPlan::default()
-            },
+            }),
             hostname: "fern-linux".to_string(),
             locale: "pl_PL.UTF-8".to_string(),
             keymap: "pl".to_string(),
@@ -663,12 +695,29 @@ mod tests {
         let sddm = fs::read_to_string(target.join("etc/fern/services/sddm.toml")).unwrap();
         assert!(sddm.contains("Tty = \"/dev/tty1\""));
 
+        fs::write(base_service(&target, "sddm"), "[Unit]\n").unwrap();
         // Powrót do autologinu: SDDM usunięty, greetd przywrócony.
         plan.login = LoginMode::Autologin;
         finalize_login(&ctx, &plan).unwrap();
         assert!(target.join("usr/lib/fern/services/greetd.toml").exists());
         assert!(!target.join("etc/fern/services/sddm.toml").exists());
 
+        assert!(!base_service(&target, "sddm").exists());
+        assert!(base_service(&target, "sddm")
+            .with_extension("toml.disabled")
+            .exists());
+        assert!(!target.join("var/lib/fern/setup.done").exists());
+        let account = plan.user.take();
+        mark_setup_done(&plan).unwrap();
+        assert!(!target.join("var/lib/fern/setup.done").exists());
+        assert_eq!(
+            fs::read_to_string(target.join("var/lib/fern/desktop")).unwrap(),
+            "kde"
+        );
+        plan.user = account;
+        mark_setup_done(&plan).unwrap();
+        let marker = fs::read_to_string(target.join("var/lib/fern/setup.done")).unwrap();
+        assert!(marker.contains("user=jan\nlogin=autologin\ndesktop=kde\n"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

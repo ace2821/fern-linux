@@ -19,6 +19,21 @@ use crate::installer_backend::{command_exists, ensure_dir, run, Ctx, InstallPlan
 use crate::partitioning::DiskLayout;
 use crate::system_copy::chroot_run;
 
+#[cfg(target_arch = "aarch64")]
+const GRUB_TARGET: &str = "--target=arm64-efi";
+#[cfg(not(target_arch = "aarch64"))]
+const GRUB_TARGET: &str = "--target=x86_64-efi";
+const GRUB_PATH: &str = if cfg!(target_arch = "aarch64") {
+    "EFI/fern/grubaa64.efi"
+} else {
+    "EFI/fern/grubx64.efi"
+};
+const GRUB_FALLBACK: &str = if cfg!(target_arch = "aarch64") {
+    "BOOTAA64.EFI"
+} else {
+    "BOOTX64.EFI"
+};
+
 /// Parametr jądra uruchamiający własny init Fern Linux.
 pub const INIT_PARAM_VALUE: &str = "init=/usr/bin/trinit";
 
@@ -83,14 +98,14 @@ fn install_grub(ctx: &Ctx, plan: &InstallPlan, _layout: &DiskLayout) -> Result<(
     let target = &plan.mountpoint;
     let grub_default = target.join("etc/default/grub");
     let current = fs::read_to_string(&grub_default).unwrap_or_default();
-    let cmdline = "loglevel=3 quiet init=/usr/bin/trinit";
+    let cmdline = "loglevel=3 quiet splash init=/usr/bin/trinit";
     fs::write(&grub_default, grub_default_content(&current, cmdline))?;
     ctx.log(&format!(
         "GRUB: /etc/default/grub zaktualizowany ({cmdline})"
     ));
 
     let mut args = vec![
-        "--target=x86_64-efi",
+        GRUB_TARGET,
         "--efi-directory=/boot/efi",
         "--bootloader-id=fern",
     ];
@@ -144,15 +159,16 @@ fn install_grub(ctx: &Ctx, plan: &InstallPlan, _layout: &DiskLayout) -> Result<(
 /// Kopia GRUB-a do ścieżki fallback firmware.
 fn copy_grub_fallback(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
     let efi_dir = plan.mountpoint.join("boot/efi");
-    let source = efi_dir.join("EFI/fern/grubx64.efi");
+    let source = efi_dir.join(GRUB_PATH);
     let fallback_dir = efi_dir.join("EFI/BOOT");
-    if !source.exists() {
-        ctx.log("UWAGA: brak EFI/fern/grubx64.efi — pomijam fallback BOOTX64.EFI");
-        return Ok(());
+    if !source.is_file() || fs::metadata(&source)?.len() == 0 {
+        return Err(BackendError::new(format!(
+            "brak poprawnego {GRUB_PATH} — nie można utworzyć {GRUB_FALLBACK}"
+        )));
     }
     ensure_dir(&fallback_dir)?;
-    fs::copy(&source, fallback_dir.join("BOOTX64.EFI"))?;
-    ctx.log("GRUB: fallback EFI/BOOT/BOOTX64.EFI");
+    fs::copy(&source, fallback_dir.join(GRUB_FALLBACK))?;
+    ctx.log(&format!("GRUB: fallback EFI/BOOT/{GRUB_FALLBACK}"));
     Ok(())
 }
 
@@ -306,8 +322,8 @@ pub fn verify(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
             if !cfg.contains(INIT_PARAM_VALUE) {
                 return Err(BackendError::new("GRUB: grub.cfg bez init=/usr/bin/trinit"));
             }
-            if !target.join("boot/efi/EFI/fern/grubx64.efi").exists() {
-                return Err(BackendError::new("GRUB: brak EFI/fern/grubx64.efi na ESP"));
+            if !target.join("boot/efi").join(GRUB_PATH).exists() {
+                return Err(BackendError::new(format!("GRUB: brak {GRUB_PATH} na ESP")));
             }
             ctx.log("Weryfikacja GRUB: OK");
         }
@@ -341,8 +357,8 @@ mod tests {
     #[test]
     fn grub_default_replaces_line_idempotently() {
         let current = "GRUB_DEFAULT=0\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet\"\nGRUB_TIMEOUT=5\n";
-        let once = grub_default_content(current, "loglevel=3 quiet init=/usr/bin/trinit");
-        let twice = grub_default_content(&once, "loglevel=3 quiet init=/usr/bin/trinit");
+        let once = grub_default_content(current, "loglevel=3 quiet splash init=/usr/bin/trinit");
+        let twice = grub_default_content(&once, "loglevel=3 quiet splash init=/usr/bin/trinit");
         assert_eq!(once, twice);
         assert_eq!(once.matches("GRUB_CMDLINE_LINUX_DEFAULT=").count(), 1);
         assert!(once.contains("init=/usr/bin/trinit"));

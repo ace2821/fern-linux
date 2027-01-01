@@ -6,11 +6,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::installer_backend::BackendError;
 use crate::installer_backend::{
     capture, ensure_dir, remove_file_if_exists, run, run_timeout, run_with_input, Ctx, InstallPlan,
     Result,
 };
+use crate::installer_backend::{BackendError, ErrorKind};
 
 /// Wykluczenia kopiowania (te same co Calamares `unpackfs.conf` + live user).
 /// Ścieżki bez wiodącego `/`, jak w squashfs.
@@ -278,6 +278,7 @@ fn resolv_conf_usable(content: &str) -> bool {
 fn working_resolv_conf(ctx: &Ctx) -> Vec<u8> {
     let candidates = [
         "/etc/resolv.conf",
+        "/run/NetworkManager/no-stub-resolv.conf",
         "/run/NetworkManager/resolv.conf",
         "/run/systemd/resolve/resolv.conf",
     ];
@@ -334,7 +335,12 @@ fn prepare_pacman(ctx: &Ctx, target: &Path) -> Result<()> {
 
     // Keyring celu (squashfs nie niesie zaufanych kluczy).
     chroot_run(ctx, target, "pacman-key", &["--init"])?;
-    chroot_run(ctx, target, "pacman-key", &["--populate", "archlinux"])?;
+    let keyring = if cfg!(target_arch = "aarch64") {
+        "archlinuxarm"
+    } else {
+        "archlinux"
+    };
+    chroot_run(ctx, target, "pacman-key", &["--populate", keyring])?;
     chroot_run(ctx, target, "pacman", &["-Sy", "--noconfirm"])
         .map_err(|error| error.into_reversible())?;
     Ok(())
@@ -356,7 +362,15 @@ pub fn install_desktop_packages(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
         return Ok(());
     }
     let target = &plan.mountpoint;
-    prepare_pacman(ctx, target)?;
+    if let Err(error) = prepare_pacman(ctx, target) {
+        // Synchronizacja może stracić sieć już po wymazaniu dysku.
+        // Tylko dodatkowe programy można wtedy pominąć.
+        if plan.packages.is_empty() && error.kind == ErrorKind::Reversible {
+            ctx.log(&format!("UWAGA: pomijam dodatkowe programy, synchronizacja pacmana nie powiodła się: {error}"));
+            return Ok(());
+        }
+        return Err(error);
+    }
 
     if !plan.packages.is_empty() {
         ctx.log(&format!(
@@ -380,6 +394,7 @@ pub fn install_desktop_packages(ctx: &Ctx, plan: &InstallPlan) -> Result<()> {
                 "Dodatkowe programy: zainstalowane ({})",
                 plan.additional_packages.join(" ")
             )),
+            Err(error) if error.is_cancelled() => return Err(error),
             // Odwracalne: system bazowy jest gotowy, pakiety można doinstalować
             // później (wymaga sieci). Nie przerywamy instalacji.
             Err(error) => ctx.log(&format!(

@@ -52,7 +52,7 @@ impl InstallStep {
         match self {
             InstallStep::Prepare => "Przygotowanie partycji",
             InstallStep::Copy => "Kopiowanie systemu z ISO",
-            InstallStep::Configure => "Konfiguracja systemu (użytkownik, fstab)",
+            InstallStep::Configure => "Konfiguracja systemu (locale, fstab)",
             InstallStep::Desktop => "Pakiety środowiska graficznego",
             InstallStep::Initramfs => "Generowanie initramfs",
             InstallStep::Bootloader => "Bootloader",
@@ -272,6 +272,12 @@ pub fn de_default_login(desktop: &str) -> Option<LoginMode> {
 /// Walidacja zgodności wyboru logowania z profilem DE: greeter środowiska
 /// tylko wtedy, gdy jego pakiet jest w profilu (mapowanie `de_default_login`).
 pub fn validate_login_choice(desktop: &str, login: LoginMode) -> std::result::Result<(), String> {
+    if !matches!(
+        desktop,
+        "labwc" | "terminal" | "gnome" | "kde" | "xfce" | "cinnamon" | "hyprland" | "niri"
+    ) {
+        return Err(format!("nieznany profil pulpitu: {desktop:?}"));
+    }
     match de_default_login(desktop) {
         Some(own) if login.is_display_manager() && login != own => Err(format!(
             "{} nie jest greeterem profilu {desktop} (własny: {})",
@@ -349,7 +355,7 @@ pub struct InstallPlan {
     /// Dysk docelowy (cały dysk, np. `/dev/vdb`) albo obraz-plik w trybie testowym.
     pub target_disk: PathBuf,
     pub bootloader: Bootloader,
-    pub user: UserPlan,
+    pub user: Option<UserPlan>,
     pub hostname: String,
     /// Np. `pl_PL.UTF-8`.
     pub locale: String,
@@ -388,7 +394,16 @@ impl InstallPlan {
                 "ścieżka dysku docelowego musi być bezwzględna",
             ));
         }
-        if self.mountpoint == Path::new("/") {
+        if self.mountpoint == Path::new("/")
+            || self
+                .mountpoint
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+            || self
+                .mountpoint
+                .canonicalize()
+                .is_ok_and(|p| p == Path::new("/"))
+        {
             return Err(BackendError::new("punkt montowania celu nie może być /"));
         }
         if !self.mountpoint.is_absolute() {
@@ -396,8 +411,24 @@ impl InstallPlan {
                 "punkt montowania celu musi być bezwzględny",
             ));
         }
-        if let Err(reason) = validate_login(&self.user.login) {
-            return Err(BackendError::new(reason));
+        if let Some(user) = &self.user {
+            if let Err(reason) = validate_login(&user.login) {
+                return Err(BackendError::new(reason));
+            }
+            if user.password.contains(['\n', '\r', '\0'])
+                || user
+                    .root_password
+                    .as_deref()
+                    .is_some_and(|s| s.contains(['\n', '\r', '\0']))
+            {
+                return Err(BackendError::new(
+                    "hasło zawiera niedozwolony znak końca linii lub NUL",
+                ));
+            }
+        } else if self.login != LoginMode::Prompt || !self.additional_packages.is_empty() {
+            return Err(BackendError::new(
+                "Konto i dodatkowe pakiety należą do pierwszego uruchomienia",
+            ));
         }
         if self.hostname.is_empty()
             || !self
@@ -411,8 +442,20 @@ impl InstallPlan {
                 self.hostname
             )));
         }
-        if self.locale.trim().is_empty() {
-            return Err(BackendError::new("brak locale"));
+        for value in [&self.locale, &self.keymap, &self.timezone] {
+            if value.is_empty() || value.contains(['\n', '\r', '\0']) {
+                return Err(BackendError::new(
+                    "nieprawidłowe locale, klawiatura lub strefa czasowa",
+                ));
+            }
+        }
+        if Path::new(&self.timezone)
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+        {
+            return Err(BackendError::new(
+                "strefa czasowa musi być nazwą z zoneinfo",
+            ));
         }
         validate_login_choice(&self.desktop, self.login).map_err(BackendError::new)?;
         for package in &self.additional_packages {
@@ -854,9 +897,7 @@ pub fn run_with(
     if let Some(dir) = opts.cwd {
         command.current_dir(dir);
     }
-    if std::env::var_os("PATH").is_none() {
-        command.env("PATH", DEFAULT_PATH);
-    }
+    command.env("PATH", search_path());
     command
         .stdin(if opts.input.is_some() {
             Stdio::piped()
@@ -889,7 +930,7 @@ pub fn run_with(
         }
     }
 
-    let (line_tx, line_rx) = mpsc::channel::<OutputLine>();
+    let (line_tx, line_rx) = mpsc::sync_channel::<OutputLine>(256);
     let out_thread = child
         .stdout
         .take()
@@ -919,11 +960,15 @@ pub fn run_with(
     let mut timed_out = false;
     let status: ExitStatus = loop {
         match line_rx.recv_timeout(Duration::from_millis(40)) {
-            Ok(line) => {
-                handle_line(line, &mut stdout);
-                continue;
+            Ok(line) => handle_line(line, &mut stdout),
+            Err(RecvTimeoutError::Timeout) => {}
+            // Po zamknięciu obu rur recv_timeout wraca natychmiast.
+            Err(RecvTimeoutError::Disconnected) => {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                thread::sleep(Duration::from_millis(40));
             }
-            Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {}
         }
         if let Some(status) = child.try_wait()? {
             break status;
@@ -985,7 +1030,7 @@ pub fn run_with(
 /// Wątek czytający jedną rurę procesu (bajty → linie UTF-8 z utratą).
 fn spawn_reader<R: Read + Send + 'static>(
     reader: R,
-    tx: Sender<OutputLine>,
+    tx: mpsc::SyncSender<OutputLine>,
     stderr: bool,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
@@ -1038,31 +1083,29 @@ fn kill_group(child: &mut Child) {
 /// Nazwy dysków, których instalator NIGDY nie może tknąć: dysk z `/`,
 /// z nośnikiem live (`/run/archiso`), z jakimkolwiek zamontowanym systemem
 /// plików albo swapem. Zwraca nazwy bazowe (`sda`, `nvme0n1`, `vda`…).
-pub fn protected_block_disks() -> BTreeSet<String> {
-    let mut devices: Vec<PathBuf> = Vec::new();
-    if let Ok(text) = fs::read_to_string("/proc/mounts") {
-        for line in text.lines() {
-            let mut fields = line.split_whitespace();
-            let source = fields.next().unwrap_or("");
-            if source.starts_with("/dev/") {
-                devices.push(PathBuf::from(unescape_mount(source)));
-            }
-        }
-    }
-    if let Ok(text) = fs::read_to_string("/proc/swaps") {
-        for line in text.lines().skip(1) {
-            if let Some(source) = line.split_whitespace().next() {
-                if source.starts_with("/dev/") {
-                    devices.push(PathBuf::from(source));
-                }
-            }
-        }
-    }
+fn protected_block_disks() -> Result<BTreeSet<String>> {
+    let mounts = fs::read_to_string("/proc/mounts")?;
+    let swaps = fs::read_to_string("/proc/swaps")?;
     let mut disks = BTreeSet::new();
-    for device in devices {
-        disks.extend(base_disks_of(&device));
+    for line in mounts.lines().chain(swaps.lines().skip(1)) {
+        let Some(source) = line.split_whitespace().next() else {
+            continue;
+        };
+        if !source.starts_with("/dev/") {
+            continue;
+        }
+        let device = PathBuf::from(unescape_mount(source));
+        let base = base_disks_of(&device);
+        // Loop z archiso może mieć plik na tmpfs. Nośnik bootmnt
+        // sprawdzamy niezależnie jako osobne montowanie.
+        if base.is_empty() && !source.starts_with("/dev/loop") {
+            return Err(BackendError::new(format!(
+                "nie można ustalić dysku dla {source} — odmawiam zapisu"
+            )));
+        }
+        disks.extend(base);
     }
-    disks
+    Ok(disks)
 }
 
 /// Odwrotność escapowania `/proc/mounts` (`\040` = spacja itd.).
@@ -1097,21 +1140,15 @@ fn resolve_sysfs_device(dev_id: &str, result: &mut BTreeSet<String>) {
     let Ok(link) = fs::read_link(format!("/sys/dev/block/{dev_id}")) else {
         return;
     };
-    // Ścieżka typu …/block/sda/sda1 albo …/block/dm-0.
-    let mut components = link.components().map(|c| c.as_os_str().to_string_lossy());
-    let mut name: Option<String> = None;
-    let mut after_block = false;
-    for component in components.by_ref() {
-        if after_block {
-            name = Some(component.to_string());
-            break;
-        }
-        if component == "block" {
-            after_block = true;
-        }
+    // NVMe nie musi mieć katalogu „block” w ścieżce. Ostatni człon
+    // identyfikuje urządzenie, a rodzica partycji ustala resolve_block_name.
+    if let Some(name) = sysfs_name(&link) {
+        resolve_block_name(name, result, 0);
     }
-    let Some(name) = name else { return };
-    resolve_block_name(&name, result, 0);
+}
+
+fn sysfs_name(link: &Path) -> Option<&str> {
+    link.file_name()?.to_str()
 }
 
 /// Nazwa urządzenia blokowego → dysk(i) bazowe.
@@ -1155,7 +1192,7 @@ fn resolve_block_name(name: &str, result: &mut BTreeSet<String>, depth: usize) {
         if let Ok(link) = fs::read_link(format!("/sys/class/block/{name}")) {
             if let Some(parent) = link.parent() {
                 if let Some(disk) = parent.file_name() {
-                    result.insert(disk.to_string_lossy().to_string());
+                    resolve_block_name(&disk.to_string_lossy(), result, depth + 1);
                     return;
                 }
             }
@@ -1174,8 +1211,8 @@ fn disk_backing_path(path: &Path) -> Option<String> {
     for line in text.lines() {
         let mut fields = line.split_whitespace();
         let source = fields.next().unwrap_or("");
-        let target = fields.next().unwrap_or("");
-        if !source.starts_with("/dev/") || !canonical.starts_with(target) {
+        let target = unescape_mount(fields.next().unwrap_or(""));
+        if !source.starts_with("/dev/") || !canonical.starts_with(&target) {
             continue;
         }
         let len = target.len();
@@ -1212,7 +1249,10 @@ pub fn assert_target_safe(target: &Path, test_mode: bool) -> Result<()> {
                 target.display()
             )));
         }
-        if is_path_mounted(target) {
+        if meta.nlink() != 1 {
+            return Err(BackendError::new("obraz ma więcej niż jedno dowiązanie"));
+        }
+        if is_path_mounted(target)? {
             return Err(BackendError::new(format!(
                 "obraz {} jest zamontowany — odmontuj go przed testem",
                 target.display()
@@ -1241,13 +1281,42 @@ pub fn assert_target_safe(target: &Path, test_mode: bool) -> Result<()> {
             "cel {name} nie jest całym dyskiem widzianym w /sys/block"
         )));
     }
-    let protected = protected_block_disks();
-    let target_disks = base_disks_of(target);
-    let mut target_disks = target_disks;
-    if target_disks.is_empty() {
-        target_disks.insert(name.clone());
+    if test_mode {
+        // Tryb testowy nadawany wyłącznie po podłączeniu zwykłego pliku.
+        if name.starts_with("loop")
+            && target == Path::new("/dev").join(&name)
+            && fs::read_to_string(format!("/sys/block/{name}/loop/backing_file")).is_ok()
+        {
+            return Ok(());
+        }
+        return Err(BackendError::new(
+            "nieprawidłowe urządzenie obrazu testowego",
+        ));
     }
-    for disk in &target_disks {
+    if name.starts_with("loop")
+        || name.starts_with("ram")
+        || name.starts_with("zram")
+        || name.starts_with("dm-")
+    {
+        return Err(BackendError::new(format!(
+            "cel {name} nie jest dyskiem fizycznym"
+        )));
+    }
+    let protected = protected_block_disks()?;
+    let target_disks = base_disks_of(target);
+    if target != Path::new("/dev").join(&name)
+        || target_disks.is_empty()
+        || fs::read_to_string(format!("/sys/block/{name}/ro"))?.trim() != "0"
+    {
+        return Err(BackendError::new(format!(
+            "nie można potwierdzić dysku {name} do zapisu"
+        )));
+    }
+    check_protected(&target_disks, &protected)
+}
+
+fn check_protected(target_disks: &BTreeSet<String>, protected: &BTreeSet<String>) -> Result<()> {
+    for disk in target_disks {
         if protected.contains(disk) {
             return Err(BackendError::new(format!(
                 "dysk {disk} zawiera działający system, nośnik live albo swap — odmawiam zapisu"
@@ -1257,19 +1326,13 @@ pub fn assert_target_safe(target: &Path, test_mode: bool) -> Result<()> {
     Ok(())
 }
 
-fn is_path_mounted(path: &Path) -> bool {
-    let Ok(canonical) = fs::canonicalize(path) else {
-        return false;
-    };
-    let Ok(text) = fs::read_to_string("/proc/mounts") else {
-        return false;
-    };
-    text.lines().any(|line| {
-        let mut fields = line.split_whitespace();
-        let _source = fields.next();
-        let target = fields.next().unwrap_or("");
-        canonical == Path::new(target)
-    })
+fn is_path_mounted(path: &Path) -> Result<bool> {
+    let canonical = fs::canonicalize(path)?;
+    Ok(fs::read_to_string("/proc/mounts")?.lines().any(|line| {
+        line.split_whitespace()
+            .nth(1)
+            .is_some_and(|target| canonical == Path::new(&unescape_mount(target)))
+    }))
 }
 
 /// Opis dysku do potwierdzenia w GUI/CLI (ścieżka, rozmiar, model, serial).
@@ -1334,7 +1397,49 @@ pub fn run_install(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
     plan.validate()?;
     log_plan(plan, ctx);
     preflight(plan, ctx)?;
+    if !plan.test_mode {
+        return install_to_device(plan, ctx);
+    }
+    // Zwykły plik po zmianie GPT nie tworzy urządzeń partycji.
+    // Testujemy zawsze przez osobny loop z odczytem tablicy partycji.
+    let image = plan
+        .target_disk
+        .to_str()
+        .ok_or_else(|| BackendError::new("nieprawidłowa ścieżka obrazu"))?;
+    if !capture(ctx, "losetup", &["-j", image])?
+        .stdout
+        .trim()
+        .is_empty()
+    {
+        return Err(BackendError::new("obraz jest już używany przez losetup"));
+    }
+    let output = Command::new("losetup")
+        .args(["--find", "--show", "--partscan", image])
+        .output()?;
+    if !output.status.success() {
+        return Err(BackendError::new(format!(
+            "losetup: {}",
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    let device = String::from_utf8_lossy(&output.stdout);
+    let mut mapped = plan.clone();
+    mapped.target_disk = PathBuf::from(device.trim());
+    let result = install_to_device(&mapped, ctx);
+    // Odpięcie również po anulowaniu. Przy aktywnym montowaniu jądro
+    // zwolni urządzenie dopiero po odmontowaniu przez administratora.
+    let detach = Command::new("losetup")
+        .arg("-d")
+        .arg(&mapped.target_disk)
+        .status();
+    result?;
+    if !detach?.success() {
+        return Err(BackendError::new("nie udało się odłączyć obrazu testowego"));
+    }
+    Ok(())
+}
 
+fn install_to_device(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
     let layout = run_step(ctx, InstallStep::Prepare, || {
         let layout = crate::partitioning::prepare_disk(ctx, plan)?;
         crate::btrfs_subvolumes::setup(ctx, plan, &layout)?;
@@ -1370,7 +1475,8 @@ pub fn run_install(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
 
     run_step(ctx, InstallStep::SaveLog, || {
         save_log_to_target(ctx, plan)?;
-        verify_installation(ctx, plan, &layout)
+        verify_installation(ctx, plan, &layout)?;
+        crate::user_setup::mark_setup_done(plan)
     })?;
 
     crate::reboot::finish(ctx, plan)
@@ -1418,7 +1524,9 @@ fn log_plan(plan: &InstallPlan, ctx: &Ctx) {
             plan.additional_packages.join(" ")
         ));
     }
-    ctx.log(&format!("Użytkownik: {}", plan.user.login));
+    if let Some(user) = &plan.user {
+        ctx.log(&format!("Użytkownik: {}", user.login));
+    }
     ctx.log(&format!("Hostname: {}", plan.hostname));
     ctx.log(&format!(
         "Locale: {} (klawiatura: {})",
@@ -1436,7 +1544,16 @@ fn log_plan(plan: &InstallPlan, ctx: &Ctx) {
 fn preflight(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
     ctx.log("== Preflight ==");
     assert_target_safe(&plan.target_disk, plan.test_mode)?;
-    if !plan.source_squashfs.exists() {
+    if !Path::new("/usr/share/zoneinfo")
+        .join(&plan.timezone)
+        .is_file()
+    {
+        return Err(BackendError::new(format!(
+            "nieznana strefa czasowa {}",
+            plan.timezone
+        )));
+    }
+    if !plan.source_squashfs.is_file() {
         return Err(BackendError::new(format!(
             "brak squashfs źródłowego {} — to nie wygląda na system live",
             plan.source_squashfs.display()
@@ -1453,6 +1570,9 @@ fn preflight(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
         "sync",
         "mkinitcpio",
     ];
+    if plan.test_mode {
+        required.push("losetup");
+    }
     required.push("mkfs.vfat");
     required.push("mkfs.btrfs");
     required.push("btrfs");
@@ -1472,6 +1592,11 @@ fn preflight(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
             required.push("grub-mkconfig");
         }
         Bootloader::Triboot => {
+            if cfg!(target_arch = "aarch64") {
+                return Err(BackendError::new(
+                    "Na AArch64 wybierz GRUB. Triboot wymaga x86_64.",
+                ));
+            }
             if !plan.triboot_efi_source.exists() {
                 return Err(BackendError::new(format!(
                     "brak binarki triboota {} (pakiet triboot nie jest zainstalowany?)",
@@ -1556,14 +1681,33 @@ fn verify_installation(
     }
     let shadow = fs::read_to_string(target.join("etc/shadow"))
         .map_err(|error| BackendError::new(format!("brak /etc/shadow na celu: {error}")))?;
-    if !shadow
-        .lines()
-        .any(|line| line.starts_with(&format!("{}:", plan.user.login)))
-    {
-        return Err(BackendError::new(format!(
-            "użytkownik {} nie istnieje w /etc/shadow",
-            plan.user.login
-        )));
+    if let Some(user) = &plan.user {
+        if !shadow
+            .lines()
+            .any(|line| line.starts_with(&format!("{}:", user.login)))
+        {
+            return Err(BackendError::new(format!(
+                "użytkownik {} nie istnieje w /etc/shadow",
+                user.login
+            )));
+        }
+    } else {
+        if !shadow
+            .lines()
+            .any(|l| l.starts_with("root:!") || l.starts_with("root:*"))
+        {
+            return Err(BackendError::new("Konto root nie jest zablokowane"));
+        }
+        for required in [
+            "usr/bin/fern-setup",
+            "usr/local/bin/fern-firstboot",
+            "usr/bin/cage",
+            "usr/lib/fern/services/firstboot-setup.toml",
+        ] {
+            if !target.join(required).is_file() {
+                return Err(BackendError::new(format!("Brak {required}")));
+            }
+        }
     }
     let passwd = fs::read_to_string(target.join("etc/passwd")).unwrap_or_default();
     if passwd.lines().any(|line| line.starts_with("live:")) {
@@ -1643,6 +1787,23 @@ mod tests {
     }
 
     #[test]
+    fn timeout_dziala_takze_przy_ciaglym_wypisywaniu() {
+        let ctx = Ctx::new(None, Arc::new(AtomicBool::new(false)), None, false, true);
+        let result = run_timeout(
+            &ctx,
+            "/usr/bin/python3",
+            &[
+                "-c",
+                "import time; end=time.monotonic()+2\nwhile time.monotonic()<end: print(1)",
+            ],
+            Duration::from_millis(120),
+        );
+        assert!(result
+            .err()
+            .is_some_and(|e| e.message.contains("limit czasu")));
+    }
+
+    #[test]
     fn human_bytes() {
         assert_eq!(bytes_human(512), "512 B");
         assert_eq!(bytes_human(1024), "1.0 KiB");
@@ -1660,12 +1821,12 @@ mod tests {
         let base = InstallPlan {
             target_disk: PathBuf::from("/dev/vdb"),
             bootloader: Bootloader::Grub,
-            user: UserPlan {
+            user: Some(UserPlan {
                 login: "jan".to_string(),
                 fullname: "Jan".to_string(),
                 password: String::new(),
                 root_password: None,
-            },
+            }),
             hostname: "fern-linux".to_string(),
             locale: "pl_PL.UTF-8".to_string(),
             keymap: "pl".to_string(),
@@ -1682,11 +1843,31 @@ mod tests {
             reboot_after: false,
         };
         assert!(base.validate().is_ok());
+        let mut gui = base.clone();
+        gui.user = None;
+        assert!(gui.validate().is_err());
+        gui.login = LoginMode::Prompt;
+        assert!(gui.validate().is_ok());
+        gui.additional_packages.push("htop".into());
+        assert!(gui.validate().is_err());
         let mut bad = base.clone();
-        bad.user.login = "Root".to_string();
+        bad.user.as_mut().unwrap().login = "Root".to_string();
         assert!(bad.validate().is_err());
         let mut bad = base.clone();
         bad.mountpoint = PathBuf::from("/");
+        assert!(bad.validate().is_err());
+        bad.mountpoint = PathBuf::from("/mnt/..");
+        assert!(bad.validate().is_err());
+        let mut bad = base.clone();
+        bad.user.as_mut().unwrap().password = "ok\nroot:inne".into();
+        assert!(bad.validate().is_err());
+        for tz in ["/etc/passwd", "../UTC", ""] {
+            let mut bad = base.clone();
+            bad.timezone = tz.into();
+            assert!(bad.validate().is_err());
+        }
+        let mut bad = base.clone();
+        bad.keymap = "us\nKEYMAP=pl".into();
         assert!(bad.validate().is_err());
         let mut bad = base;
         bad.hostname = "zła nazwa".to_string();
@@ -1740,9 +1921,22 @@ mod tests {
 
     #[test]
     fn target_safety_rejects_root_disk() {
-        // Na hoście / leży na jakimś dysku: ten dysk musi być chroniony.
-        let protected = protected_block_disks();
-        assert!(!protected.is_empty(), "dysk z / musi być wykryty");
+        // Także w kontenerze, w którym / jest overlay, a /dev jest filtrowane.
+        let protected = BTreeSet::from(["nvme0n1".to_string(), "vda".to_string()]);
+        assert!(check_protected(&BTreeSet::from(["nvme0n1".into()]), &protected).is_err());
+        assert!(check_protected(&BTreeSet::from(["vdb".into()]), &protected).is_ok());
+        assert_eq!(
+            sysfs_name(Path::new("../../devices/pci/nvme/nvme0/nvme0n1/nvme0n1p3")),
+            Some("nvme0n1p3")
+        );
+        assert_eq!(
+            sysfs_name(Path::new("../../devices/virtio/block/vda/vda2")),
+            Some("vda2")
+        );
+        assert_eq!(
+            sysfs_name(Path::new("../../devices/virtual/block/dm-0")),
+            Some("dm-0")
+        );
     }
 
     #[test]
