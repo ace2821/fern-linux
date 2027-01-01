@@ -158,7 +158,7 @@ sudo mount -o subvol=@snapshots "$PART_BTRFS" "$TARGET/.snapshots"
 sudo mount -t vfat "$PART_ESP" "$TARGET/boot/efi"
 
 # --- pacstrap: te same pakiety co build-rootfs.sh (jądro linux-zen) ---
-EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs strace sudo which)
+EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar firefox nemo swaylock playerctl brightnessctl inter-font ttf-jetbrains-mono-nerd papirus-icon-theme grim slurp wl-clipboard seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs strace sudo which)
 # Jedyny dodatek ponad listę wzoru: btrfs-progs w gościu. Bez niego system
 # na btrfs nie ma narzędzia do migawki (faza 2+) ani fsck.btrfs w initramfs
 # (hook fsck mkinitcpio bierze binarki z celu). Hostowy btrfs-progs skrypt
@@ -206,17 +206,23 @@ if [ -f "$TARGET/etc/sudoers" ]; then
 fi
 sudo systemd-nspawn -D "$TARGET" sh -c 'echo root:root | chpasswd'
 sudo install -Dm644 -t "$TARGET/home/fern/.config/fern/services/" services/user/*.toml
-sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$TARGET/home/fern/.config/fern/wallpaper.jpg"
+sudo install -Dm644 branding/tapety/fern-lake.png "$TARGET/usr/share/backgrounds/fern-lake.png"
+sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$TARGET/usr/share/backgrounds/wallhaven-j3515p.jpg"
 sudo install -Dm644 branding/FernLinux-logo-512x512.png "$TARGET/usr/share/icons/hicolor/512x512/apps/fern-linux.png"
 sudo install -Dm644 branding/FernLinux-logo-512x512.png "$TARGET/usr/share/fern/logo.png"
-sudo install -Dm644 branding/fern-ascii-fastfetch.txt "$TARGET/usr/share/fern/fastfetch-ascii.txt"
-sudo install -Dm644 branding/fern-ascii-pfetch.txt "$TARGET/usr/share/fern/pfetch-ascii.txt"
-sudo install -Dm644 desktop/fastfetch/config.jsonc "$TARGET/home/fern/.config/fastfetch/config.jsonc"
-sudo install -Dm644 branding/fern-ascii-pfetch.txt "$TARGET/home/fern/.config/pfetch/ascii.txt"
+sudo scripts/qemu/install-fetch.sh "$TARGET" home/fern
 sudo install -Dm644 desktop/fuzzel/fuzzel.ini   "$TARGET/home/fern/.config/fuzzel/fuzzel.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$TARGET/home/fern/.config/gtk-3.0/settings.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$TARGET/home/fern/.config/gtk-4.0/settings.ini"
+sudo install -Dm644 branding/tapety/wallhaven-oglrv9.jpg "$TARGET/usr/share/backgrounds/wallhaven-oglrv9.jpg"
+sudo install -Dm644 desktop/labwc/menu.xml "$TARGET/home/fern/.config/labwc/menu.xml"
+sudo install -Dm644 desktop/labwc/environment "$TARGET/home/fern/.config/labwc/environment"
+sudo install -Dm755 desktop/waybar/media.sh "$TARGET/home/fern/.config/waybar/media.sh"
+sudo install -Dm755 desktop/labwc/power.sh "$TARGET/home/fern/.config/labwc/power.sh"
+sudo install -Dm644 desktop/mimeapps.list "$TARGET/home/fern/.config/mimeapps.list"
+sudo install -Dm644 desktop/xdg-terminals.list "$TARGET/home/fern/.config/xdg-terminals.list"
 sudo install -Dm644 desktop/labwc/rc.xml      "$TARGET/home/fern/.config/labwc/rc.xml"
+sudo install -Dm644 desktop/labwc/themerc-override      "$TARGET/home/fern/.config/labwc/themerc-override"
 sudo install -Dm644 desktop/labwc/autostart   "$TARGET/home/fern/.config/labwc/autostart"
 sudo install -Dm644 desktop/waybar/config.jsonc "$TARGET/home/fern/.config/waybar/config.jsonc"
 sudo install -Dm644 desktop/waybar/style.css    "$TARGET/home/fern/.config/waybar/style.css"

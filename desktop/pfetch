@@ -1,0 +1,11 @@
+#!/bin/sh
+# pfetch-rs wymaga jawnego wskazania pliku. Zachowaj wybór użytkownika.
+if [ -n "${PF_ASCII:-}${PF_CUSTOM_LOGOS:-}" ]; then
+    exec /usr/bin/pfetch "$@"
+fi
+for arg in "$@"; do
+    case "$arg" in
+        -l|--logo*|--ascii*|--file-raw*|--source*|--no-color|-h|--help|-v|--version) exec /usr/bin/pfetch "$@" ;;
+    esac
+done
+exec /usr/bin/pfetch --file-raw /usr/share/fern/pfetch-ascii.txt "$@"

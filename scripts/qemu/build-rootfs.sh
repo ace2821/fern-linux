@@ -18,7 +18,7 @@ mkdir -p build/vm
 rustc -O scripts/qemu/poweroff-after.rs -o build/poweroff-after
 
 # --- rootfs przez pacstrap (tylko raz; istnienie katalogu = gotowe) ---
-EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs strace sudo which)
+EXTRA_PKGS=(dbus networkmanager bluez greetd greetd-tuigreet labwc waybar firefox nemo swaylock playerctl brightnessctl inter-font ttf-jetbrains-mono-nerd papirus-icon-theme grim slurp wl-clipboard seatd fuzzel foot xorg-xwayland fbgrab pipewire pipewire-pulse wireplumber adwaita-icon-theme ttf-dejavu swaybg fastfetch plymouth pfetch-rs strace sudo which)
 mkdir -p "$ROOT"
 if [ ! -d "$ROOT/usr/lib" ]; then
     echo "== pacstrap: base + linux-zen + pakiety usług -> $ROOT (sudo, może potrwać) =="
@@ -63,17 +63,23 @@ fi
 # Hasło roota WYŁĄCZNIE dla obrazu smoke QEMU (agetty już bez autologin).
 sudo systemd-nspawn -D "$ROOT" sh -c 'echo root:root | chpasswd' 
 sudo install -Dm644 -t "$ROOT/home/fern/.config/fern/services/" services/user/*.toml
-sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$ROOT/home/fern/.config/fern/wallpaper.jpg"
+sudo install -Dm644 branding/tapety/fern-lake.png "$ROOT/usr/share/backgrounds/fern-lake.png"
+sudo install -Dm644 branding/tapety/wallhaven-j3515p.jpg "$ROOT/usr/share/backgrounds/wallhaven-j3515p.jpg"
 sudo install -Dm644 branding/FernLinux-logo-512x512.png "$ROOT/usr/share/icons/hicolor/512x512/apps/fern-linux.png"
 sudo install -Dm644 branding/FernLinux-logo-512x512.png "$ROOT/usr/share/fern/logo.png"
-sudo install -Dm644 branding/fern-ascii-fastfetch.txt "$ROOT/usr/share/fern/fastfetch-ascii.txt"
-sudo install -Dm644 branding/fern-ascii-pfetch.txt "$ROOT/usr/share/fern/pfetch-ascii.txt"
-sudo install -Dm644 desktop/fastfetch/config.jsonc "$ROOT/home/fern/.config/fastfetch/config.jsonc"
-sudo install -Dm644 branding/fern-ascii-pfetch.txt "$ROOT/home/fern/.config/pfetch/ascii.txt"
+sudo scripts/qemu/install-fetch.sh "$ROOT" home/fern
 sudo install -Dm644 desktop/fuzzel/fuzzel.ini   "$ROOT/home/fern/.config/fuzzel/fuzzel.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$ROOT/home/fern/.config/gtk-3.0/settings.ini"
 sudo install -Dm644 desktop/gtk3-settings.ini   "$ROOT/home/fern/.config/gtk-4.0/settings.ini"
+sudo install -Dm644 branding/tapety/wallhaven-oglrv9.jpg "$ROOT/usr/share/backgrounds/wallhaven-oglrv9.jpg"
+sudo install -Dm644 desktop/labwc/menu.xml "$ROOT/home/fern/.config/labwc/menu.xml"
+sudo install -Dm644 desktop/labwc/environment "$ROOT/home/fern/.config/labwc/environment"
+sudo install -Dm755 desktop/waybar/media.sh "$ROOT/home/fern/.config/waybar/media.sh"
+sudo install -Dm755 desktop/labwc/power.sh "$ROOT/home/fern/.config/labwc/power.sh"
+sudo install -Dm644 desktop/mimeapps.list "$ROOT/home/fern/.config/mimeapps.list"
+sudo install -Dm644 desktop/xdg-terminals.list "$ROOT/home/fern/.config/xdg-terminals.list"
 sudo install -Dm644 desktop/labwc/rc.xml      "$ROOT/home/fern/.config/labwc/rc.xml"
+sudo install -Dm644 desktop/labwc/themerc-override      "$ROOT/home/fern/.config/labwc/themerc-override"
 sudo install -Dm644 desktop/labwc/autostart   "$ROOT/home/fern/.config/labwc/autostart"
 sudo install -Dm644 desktop/waybar/config.jsonc "$ROOT/home/fern/.config/waybar/config.jsonc"
 sudo install -Dm644 desktop/waybar/style.css    "$ROOT/home/fern/.config/waybar/style.css"
