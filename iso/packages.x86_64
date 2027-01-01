@@ -170,3 +170,17 @@ fern-snap
 fern-panel
 fern-settings
 fern-setup
+
+# Pulpit Fern
+firefox
+nemo
+swaylock
+playerctl
+brightnessctl
+inter-font
+ttf-jetbrains-mono
+ttf-jetbrains-mono-nerd
+papirus-icon-theme
+grim
+slurp
+wl-clipboard

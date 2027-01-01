@@ -1,0 +1,18 @@
+# NetworkManager aktywuje ten sam proces przez D-Bus. Na konsoli bez
+# sysloga komunikaty trafiały też na ekran logowania. Uruchom go z logiem
+# zanim NetworkManager poprosi o nazwę na magistrali.
+[Unit]
+Description = "Obsługa modemów"
+After = ["dbus.service", "udev-trigger.service"]
+Before = ["network-manager.service"]
+Requires = ["dbus.service"]
+
+[Service]
+Type = "dbus"
+BusName = "org.freedesktop.ModemManager1"
+ExecStart = "/usr/bin/ModemManager --log-file=/run/trinit/log/modem-manager.log"
+Restart = "on-failure"
+RestartSec = 2
+
+[Install]
+WantedBy = ["multi-user.target"]

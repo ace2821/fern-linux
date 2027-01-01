@@ -7,7 +7,7 @@ echo "== Fern Linux: customize_airootfs =="
 
 # Rebranding: os-release, hostname, issue, motd.
 sed -i -e 's/^NAME=.*/NAME="Fern Linux"/' -e 's/^PRETTY_NAME=.*/PRETTY_NAME="Fern Linux"/' \
-    -e 's/^ID=.*/ID=fern/' -e 's|^HOME_URL=.*|HOME_URL="https://fern-linux.local/"|' \
+    -e 's/^ID=.*/ID=fern/' -e 's|^HOME_URL=.*|HOME_URL="https://ace2821.github.io/fern-linux-site/"|' \
     /usr/lib/os-release || true
 grep -qx 'ID_LIKE=arch' /usr/lib/os-release || sed -i '/^ID=fern/a ID_LIKE=arch' /usr/lib/os-release
 echo fern-linux > /etc/hostname
@@ -34,15 +34,14 @@ chmod 0440 /etc/sudoers.d/live
 usermod -aG seat,video greeter || true
 
 # --- Calamares usunięty z ISO (FE Installer jest jedynym instalatorem) ---
-# build-iso.sh może jeszcze skopiować pakiet z AUR do /root/packages;
-# nie rozpakowujemy go i kasujemy, żeby nie puchł squashfs.
-rm -f /root/packages/calamares-*.pkg.tar.zst 2>/dev/null || true
-rmdir /root/packages 2>/dev/null || true
 # Configi/branding Calamaresa zostają w repo (historyczna specyfikacja
 # backendu), ale nie jadą w ISO bez pakietu.
 rm -rf /etc/calamares /usr/share/calamares
 
 # --- pliki Fern Linux przygotowane przez build-iso.sh w /root/fern-files ---
+for path in services-system services-user skel; do
+    [[ -d "/root/fern-files/$path" ]] || { echo "Brak fern-files/$path" >&2; exit 1; }
+done
 if [ -d /root/fern-files ]; then
     install -d /usr/lib/fern/services
     cp -a /root/fern-files/services-system/. /usr/lib/fern/services/
@@ -78,7 +77,7 @@ if [ -d /root/fern-files ]; then
     printf '%s\n' \
         '# Fern Linux live: kiosk FE Installera (tty1). Ratunkowy shell: tty2.' \
         'for _ in $(seq 1 60); do' \
-        '  [ -e /dev/dri/card0 ] && [ -n "$(ls /dev/input/by-path 2>/dev/null)" ] && [ -S /run/seatd.sock ] && break' \
+        '  compgen -G "/dev/dri/card[0-9]*" >/dev/null && [ -n "$(ls /dev/input/by-path 2>/dev/null)" ] && [ -S /run/seatd.sock ] && break' \
         '  sleep 0.25' \
         'done' \
         'exec /usr/bin/trinit --user' > /home/live/.bash_profile
@@ -121,6 +120,16 @@ RestartSec = 1
 [Install]
 WantedBy = ["multi-user.target"]
 TOML
+
+# Po instalacji wszystkich fontów odbuduj indeks dla GTK, Waybara i Fuzzela.
+fc-cache -f
+
+# Zachowaj indeksy Archa dla wyszukiwarki przy pierwszym uruchomieniu.
+for db in core extra; do
+    if [[ -s /var/lib/pacman/sync/$db.db ]]; then
+        install -Dm644 "/var/lib/pacman/sync/$db.db" "/usr/share/fern/$db.db"
+    fi
+done
 
 # --- Plymouth: motyw Fern jako domyślny ---
 if [ -d /usr/share/plymouth/themes/fern ]; then
