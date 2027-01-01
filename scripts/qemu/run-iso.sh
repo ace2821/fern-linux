@@ -68,7 +68,7 @@ if [[ "$arch" == aarch64 ]]; then
         -device virtio-scsi-pci -device scsi-cd,drive=cd,bootindex=1 \
         -drive "file=$INSTALL_DISK,if=virtio,format=raw" \
         "${SERIAL_ARGS[@]}" "${DISPLAY_ARGS[@]}" \
-        -nic user,model=virtio-net-pci -no-reboot || status=$?
+        -netdev user,id=lan -device virtio-net-pci,netdev=lan,romfile= -no-reboot || status=$?
 else
     timeout "$TIMEOUT" qemu-system-x86_64 \
         -machine q35 -enable-kvm -cpu host -m 4096 \

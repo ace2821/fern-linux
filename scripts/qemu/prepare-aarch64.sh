@@ -9,6 +9,8 @@ if [[ -f "$root/etc/passwd" ]]; then
 fi
 sed -i -e 's/^arch=.*/arch="aarch64"/' \
     -e '/^bootmodes=(/,+1c bootmodes=("uefi.systemd-boot")' "$profile/profiledef.sh"
+# Jądro linux-aarch64 nie obsługuje SquashFS z kompresją Zstandard.
+echo "airootfs_image_tool_options=('-comp' 'gzip' '-Xcompression-level' '4' '-b' '1M')" >> "$profile/profiledef.sh"
 # Na ARM nie dostarczamy Memtest86+. W profilu roboczym zostaw tylko wpisy systemu.
 for entry in "$profile"/efiboot/loader/entries/03-*.conf; do
     [[ ! -e "$entry" ]] || mv "$entry" "$profile/"
