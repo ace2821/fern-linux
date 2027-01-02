@@ -1,5 +1,14 @@
 # SDDM + seat pod Trinit: spike (2026-12-19)
 
+## Wynik z 2 stycznia 2027
+
+Po instalacji x86_64 w QEMU zadziałało logowanie hasłem w SDDM do sesji
+Fern (labwc). Wpis fern.desktop uruchamia trinit --user. Drugi rozruch
+i ponowne logowanie również się powiodły. SDDM jest teraz zaznaczony
+domyślnie w kreatorze. Automatyczne logowanie nadal obsługuje greetd.
+
+Poniższy test z grudnia dotyczył wcześniejszego wariantu z autologowaniem.
+
 ## Cel
 Sprawdzić, czy SDDM (wybrany przez właściciela greeter) zadziała pod Trinit
 bez systemd-logind, z seatd.

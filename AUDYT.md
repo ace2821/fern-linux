@@ -1,3 +1,88 @@
+# Fern Linux — 2 stycznia 2027
+
+## Waybar i sesja labwc
+
+Kliknięcie godziny otwiera centrum sterowania. Kliknięcie tytułu utworu
+lub prawy przycisk na dowolnej ikonie odtwarzacza otwiera panel multimediów.
+Lewy przycisk na ikonach zachowuje działanie poprzedni, pauza, następny.
+Dolny dock pozostaje w tym samym procesie Waybara.
+
+- W `desktop/labwc/` dostosowałem skrypty użytkownika do profilu Ferna.
+  Oba okna GTK4 korzystają z layer-shell. Wspólny `panel.sh` sprawdza,
+  do którego okna należy zapisany PID. Ścieżki zależą od katalogu domowego
+  i środowiska sesji. Hasło Wi-Fi trafia na wejście nmcli. Usunąłem prywatną
+  nazwę sieci i zapis dziennika w katalogu innego programu.
+- W `desktop/waybar/config.jsonc` zdefiniowałem kliknięcia i włączyłem
+  kodowanie znaków specjalnych w metadanych. W `scripts/qemu/build-iso.sh`,
+  `iso/profiledef.sh` i obu pełnych listach pakietów dodałem pliki sesji,
+  uprawnienia skryptu, narzędzia Bluetooth i DDC/CI oraz biblioteki GTK.
+- Początkowo oba okna działały, ale Waybar nie miał sesji D-Bus.
+  Usługa `services/user/labwc.toml` uruchamia teraz kompozytor przez
+  dbus-run-session, kiedy zmienna DBUS_SESSION_BUS_ADDRESS jest pusta.
+  Wspólny adres jest potrzebny do obsługi odtwarzaczy MPRIS.
+- Zapytania do LRCLIB i lyrics.ovh wymagają kliknięcia „Pobierz tekst”.
+  Okładka może pochodzić z adresu przekazanego przez odtwarzacz. Pamięć
+  podręczna panelu jest w `~/.cache/media-panel/`.
+
+## Logowanie
+
+SDDM jest zaznaczony w kreatorze przy pierwszym uruchomieniu profilu
+graficznego. Zachowałem greetd, autologowanie oraz konsolę w profilu
+terminalowym. Zmiany dotyczą `trinit/fern-setup/src/gui.rs` i pakietu
+fern-setup 0.1.0-5. Do pełnych obrazów dołączyłem SDDM, Qt 6, Xorg
+i sesję `fern.desktop` wywołującą `trinit --user`. W metadanych
+istniejącego motywu wskazałem Qt 6. W chroot użytkownik sddm otrzymuje
+grupy seat i video.
+
+Po instalacji FE wyłącza osobną jednostkę sddm, żeby dwa procesy nie
+zajęły tej samej konsoli. Istniejąca jednostka `greetd.service` odczytuje
+`login=sddm` ze znacznika konfiguracji i uruchamia SDDM przez exec.
+Dlatego w wyniku `trictl status` widać nazwę greetd także przy graficznym
+ekranie hasła. Proces można rozpoznać przez `pgrep -a sddm`.
+Wybór pozostaje na dysku. Nie zmieniałem ustawień na istniejących kontach
+ani trybu instalacji CLI z podanym kontem.
+
+## Weryfikacja
+
+1. Przeszło 317 testów Rust, cargo fmt i Clippy z ostrzeżeniami traktowanymi
+   jako błędy. Testy sterowania Trinitem wymagały lokalnych gniazd Unix.
+2. W obu pełnych ISO z 2 stycznia sprawdziłem zawartość SquashFS
+   i start FE Installera w QEMU. Sumy SHA-256 konfiguracji usługi labwc,
+   skryptu odtwarzacza i konfiguracji Waybara w systemie live odpowiadają
+   źródłom z wersji `1edcb34`. Oba obrazy zawierają SDDM 0.21.0-7
+   i fern-setup 0.1.0-5.
+3. Na x86_64 z KVM i OVMF zainstalowałem labwc i GRUB na pustym dysku
+   20 GiB. Bez ISO kreator zaproponował SDDM. Utworzyłem konto i po wpisaniu
+   hasła uruchomiłem sesję Fern (labwc). Na pierwszej maszynie sprawdziłem
+   też ponowne logowanie po restarcie i poprawkę D-Bus. Na drugiej powtórzyłem
+   instalację z gotowego ISO. Pliki na świeżym koncie mają identyczne sumy
+   jak w źródłach. Oba panele otworzyłem z belki. Odtwarzacz testowy MPRIS
+   udostępniał tylko metadane i sterowanie. Waybar pokazał tytuł, a program
+   odebrał wywołania Previous, PlayPause i Next. Sprawdziłem również
+   otwieranie panelu prawym przyciskiem oraz zamykanie okien.
+4. ARM64 uruchomił się w QEMU virt z UEFI i wyświetlił instalator.
+   Po zamknięciu usług w systemie live na procesorach max i Cortex-A72
+   firmware EDK II zgłosiło błąd obsługi pamięci przy wywołaniu EFI.
+   Z EDK II silent i highmem=off przeszedłem instalację labwc na dysku
+   20 GiB. Przy restarcie po zatrzymaniu Trinita pojawiły się błędy
+   odczytu sr0 i SquashFS. Z dysku bez ISO wystartował kreator konta.
+   Zalogowałem się przez SDDM do labwc i otworzyłem centrum sterowania.
+   Sterowanie odtwarzaczem sprawdziłem na x86_64.
+   Nie sprawdzałem fizycznej karty Wi-Fi, Bluetooth, baterii ani DDC/CI
+   na zewnętrznym monitorze.
+5. W obu wersjach językowych dokumentacji jest po 19 rozdziałów.
+   Sprawdziłem osiem stron, odnośniki wewnętrzne, wygląd w Firefoksie,
+   opublikowane pliki HTML, arkusz stylów i zrzuty. Poprawiłem przykład
+   filtrowania listy usług, bo trictl status zwraca cały wykaz.
+6. Profile Minimal pozostają z 1 stycznia. Pełne instalacje z 2 stycznia
+   zawierają panele i SDDM. Wydania testowe są przeznaczone do QEMU.
+   Pobieranie na stronie korzysta z bezpośrednich adresów plików
+   w GitHub Releases. Pakiety Ferna pozostają niepodpisane.
+
+Poniższe wpisy opisują wcześniejsze wersje i wyniki ich testów.
+
+---
+
 # Fern Linux — wyniki testów z 1 stycznia 2027
 
 ## Najważniejsze ustalenia

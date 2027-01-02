@@ -4,6 +4,13 @@ Zasada: **jedno zadanie = jeden etap pracy**. Zaczynaj od góry. Zadanie
 zrobione → odhacz `[x]`, dopisz datę i jedno zdanie, jak sprawdzić, że działa.
 Nie zaczynaj następnego bez "ok" właściciela.
 
+## [x] SDDM, panele Waybara i dokumentacja — 2027-01-02
+
+Po instalacji x86_64 zaloguj się w SDDM do sesji Fern (labwc).
+Kliknij zegar, tytuł na środku i prawym przyciskiem ikony odtwarzania.
+Sprawdź widoczność odtwarzacza przez playerctl -l. Testy, ograniczenia
+i ścieżki opisuje [AUDYT.md](AUDYT.md).
+
 ## [x] Strona PL/EN i profile ISO — 2027-01-01
 
 Sprawdź przełącznik języków na każdej podstronie, zdjęcie lasu w nagłówku
@@ -20,7 +27,7 @@ pojawić się karta fern-setup. Wyszukaj htop, zaznacz aktualizację i zakończ
 konfigurację. Po zalogowaniu sprawdź dock, Super, Super+E i menu pulpitu.
 Po restarcie ma wystąpić tylko ekran logowania. Wyniki są w [AUDYT.md](AUDYT.md).
 
-**[ ] Przed publikacją** sprawdzić licencję tapety, podpisać
+**[ ] Przed wydaniem stabilnym** sprawdzić licencję tapety, podpisać
 pakiety, przetestować Wi-Fi i pozostałe profile pulpitów.
 
 ## [x] Audyt, poprawki startu i instalacji oraz nowy wygląd Fern — 2026-12-31
@@ -436,11 +443,11 @@ Duży etap po wywiadzie z właścicielem 2026-12-19. Plany:
 - [x] `fern-setup` CLI (2026-12-19): konto użytkownika, logowanie
   (SDDM/greetd/autologin), pakiety repo + AUR przez paru jako user,
   aktualizacja `fpkg -Syu` z migawką, atomowy marker, `--dry-run` (9 testów)
-- [ ] setup pierwszego bootu (GUI): ekrany nad `fern-setup`, podpięcie pod
+- [x] setup pierwszego bootu (GUI): ekrany nad `fern-setup`, podpięcie pod
   usługę oneshot przed greeterem, wejście do pulpitu bez reboota
 - [x] spike SDDM + seat w QEMU (2026-12-19): greeter działa bez logind,
-  ale handoff sesji SDDM nieudowodniony → greetd domyślny dla labwc
-  (`docs/sddm-seat-spike.md`); elogind nie istnieje w repo ani AUR
+  2 stycznia 2027 sprawdzono logowanie hasłem do labwc przez SDDM
+  w QEMU. Szczegóły w `docs/sddm-seat-spike.md`.
 - [x] `fern-settings` 0.1.0-2 (2026-12-20): centrum ustawień BlinkWC w stylu
   macOS, 6 stron, czarny akcent domyślny, komunikaty zwrotne i czytelne etykiety; pakiet w `[fern]`
 - [ ] fork labwc (`fern-wm`) i integracja DE w ISO

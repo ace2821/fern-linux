@@ -80,7 +80,17 @@ Zakończ konfigurację i przejdź do sesji. Przy następnym rozruchu
 system odczyta `/var/lib/fern/setup.done` i pominie kreator.
 Testowy tryb wiersza poleceń FE z kontem nadal działa oddzielnie.
 
+Od pełnego obrazu z 2 stycznia domyślną opcją logowania w kreatorze
+dla pulpitu jest **SDDM**. Wybierz sesję **Fern (labwc)**. Pozostałe
+opcje to tekstowy greetd i logowanie automatyczne. Profil terminalowy
+uruchamia konsolę. Nowe ustawienia nie zmieniają już istniejących kont.
+
 ## Sterowanie labwc
+
+Kliknij zegar na górnej belce, aby otworzyć centrum sterowania.
+Panel odtwarzacza otworzysz kliknięciem tytułu lub prawym przyciskiem
+na jednym z przycisków sterowania. Odtwarzacz musi obsługiwać MPRIS.
+[Opis paneli i diagnostyka](https://ace2821.github.io/fern-linux-site/docs.html#waybar).
 
 | Czynność | Skrót |
 | --- | --- |

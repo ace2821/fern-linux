@@ -1,5 +1,12 @@
 # PLAN.md — etapy Fern Linux od zera do działającego systemu w QEMU
 
+## Aktualizacja z 2 stycznia 2027
+
+W profilach graficznych kreator proponuje SDDM. Sesja Fern uruchamia
+labwc, a jeśli brakuje magistrali sesji, korzysta z dbus-run-session.
+Waybar otwiera centrum sterowania i panel multimediów. Instrukcje
+użytkownika znajdują się w website/docs.html oraz website/en/docs.html.
+
 ## Aktualizacja z 1 stycznia 2027
 
 Profile pełne i Minimal mają osobne listy pakietów x86_64 oraz AArch64.
