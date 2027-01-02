@@ -32,6 +32,7 @@ chmod 0440 /etc/sudoers.d/live
 
 # Greeter greetd: dostęp do seata i urządzeń wideo.
 usermod -aG seat,video greeter || true
+usermod -aG seat,video sddm
 
 # --- Calamares usunięty z ISO (FE Installer jest jedynym instalatorem) ---
 # Configi/branding Calamaresa zostają w repo (historyczna specyfikacja

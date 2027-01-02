@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Fern (labwc)
+Exec=/usr/bin/trinit --user
+TryExec=/usr/bin/trinit
+Type=Application
+DesktopNames=labwc;

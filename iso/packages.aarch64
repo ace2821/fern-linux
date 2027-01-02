@@ -34,6 +34,10 @@ nbd
 sudo
 modemmanager
 bluez
+sddm
+xorg-server
+qt6-declarative
+qt6-svg
 greetd
 greetd-tuigreet
 labwc

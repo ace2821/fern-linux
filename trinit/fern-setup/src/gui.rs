@@ -135,10 +135,9 @@ fn build(app: &gtk::Application, self_test: bool) {
     stack.add_named(&account_page, Some(STEP_NAMES[0]));
 
     // Krok 2: logowanie.
-    let (login_page, sddm_btn, greetd_btn, autologin_btn) = page_login();
+    let (login_page, sddm_btn, greetd_btn, autologin_btn) = page_login(terminal);
     if terminal {
         autologin_btn.set_sensitive(false);
-        sddm_btn.set_visible(false);
         greetd_btn.set_label(Some("Konsola tekstowa"));
     }
     stack.add_named(&login_page, Some(STEP_NAMES[1]));
@@ -505,7 +504,9 @@ fn page_account() -> (
 }
 
 /// Krok „Logowanie": sposób logowania (radio).
-fn page_login() -> (
+fn page_login(
+    terminal: bool,
+) -> (
     gtk::ScrolledWindow,
     gtk::CheckButton,
     gtk::CheckButton,
@@ -513,12 +514,14 @@ fn page_login() -> (
 ) {
     let (page, content) = wizard_page("Sposób logowania");
     let sddm = gtk::CheckButton::with_label("SDDM (graficzny ekran logowania)");
-    let greetd = gtk::CheckButton::with_label("Logowanie z hasłem");
+    let greetd = gtk::CheckButton::with_label("greetd (logowanie tekstowe)");
     let autologin = gtk::CheckButton::with_label("Logowanie automatyczne");
     greetd.set_group(Some(&sddm));
     autologin.set_group(Some(&sddm));
-    sddm.set_visible(Path::new("/usr/bin/sddm").is_file());
-    greetd.set_active(true);
+    let graphical = use_sddm(terminal, Path::new("/usr/bin/sddm").is_file());
+    sddm.set_visible(graphical);
+    sddm.set_active(graphical);
+    greetd.set_active(!graphical);
     content.append(&sddm);
     content.append(&greetd);
     content.append(&autologin);
@@ -1208,6 +1211,18 @@ fn account_error(
     None
 }
 
+fn use_sddm(terminal: bool, installed: bool) -> bool {
+    !terminal && installed
+}
+
+#[test]
+fn sddm_only_for_graphical_profiles_with_sddm_installed() {
+    assert!(use_sddm(false, true));
+    assert!(!use_sddm(false, false));
+    assert!(!use_sddm(true, true));
+    assert!(!use_sddm(true, false));
+}
+
 /// Wybrany sposób logowania z przycisków radio.
 fn login_choice(
     _sddm: &gtk::CheckButton,
@@ -1232,7 +1247,7 @@ fn login_label(
     match login_choice(sddm, greetd, autologin) {
         // (sddm jest tu tylko dla symetrii z login_choice)
         LoginChoice::Sddm => "SDDM",
-        LoginChoice::Greetd => "Logowanie z hasłem",
+        LoginChoice::Greetd => "greetd",
         LoginChoice::Autologin => "autologin",
     }
 }
