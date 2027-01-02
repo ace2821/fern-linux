@@ -29,6 +29,7 @@
 <a href="#sha256">Verify the download</a>
 <a href="#qemu">First boot in QEMU</a>
 <a href="#fe-installer">Install with FE Installer</a>
+<a href="#partycjonowanie">Dual boot and partitions</a>
 <a href="#setup">Account and first sign-in</a>
 <a href="#minimal">Using Minimal</a>
 <strong>Desktop</strong>
@@ -84,11 +85,28 @@
 <ol>
 <li><strong>Language.</strong> Choose a language and wait for checks of storage, networking, input devices, graphics and the package source. If storage is missing, check that QEMU has a VirtIO disk attached.</li>
 <li><strong>Network.</strong> Connect Ethernet or set up Wi-Fi. For an offline install, choose labwc or the terminal profile later. Other environments need package downloads.</li>
-<li><strong>Disk.</strong> Match the name, model and capacity to the VM settings. A VirtIO disk is often named <code>/dev/vda</code>. <strong>Installation erases the existing partitions and data on the selected disk.</strong> Stop if you cannot identify the device.</li>
+<li><strong>Disk.</strong> Match the name, model and capacity to the VM settings. Choose a <a href="#partycjonowanie">partitioning mode</a>. <strong>Erase disk deletes all partitions on that drive.</strong> Stop if you cannot identify the device.</li>
 <li><strong>Environment.</strong> Choose labwc for the Waybar top panel, bottom dock, Fuzzel and Fern applications. The terminal profile starts a console login.</li>
-<li><strong>Review.</strong> Check the target and boot loader again. GRUB is the tested choice for x86_64 and the required choice for ARM64. Confirm erasure only after verifying the details.</li>
+<li><strong>Review.</strong> Check the target, file systems and boot loader again. Dual boot and manual partitioning use GRUB. On x86_64 you can also select Triboot when erasing a disk.</li>
 <li><strong>Installation.</strong> Wait for file copying, initramfs generation and boot loader installation to finish. Once the installer reports success, eject the ISO and boot the disk using the same firmware mode.</li>
 </ol>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="partycjonowanie"><h2>Dual boot and manual partitioning</h2>
+<p>Full images marked <strong>2027.01.02-2</strong> offer three modes on the <strong>Partitioning</strong> screen. The earlier image from the same day only supports a full disk wipe. Run <code>pacman -Q fe-installer</code> to check. The new options require version 0.1.0-23 or later.</p>
+<p><strong>Back up your data first.</strong> For a trial, copy your VM disk and UEFI variables file. Identify the target by its size, model and partition layout. Device names can change when you attach another drive.</p>
+<pre><code>lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTTYPE,MOUNTPOINTS
+efibootmgr -v</code></pre>
+<h3>Installing alongside another system</h3>
+<p>Choose <strong>Dual boot</strong>. You need a GPT disk with a FAT EFI system partition and at least 8 GiB of contiguous unallocated space. Free space inside an NTFS or ext4 volume still belongs to that system. If it occupies the entire disk, shrink the volume beforehand using its own tools. Fern leaves existing partition boundaries in place.</p>
+<a class="shot" href="../assets/dual-boot.png"><img width="1280" height="800" loading="lazy" src="../assets/dual-boot.png" alt="Dual boot preview in Polish showing an existing EFI partition and ext4 volume alongside space for Fern"></a>
+<p>In this example <code>/dev/vda3</code> is the EFI partition and <code>/dev/vda6</code> holds the existing file system. The blue segment shows the space reserved for Fern. Reduce the size in MiB to leave some unallocated space. <strong>Create /</strong> makes a new Btrfs file system. The partitioning tool assigns the new partition number.</p>
+<p>The installer adds <code>EFI/fern</code> to the shared EFI partition. It preserves the file system and the previous <code>EFI/BOOT</code> fallback loader. You need 16 MiB free on the EFI partition and writable UEFI variables. GRUB lists recognised loaders on the selected EFI partition, including Windows Boot Manager, shim and GRUB. If no loader is recognised, the installer stops before creating a partition. Check which EFI partition you chose. Avoid using erase mode to bypass this check.</p>
+<h3>Manual partitioning</h3>
+<p>Select <strong>Create /</strong> on unallocated space or choose <strong>Format /</strong> on an existing Linux partition. The latter <strong>deletes all data on that partition</strong>. An orange segment and a warning identify the affected partition. A separate row indicates which partition will mount at <code>/boot/efi</code>. If several EFI partitions are available, choose the one you want to use.</p>
+<a class="shot" href="../assets/manual-partitions.png"><img width="1280" height="800" loading="lazy" src="../assets/manual-partitions.png" alt="Manual mode in Polish warning that the selected Linux partition will be formatted"></a>
+<p>On an empty disk the editor reserves 512 MiB for a new EFI partition. Allocate the rest to Fern or leave part of it unallocated. Both modes use GRUB. After changing a disk, select <strong>Refresh</strong> and review the plan again. FE compares the layout with the original scan before making changes and stops if they differ.</p>
+<p>After installation eject the ISO and try both GRUB entries. If either fails, compare <code>efibootmgr -v</code> against the output saved before installation. The installation log is in <code>/var/log/fern-install.log</code>.</p>
 <a class="back" href="#main">Back to contents ↑</a>
 </section>
 <section id="setup"><h2>Account and first sign-in</h2>

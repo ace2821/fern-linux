@@ -29,6 +29,7 @@
 <a href="#sha256">Sprawdzanie sumy SHA-256</a>
 <a href="#qemu">Pierwszy start w QEMU</a>
 <a href="#fe-installer">Instalacja krok po kroku</a>
+<a href="#partycjonowanie">Dual boot i partycje</a>
 <a href="#setup">Konto i pierwsze logowanie</a>
 <a href="#minimal">Praca z Minimal</a>
 <strong>Sesja</strong>
@@ -84,11 +85,28 @@
 <ol>
 <li><strong>Język.</strong> Wybierz język i poczekaj na wyniki sprawdzania dysku, sieci, urządzeń wejściowych, grafiki oraz źródła pakietów. Jeśli brakuje dysku, sprawdź podłączenie obrazu VirtIO w QEMU.</li>
 <li><strong>Sieć.</strong> Podłącz sieć przewodową albo skonfiguruj Wi-Fi. Jeśli chcesz pracować offline, wybierz później labwc lub profil terminalowy. Dodatkowe środowiska wymagają pobrania pakietów.</li>
-<li><strong>Dysk.</strong> Porównaj nazwę, model i pojemność z ustawieniami maszyny. W QEMU dysk VirtIO często ma nazwę <code>/dev/vda</code>. <strong>Instalacja usuwa dotychczasowe partycje i dane na wybranym dysku.</strong> Jeśli nie rozpoznajesz urządzenia, przerwij instalację.</li>
+<li><strong>Dysk.</strong> Porównaj nazwę, model i pojemność z ustawieniami maszyny. Wybierz <a href="#partycjonowanie">tryb partycjonowania</a>. <strong>Tryb „Wymaż dysk” usuwa wszystkie partycje z tego urządzenia.</strong> Jeśli nie rozpoznajesz dysku, przerwij instalację.</li>
 <li><strong>Środowisko.</strong> Wybierz labwc, aby otrzymać górną belkę Waybar, dolny dock, Fuzzel i domyślne aplikacje Ferna. Profil terminalowy uruchamia logowanie w konsoli.</li>
-<li><strong>Podsumowanie.</strong> Sprawdź ponownie cel oraz wybór programu rozruchowego. GRUB jest sprawdzonym wyborem dla x86_64 i wymaganym wyborem na ARM64. Potwierdź wymazanie dopiero po weryfikacji danych.</li>
+<li><strong>Podsumowanie.</strong> Sprawdź cel, systemy plików i program rozruchowy. Dual boot i ręczne partycjonowanie korzystają z GRUB-a. Na x86_64 przy wymazywaniu całego dysku możesz też wybrać Triboot.</li>
 <li><strong>Instalacja.</strong> Poczekaj na zakończenie kopiowania plików, tworzenia initramfs i instalacji programu rozruchowego. Po komunikacie o sukcesie odłącz ISO i uruchom maszynę z dysku w tym samym trybie firmware.</li>
 </ol>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="partycjonowanie"><h2>Dual boot i ręczne partycjonowanie</h2>
+<p>W pełnym obrazie <strong>2027.01.02-2</strong> wybór trybu jest na ekranie <strong>Partycjonowanie</strong>. Wcześniejszy obraz z tego samego dnia obsługuje tylko wymazywanie. Sprawdź numer pakietu poleceniem <code>pacman -Q fe-installer</code>. Nowe opcje są dostępne od wersji 0.1.0-23.</p>
+<p><strong>Najpierw wykonaj kopię danych.</strong> Do próby użyj kopii dysku maszyny wirtualnej i jej pliku zmiennych UEFI. Porównaj rozmiar, model i układ partycji. Nazwa urządzenia może się zmienić po podłączeniu kolejnego dysku.</p>
+<pre><code>lsblk -o NAME,SIZE,MODEL,FSTYPE,PARTTYPE,MOUNTPOINTS
+efibootmgr -v</code></pre>
+<h3>Instalacja obok drugiego systemu</h3>
+<p>Wybierz <strong>Dual boot</strong>. Potrzebujesz dysku GPT z partycją EFI w formacie FAT oraz co najmniej 8 GiB nieprzydzielonego miejsca w jednym obszarze. Wolne miejsce wewnątrz NTFS lub ext4 wciąż należy do tamtego systemu. Jeśli zajmuje on cały dysk, wcześniej zmniejsz jego partycję w jego własnych narzędziach. Instalator Ferna nie przesuwa granic istniejących partycji.</p>
+<a class="shot" href="assets/dual-boot.png"><img width="1280" height="800" loading="lazy" src="assets/dual-boot.png" alt="Dual boot z zachowaniem EFI i ext4 oraz nowym obszarem dla Ferna"></a>
+<p>Na przykładzie partycja <code>/dev/vda3</code> zawiera EFI, a <code>/dev/vda6</code> istniejący system plików. Niebieski odcinek pokazuje planowane miejsce dla Ferna. Zmniejsz wartość w MiB, jeśli część obszaru ma pozostać wolna. Wiersz <strong>Utwórz /</strong> oznacza nowy system plików Btrfs. Numer nowej partycji przydzieli narzędzie do obsługi GPT.</p>
+<p>Do wspólnej partycji EFI instalator dopisuje katalog <code>EFI/fern</code>. Nie formatuje jej i zachowuje dotychczasowy plik startowy <code>EFI/BOOT</code>. Potrzeba 16 MiB wolnego miejsca na EFI i dostępu do zmiennych UEFI. GRUB otrzymuje wpisy rozpoznanych programów rozruchowych na wybranej EFI, między innymi Windows Boot Manager, shim i GRUB. Jeśli instalator nie rozpozna żadnego, przerwie operację przed dodaniem partycji. Sprawdź wtedy wybraną EFI. Nie przełączaj na wymazywanie, żeby ominąć blokadę.</p>
+<h3>Ręczne partycje</h3>
+<p>Wybierz <strong>Utwórz /</strong> w wolnym obszarze lub wskaż istniejącą partycję linuksową przyciskiem <strong>Formatuj /</strong>. Ten drugi wybór <strong>usuwa wszystkie dane na wskazanej partycji</strong>. Pomarańczowy odcinek i ostrzeżenie pokazują jej położenie oraz nazwę. Oddzielny wiersz wskazuje EFI montowaną w <code>/boot/efi</code>. Gdy na dysku jest kilka odpowiednich partycji EFI, wybierz tę, której chcesz użyć.</p>
+<a class="shot" href="assets/manual-partitions.png"><img width="1280" height="800" loading="lazy" src="assets/manual-partitions.png" alt="Ostrzeżenie przed formatowaniem wybranej partycji Linux"></a>
+<p>Na pustym dysku edytor rezerwuje 512 MiB na nową EFI. Pozostałe miejsce możesz podzielić między Fern i obszar nieprzydzielony. W obu trybach instalator używa GRUB-a. Po zmianie dysku wybierz <strong>Odśwież</strong> i jeszcze raz sprawdź plan. Przed zapisem FE porówna układ z odczytanym wcześniej. Zmiana układu unieważnia wybór.</p>
+<p>Po instalacji odłącz ISO. W menu GRUB sprawdź kolejno Fern i drugi wpis. W razie problemu porównaj listę <code>efibootmgr -v</code> z zapisaną przed instalacją. Dziennik instalatora jest w <code>/var/log/fern-install.log</code>.</p>
 <a class="back" href="#main">Wróć do spisu treści ↑</a>
 </section>
 <section id="setup"><h2>Konto i pierwsze logowanie</h2>
