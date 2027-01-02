@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Documentation · Fern Linux</title>
-  <meta name="description" content="From choosing an image to your first login.">
+  <meta name="description" content="From downloading an image and installing in QEMU to configuring your desktop, packages and Trinit services.">
   <link rel="alternate" hreflang="pl" href="../docs.html">
   <link rel="alternate" hreflang="en" href="../en/docs.html">
   <link rel="icon" href="../assets/logo.png">
@@ -21,33 +21,286 @@
   </div>
 </div></header>
 <main id="main">
-<div class="head"><div class="wrap"><h1>Documentation</h1><p>From choosing an image to your first login.</p></div></div><div class="wrap docs"><aside><nav aria-label="Contents"><a href="#fe-installer">Graphical installation</a><a href="#setup">First login</a><a href="#minimal">Minimal</a><a href="#labwc">labwc shortcuts</a><a href="#trinit">Trinit</a><a href="#trictl">trictl</a><a href="#toml">TOML services</a><a href="#zgodnosc-arch">Arch compatibility</a><a href="#repo-fern">Packages</a><a href="#triboot">Triboot</a></nav></aside><div><section id="fe-installer"><h2>Graphical installation</h2><p>Boot in UEFI mode. For a first test, use QEMU with OVMF, 4 GB of RAM and an empty 20 GB virtual disk.</p>
-<ol><li>Select a language and wait for the hardware checks.</li><li>Connect to a network or continue offline.</li>
-<li>Check the disk name and size. <strong>The installer erases every partition on the selected disk.</strong></li>
-<li>Select a desktop. The image includes labwc.</li><li>Review your choices, select GRUB and confirm installation.</li>
-<li>Once installation finishes, eject the ISO and boot from disk.</li></ol><a class="shot" href="../assets/installer.png"><img src="../assets/installer.png" width="1280" height="800" loading="lazy" alt="FE Installer"></a></section>
-<section id="setup"><h2>First login</h2><p>In Fern Setup, create a user, set a password and choose a login method. You can search for packages by name and update the system. When setup finishes, sign in with the account you just created.</p><a class="shot" href="../assets/setup.png"><img src="../assets/setup.png" width="1280" height="800" loading="lazy" alt="Fern Setup"></a></section>
-<section id="minimal"><h2>Minimal</h2><p>Minimal boots into a local root shell. There is no wizard or automatic partitioning. Check the network connection, disk names and installation tools first.</p><pre><code>nmcli device status
-lsblk -f
-pacstrap -h</code></pre><p>Running <code>pacstrap</code> with the Arch base packages alone does not configure Trinit. See the Fern source for the service files and boot loader configuration.</p><a href="https://github.com/ace2821/fern-linux/tree/master/services/system">System services <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="labwc"><h2>labwc shortcuts</h2><table><tbody><tr><th scope="row"><kbd>Super</kbd></th><td>Fuzzel</td></tr><tr><th scope="row"><kbd>Super + E</kbd></th><td>Nemo</td></tr><tr><th scope="row"><kbd>Ctrl + Alt + T</kbd></th><td>Foot</td></tr><tr><th scope="row"><kbd>Super + B</kbd></th><td>Firefox</td></tr><tr><th scope="row"><kbd>Super + L</kbd></th><td>Lock screen</td></tr><tr><th scope="row"><kbd>Alt + Tab</kbd></th><td>Switch windows</td></tr><tr><th scope="row"><kbd>Ctrl + F1 … F5</kbd></th><td>Switch workspace</td></tr></tbody></table></section>
-<section id="trinit"><h2>Trinit</h2><p>The <code>trinit</code> process runs as PID 1. It mounts virtual filesystems and supervises <code>trinitd</code>. The service manager determines startup order and runs independent services in parallel. Boot messages are in English.</p></section>
-<section id="trictl"><h2>trictl</h2><p>The first command lists all services. The second checks NetworkManager. System service logs are in <code>/run/trinit/log</code>.</p><pre><code>trictl status
-trictl status network-manager.service</code></pre><a href="https://github.com/ace2821/fern-linux/blob/master/docs/komendy.md">Command reference <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="toml"><h2>TOML services</h2><p>A one-shot service. <code>After</code> sets the startup order and <code>WantedBy</code> adds the service to a target.</p><pre><code>[Unit]
-After = ["dbus.service"]
+<div class="head"><div class="wrap"><h1>Documentation</h1><p>From downloading an image and installing in QEMU to configuring your desktop, packages and Trinit services.</p></div></div>
+<div class="wrap docs">
+<aside><nav aria-label="Contents">
+<strong>Installation</strong>
+<a href="#obrazy">Choose an image</a>
+<a href="#sha256">Verify the download</a>
+<a href="#qemu">First boot in QEMU</a>
+<a href="#fe-installer">Install with FE Installer</a>
+<a href="#setup">Account and first sign-in</a>
+<a href="#minimal">Using Minimal</a>
+<strong>Desktop</strong>
+<a href="#labwc">The labwc desktop</a>
+<a href="#waybar">Clock and media</a>
+<a href="#konfiguracja">Desktop files</a>
+<a href="#siec">Networking and DNS</a>
+<strong>System</strong>
+<a href="#repo-fern">Packages and updates</a>
+<a href="#migawki">Snapshots and fern.toml</a>
+<a href="#trinit">How Fern boots</a>
+<a href="#trictl">Manage services</a>
+<a href="#toml">Write a TOML service</a>
+<a href="#zgodnosc-arch">Arch compatibility</a>
+<strong>Boot and testing</strong>
+<a href="#triboot">GRUB and Triboot</a>
+<a href="#budowa">Build your own ISO</a>
+<a href="#problemy">Troubleshooting</a>
+</nav></aside>
+<div class="manual">
+<section id="obrazy"><h2>Choose an image</h2>
+<p>For a Fern desktop on an Intel or AMD virtual machine, download <strong>x86_64 with the installer</strong>. The first screen asks for a language. The desktop appears after installation, account creation and sign-in.</p>
+<p>Choose Minimal for a shell and manual installation. If the machine boots to a root prompt and you expected a window, check the file name. The word <code>minimal</code> identifies the console image.</p>
+<table><thead><tr><th scope="col">Image</th><th scope="col">On boot</th><th scope="col">Use case</th></tr></thead><tbody>
+<tr><td>x86_64</td><td>FE Installer</td><td>Install labwc in QEMU/KVM</td></tr>
+<tr><td>x86_64 Minimal</td><td>Shell</td><td>Arch Linux tools</td></tr>
+<tr><td>ARM64</td><td>FE Installer</td><td>QEMU virt with UEFI and VirtIO</td></tr>
+<tr><td>ARM64 Minimal</td><td>Shell</td><td>Manual Arch Linux ARM install</td></tr>
+</tbody></table>
+<p>ARM64 and AArch64 refer to the same architecture. The ARM image targets the <code>virt</code> machine. A physical board may need its own firmware, device tree and boot procedure. Check support for that board separately.</p>
+<a href="downloads.html">Download an ISO and its checksums →</a>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="sha256"><h2>Verify the download</h2>
+<p>Save <code>SHA256SUMS</code> beside the image from the same release. Open a terminal in your download directory. Keep the original file name so the program can match it to an entry in the checksum list.</p>
+<pre><code>sha256sum -c SHA256SUMS --ignore-missing</code></pre>
+<p>With <code>--ignore-missing</code> you can download a single variant. Check for <strong>the exact file</strong> you intend to boot followed by <code>OK</code>. If the command verified nothing, compare the file names. If a checksum differs, download the image again. Checksums detect damaged downloads. Authenticating the source is a separate step.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="qemu"><h2>First boot in QEMU</h2>
+<p>For an x86_64 installation test, use UEFI (OVMF), VirtIO graphics and an empty virtual disk. A tested configuration uses 3 virtual CPUs, about 3.5 GiB of RAM and a 20 GiB disk. These are example settings. Attach the ISO as optical media and boot from it.</p>
+<p>If you have the Fern repository, put the ISO in <code>build/vm/</code>. From the repository root, the following command selects the newest full x86_64 image and opens a VM window. The serial console stays in the terminal.</p>
+<pre><code>./scripts/qemu/run-iso.sh 1800 stdio</code></pre>
+<p><code>1800</code> sets a 30-minute timeout. The script ends QEMU when it expires. Choose a longer timeout before starting a slow install. Without arguments, the script runs headless for 240 seconds and writes <code>build/vm/serial-iso.log</code>. Exit code 124 means the timeout expired.</p>
+<p><strong>Check the disk before every install.</strong> The script reuses <code>build/vm/install.img</code> or <code>build/vm/install-aarch64.img</code>. An existing image may contain data from a previous session. Back it up while the VM is off or use a separate checkout.</p>
+<p>ARM64 requires <code>qemu-system-aarch64</code> and matching EDK II firmware. Substitute your local firmware path. Set <code>FERN_ISO</code> to select a specific image, including Minimal.</p>
+<pre><code>FERN_ARCH=aarch64 FERN_ARM_EFI=/path/to/QEMU_EFI.fd ./scripts/qemu/run-iso.sh 3600 stdio</code></pre>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="fe-installer"><h2>Install with FE Installer</h2>
+<p>The full image opens FE Installer in a Cage session. The installer prepares the system and desktop. Account creation and optional apps come after the reboot.</p>
+<a class="shot" href="../assets/installer.png"><img width="1280" height="800" loading="lazy" src="../assets/installer.png" alt="Language selection and hardware checks in FE Installer"></a>
+<ol>
+<li><strong>Language.</strong> Choose a language and wait for checks of storage, networking, input devices, graphics and the package source. If storage is missing, check that QEMU has a VirtIO disk attached.</li>
+<li><strong>Network.</strong> Connect Ethernet or set up Wi-Fi. For an offline install, choose labwc or the terminal profile later. Other environments need package downloads.</li>
+<li><strong>Disk.</strong> Match the name, model and capacity to the VM settings. A VirtIO disk is often named <code>/dev/vda</code>. <strong>Installation erases the existing partitions and data on the selected disk.</strong> Stop if you cannot identify the device.</li>
+<li><strong>Environment.</strong> Choose labwc for the Waybar top panel, bottom dock, Fuzzel and Fern applications. The terminal profile starts a console login.</li>
+<li><strong>Review.</strong> Check the target and boot loader again. GRUB is the tested choice for x86_64 and the required choice for ARM64. Confirm erasure only after verifying the details.</li>
+<li><strong>Installation.</strong> Wait for file copying, initramfs generation and boot loader installation to finish. Once the installer reports success, eject the ISO and boot the disk using the same firmware mode.</li>
+</ol>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="setup"><h2>Account and first sign-in</h2>
+<p>On the first disk boot, Trinit starts <code>fern-setup</code>. If you see disk selection again, the VM booted the installer from the ISO. Power it off and adjust the boot order.</p>
+<a class="shot" href="../assets/setup.png"><img width="1280" height="800" loading="lazy" src="../assets/setup.png" alt="Account creation in fern-setup"></a>
+<ol>
+<li><strong>Account.</strong> Use up to 32 characters. Start with a lowercase letter or underscore. Digits and hyphens are also allowed after the first character. The name <code>root</code> is reserved. Enter your user password twice. Leave the root password blank to keep that account locked. Use <code>sudo</code> for administration.</li>
+<li><strong>Sign-in.</strong> Full images from 2027.01.02 onward default to SDDM. Select the Fern (labwc) session. You can choose text-based greetd or automatic login instead. Automatic login gives anyone who turns on the computer access to your files. The older 2027.01.01 release defaults to greetd.</li>
+<li><strong>Applications.</strong> Enter part of a name such as <code>htop</code>, select a package and check the selection list. Selections survive another search. The local index supports offline browsing. Downloads require a connection.</li>
+<li><strong>Update.</strong> You can request a full system update. Offline, leave the option disabled and clear the optional package list.</li>
+<li><strong>Finish.</strong> Review the settings and wait for the changes to be saved. Successful setup creates <code>/var/lib/fern/setup.done</code>. Subsequent boots go straight to sign-in.</li>
+</ol>
+<a class="shot" href="../assets/sddm.webp"><img width="1280" height="800" loading="lazy" src="../assets/sddm.webp" alt="Fern (labwc) selected in SDDM"></a>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="minimal"><h2>Using Minimal</h2>
+<p>Minimal opens a local root shell. Commands run with administrator privileges immediately. Start by identifying the architecture, firmware mode and storage. These commands only read system state.</p>
+<pre><code>uname -m
+test -d /sys/firmware/efi &amp;&amp; echo UEFI
+lsblk -o NAME,SIZE,MODEL,TYPE,FSTYPE,MOUNTPOINTS
+findmnt /
+nmcli device status
+pacstrap -h</code></pre>
+<p>Identify the live medium. Plan the root partition, EFI mount point and filesystem before partitioning. If you mounted the target at <code>/mnt</code>, check its mount tree before copying packages.</p>
+<pre><code>findmnt -R /mnt</code></pre>
+<p>Installing the base packages with <code>pacstrap</code> gives you an Arch base. Fern also needs Trinit, service definitions, initramfs configuration and a boot entry. The code in <code>trinit/fe-installer/src/</code> shows how FE sets these up. For a ready-to-use desktop, choose the full image.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="labwc"><h2>The labwc desktop</h2>
+<p>At the top, Waybar shows the launcher, workspaces, playback controls, clock and power menu. A second bar in the same process acts as the bottom dock. Its left side opens Nemo, Firefox and Foot. Running windows appear beside these shortcuts.</p>
+<a class="shot" href="../assets/desktop.png"><img width="1280" height="800" loading="lazy" src="../assets/desktop.png" alt="Top bar and bottom dock in labwc"></a>
+<p>Right-click the wallpaper to open the desktop menu. On a running window in the dock, left-click to focus it, right-click to minimise it or middle-click to close it. To find an app by name, press and release Super, type a few letters and press Enter.</p>
+<table><thead><tr><th scope="col">Shortcut</th><th scope="col">Action</th></tr></thead><tbody>
+<tr><td>Super or Alt + Space</td><td>Open Fuzzel</td></tr>
+<tr><td>Super + E</td><td>Open Nemo</td></tr>
+<tr><td>Ctrl + Alt + T</td><td>Start the Foot terminal</td></tr>
+<tr><td>Super + B</td><td>Launch Firefox</td></tr>
+<tr><td>Alt + Tab</td><td>Switch to the next window</td></tr>
+<tr><td>Alt + F4</td><td>Close the current window</td></tr>
+<tr><td>Super + arrow</td><td>Snap a window to an edge</td></tr>
+<tr><td>Super + F</td><td>Toggle fullscreen</td></tr>
+<tr><td>Ctrl + F1 … F5</td><td>Go to workspace 1 through 5</td></tr>
+<tr><td>Print Screen</td><td>Select an area to copy to the clipboard</td></tr>
+<tr><td>Super + L</td><td>Lock the session</td></tr>
+<tr><td>Ctrl + Alt + Delete</td><td>Open the power menu</td></tr>
+</tbody></table>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="waybar"><h2>Clock and media</h2>
+<p>The panels below are part of the labwc profile in the 2027.01.02 full image. Existing accounts keep their own configuration files.</p>
+<p>Click the <strong>clock</strong> at the right of the top bar. The control centre shows Wi-Fi, Bluetooth, battery level, volume and brightness. Open the network tile, pick a network and enter its password. The Bluetooth view lets you connect and disconnect paired devices.</p>
+<a class="shot" href="../assets/control-center.webp"><img width="1280" height="800" loading="lazy" src="../assets/control-center.webp" alt="Control centre opened from the clock"></a>
+<p>A VM often has no battery, wireless adapter or backlight control. The panel uses <code>brightnessctl</code> for a laptop screen and <code>ddcutil</code> for an external display. The monitor needs DDC/CI support with computer control enabled.</p>
+<p>Click the <strong>title in the centre of the bar</strong> to open the player panel. Left-click the previous, play/pause and next buttons to control playback. Right-click any of them to open the same panel. Opening one panel closes the other. Click outside the panel to dismiss it.</p>
+<a class="shot" href="../assets/media-panel.webp"><img width="1280" height="800" loading="lazy" src="../assets/media-panel.webp" alt="Media panel below the middle of Waybar"></a>
+<p>The “Pobierz tekst” button looks up lyrics on LRCLIB and, if needed, lyrics.ovh. These services receive track metadata. Results are cached in <code>~/.cache/media-panel</code>. Cover art may come from a URL supplied by the player.</p>
+<p>If the bar says “Brak odtwarzania”, start playback in an MPRIS-capable app and run these commands in a terminal in the same session. The first lists players. The last shows audio devices and the default output.</p>
+<pre><code>playerctl -l
+playerctl status
+wpctl status</code></pre>
+<p>If the player list is empty while an app is running, press Super + Enter and check for a D-Bus session address. In Fern, applications launched from the menu share a session bus with Waybar. A player started on another console may belong to a different session.</p>
+<pre><code>test -n &quot;$DBUS_SESSION_BUS_ADDRESS&quot; &amp;&amp; echo &quot;D-Bus OK&quot;</code></pre>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="konfiguracja"><h2>Desktop files</h2>
+<p>New accounts receive a copy of the defaults in <code>/etc/skel</code>. Changing the template leaves existing accounts untouched. Back up the file you are editing. This shortcut example uses <code>-i</code> to ask before replacing an older backup.</p>
+<pre><code>cp -i ~/.config/labwc/rc.xml ~/.config/labwc/rc.xml.bak</code></pre>
+<table><thead><tr><th scope="col">File under ~/.config/</th><th scope="col">Contents</th></tr></thead><tbody>
+<tr><td>labwc/rc.xml</td><td>Shortcuts, window behaviour and workspaces</td></tr>
+<tr><td>labwc/menu.xml</td><td>Desktop context menu</td></tr>
+<tr><td>labwc/autostart</td><td>Wallpaper and Waybar startup commands</td></tr>
+<tr><td>waybar/config.jsonc</td><td>Modules and click actions for both bars</td></tr>
+<tr><td>waybar/style.css</td><td>Spacing, type and colour</td></tr>
+<tr><td>labwc/panel.sh</td><td>Opening and closing the panels</td></tr>
+<tr><td>fuzzel/fuzzel.ini</td><td>Launcher appearance</td></tr>
+</tbody></table>
+<p>After changing <code>rc.xml</code>, press <strong>Super + Shift + R</strong>. After editing autostart, sign out and back in. To use your own wallpaper, save it as <code>~/.config/fern/wallpaper.jpg</code>. If the file is absent, the startup script uses the system wallpaper.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="siec"><h2>Networking and DNS</h2>
+<p>Check the adapter, active connection, default route and name resolution in that order. A QEMU guest using NAT normally sees Ethernet even if the host uses Wi-Fi.</p>
+<pre><code>nmcli device status
+nmcli connection show --active
+ip route
+getent hosts github.com</code></pre>
+<p>For a disconnected device, check the virtual adapter or choose a network in the control centre. If a default route exists but the final command returns nothing, check which DNS servers NetworkManager assigned. Substitute your own network name in the connection command. The <code>--ask</code> option prompts separately for a password.</p>
+<pre><code>nmcli device show
+nmcli device wifi list
+nmcli --ask device wifi connect &quot;SSID&quot;</code></pre>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="repo-fern"><h2>Packages and updates</h2>
+<p>Start by finding the package name and reading the description. <code>-Ss</code> searches local repository indexes, <code>-Si</code> displays the available package and <code>-Q</code> reports the installed version. For an existing file, <code>-Qo</code> identifies its owner.</p>
+<pre><code>pacman -Ss htop
+pacman -Si htop
+pacman -Q trinit
+pacman -Qo /usr/bin/trictl</code></pre>
+<p>On an installed system, <code>fpkg</code> passes ordinary arguments through to pacman. The first command below updates the entire system. The second installs the selected package. Review the transaction before confirming and wait for pacman hooks to finish.</p>
+<pre><code>sudo fpkg -Syu
+sudo fpkg -S htop</code></pre>
+<p>Fern maintains separate package indexes for x86_64 and AArch64. Check <code>uname -m</code> and compare the <code>[fern]</code> entry in <code>/etc/pacman.conf</code> with the matching address. Fern packages are experimental and unsigned. Keep signature checks enabled for the base repositories.</p>
+<table><thead><tr><th scope="col">Architecture</th><th scope="col">Server URL</th></tr></thead><tbody>
+<tr><td>x86_64</td><td>https://ace2821.github.io/fern-linux-pkgs</td></tr>
+<tr><td>AArch64</td><td>https://ace2821.github.io/fern-linux-pkgs/aarch64</td></tr>
+</tbody></table>
+<a href="https://github.com/ace2821/fern-linux-pkgs">Package build recipes →</a>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="migawki"><h2>Snapshots and fern.toml</h2>
+<p>First check the filesystem that contains the root directory. Fern snapshots rely on Btrfs and the Fern subvolume layout. On a different layout, review the tool’s diagnostic output before updating.</p>
+<pre><code>findmnt -no FSTYPE,OPTIONS /
+sudo fpkg snapshots
+cat /etc/fern.toml</code></pre>
+<p>In <code>/etc/fern.toml</code>, the <code>[snapshots]</code> section defines limits on count, age and disk usage. The following defaults ship with <code>fern-snap</code>. Copying that file to a different machine does not restore installed software or personal files.</p>
+<pre><code>[snapshots]
+enabled = true
+max_count = 10
+max_age_days = 14
+max_disk_percent = 20
+on_error = &quot;fail-closed&quot;</code></pre>
+<p>Before a full update, <code>fpkg</code> requests a snapshot. With <code>fail-closed</code>, snapshot failure stops the update. Check the message, free space and mounted subvolumes. Snapshots on the same drive cannot protect against drive failure. Keep a separate copy of important files.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="trinit"><h2>How Fern boots</h2>
+<p>The kernel starts <code>trinit</code> as PID 1. It prepares virtual filesystems, handles signals, reaps exited processes and supervises the <code>trinitd</code> service manager. The manager orders dependencies and starts independent services in parallel.</p>
+<pre><code>ps -p 1 -o pid,comm,args
+trictl --version
+trictl status</code></pre>
+<p>Trinit prints boot messages in English. <code>START</code> means a service is starting, <code>READY</code> signals readiness, <code>DONE</code> marks a completed task, <code>SKIP</code> marks a skipped unit and <code>WARN</code> flags a warning. Plymouth can cover the console during startup. Colour is disabled for redirected output or when <code>NO_COLOR</code> is set.</p>
+<p>After sign-in, <code>trinit --user</code> runs session services including labwc and audio. The system service manager alone cannot display the desktop. If you land back at the password screen, also check your user service configuration.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="trictl"><h2>Manage services</h2>
+<p><code>trictl</code> talks to the manager through <code>/run/trinit/control.sock</code>. The <code>status</code> command returns the entire list. To inspect NetworkManager, filter the output and compare it with the log from this boot.</p>
+<pre><code>trictl status | grep -F network-manager.service
+sudo ls /run/trinit/log
+sudo tail -n 50 /run/trinit/log/network-manager.service.log</code></pre>
+<p>Changing service state requires administrator privileges. The example uses Bluetooth. Stopping the service disconnects devices. If your keyboard or mouse uses Bluetooth, arrange an alternative input device first.</p>
+<pre><code>sudo trictl stop bluetooth.service
+sudo trictl start bluetooth.service
+sudo trictl restart bluetooth.service</code></pre>
+<p><code>sudo trictl reload</code> targets <code>notify-reload</code> services with SIGUSR1. After editing a TOML definition, check it on the next boot of your test VM. Save your work before using <code>sudo trictl reboot</code> or <code>sudo trictl poweroff</code>.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="toml"><h2>Write a TOML service</h2>
+<p>Trinit derives the unit name from the file name. A file named <code>przyklad.toml</code> defines <code>przyklad.service</code>. Use that name in dependencies and <code>trictl</code> commands. Choose a directory based on the scope of the service.</p>
+<table><thead><tr><th scope="col">Directory</th><th scope="col">Purpose</th></tr></thead><tbody>
+<tr><td>/usr/lib/fern/services/</td><td>System defaults shipped by Fern</td></tr>
+<tr><td>/etc/fern/services/</td><td>Local units and administrator overrides</td></tr>
+<tr><td>~/.config/fern/services/</td><td>User session services</td></tr>
+</tbody></table>
+<p>On a test VM, save this definition as <code>/etc/fern/services/przyklad.toml</code>. Pick another name if the file already exists. At boot, the task will write a single log line and exit.</p>
+<pre><code>[Unit]
+Description = &quot;Fern test&quot;
+After = [&quot;dbus.service&quot;]
 
 [Service]
-Type = "oneshot"
-ExecStart = "/usr/bin/true"
+Type = &quot;oneshot&quot;
+ExecStart = &quot;/usr/bin/echo fern-test&quot;
 
 [Install]
-WantedBy = ["multi-user.target"]</code></pre></section>
-<section id="zgodnosc-arch"><h2>Arch compatibility</h2><p>Trinit understands a subset of <code>.service</code> directives. Check services that depend on systemd-specific features after installation. Place local TOML overrides in <code>/etc/fern/services/</code>.</p></section>
-<section id="repo-fern"><h2>Packages</h2><p>Search available packages and check the installed version from the console. Fern package recipes live in a separate repository.</p><pre><code>pacman -Ss firefox
-pacman -Q trinit</code></pre><a href="https://github.com/ace2821/fern-linux-pkgs">fern-linux-pkgs <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="triboot"><h2>Triboot</h2><p>An experimental alternative to GRUB for x86_64 UEFI systems. Triboot reads entries in <code>loader/entries</code> on the EFI system partition. The kernel and initramfs must also be on that partition.</p><a href="https://github.com/ace2821/triboot">Triboot <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section></div></div>
-</main>
+WantedBy = [&quot;multi-user.target&quot;]</code></pre>
+<p><code>After</code> specifies ordering. If the program needs a working D-Bus service, add <code>Requires = [&quot;dbus.service&quot;]</code> under <code>[Unit]</code>. With <code>Type = &quot;oneshot&quot;</code>, the manager waits for completion. <code>WantedBy</code> associates the task with a boot target.</p>
+<pre><code>trictl status | grep -F przyklad.service
+sudo cat /run/trinit/log/przyklad.service.log</code></pre>
+<p>Look for <code>fern-test</code> in the log. When finished, move your example file outside the service directory and check that the unit disappears from the list on the next boot.</p>
+<a href="https://github.com/ace2821/fern-linux/blob/master/docs/format-uslug-toml.md">Field reference and examples (Polish) →</a>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="zgodnosc-arch"><h2>Arch compatibility</h2>
+<p>A package can install a <code>.service</code> file under <code>/usr/lib/systemd/system/</code>. Trinit reads the supported directives in that format. Leave the packaged file under pacman’s control. Store local definitions in <code>/etc/fern/services/</code> so a package update cannot overwrite them.</p>
+<p>If an application starts in a terminal but fails as a service, check the <code>ExecStart</code> path, process user and dependencies. Look for requirements such as logind, socket activation and timers. Support for a unit file format does not supply the entire systemd environment.</p>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="triboot"><h2>GRUB and Triboot</h2>
+<p>Choose GRUB for a first install. In UEFI tests, keep the firmware variables file between boots. Switching firmware modes or resetting variables may discard the stored boot entry.</p>
+<p>Triboot is an experimental option for x86_64 UEFI systems. It reads entries from <code>loader/entries</code> on the EFI system partition. Locate that partition and check that it contains the kernel and initramfs files named by the entry. Inspect the layout with these commands.</p>
+<pre><code>lsblk -f
+findmnt -t vfat
+cat /proc/cmdline</code></pre>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="budowa"><h2>Build your own ISO</h2>
+<p>Use a dedicated Arch Linux VM with <code>archiso</code>, <code>sudo</code>, Python and Pillow. From the repository root, run one of these variants. The output goes to <code>build/vm/</code>. The <code>full</code> profile includes the desktop, first-run setup and installer. The <code>minimal</code> profile has its own package list.</p>
+<pre><code>./scripts/qemu/build-iso.sh full
+./scripts/qemu/build-iso.sh minimal</code></pre>
+<p>After changing Rust code, rebuild the corresponding package from <code>packaging/</code> and publish it to the index used by the profile. Running <code>cargo build</code> alone leaves the previous version in the pacman repository. In a running full image, verify versions with <code>pacman -Q trinit fe-installer fern-setup</code>.</p>
+<p>The ARM64 profile uses <code>linux-aarch64</code> and <code>iso/pacman.aarch64.conf</code>. Cross-building on x86_64 requires Arch Linux ARM keys and support for running AArch64 programs inside a chroot via QEMU user and binfmt_misc. Set <code>FERN_ARCH=aarch64</code> once those are ready. Finish with a UEFI boot test.</p>
+<p>In a development environment with the project dependencies, run the checks from the <code>trinit</code> directory. The service control tests create local Unix sockets and need an environment that permits them.</p>
+<pre><code>cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked</code></pre>
+<a class="back" href="#main">Back to contents ↑</a>
+</section>
+<section id="problemy"><h2>Troubleshooting</h2>
+<h3>The installer returns after reboot</h3>
+<p>Check whether the virtual drive still contains the ISO. Eject the image and put the installed disk first. If firmware cannot find the system, compare boot modes and check for the EFI system partition. Erasing the disk again will make diagnosis harder.</p>
+<h3>Setup keeps returning</h3>
+<p>Closing setup before saving causes it to reopen. Check whether package installation and updates finished. For network errors, clear the app list, disable updates and try again. Creating the completion marker by hand can leave the system without a working account.</p>
+<pre><code>sudo tail -n 60 /run/trinit/log/firstboot-setup.service.log</code></pre>
+<h3>A panel or audio is missing</h3>
+<p>Open Foot in the labwc session. Check whether Waybar is running and whether the account has the panel scripts. If the bar is visible but a click does nothing, launch the panel manually and read the terminal error.</p>
+<pre><code>pgrep -a waybar
+ls -l ~/.config/labwc/panel.sh
+~/.config/labwc/panel.sh control-center
+~/.config/labwc/panel.sh media-panel
+wpctl status</code></pre>
+<h3>What to include in a report</h3>
+<p>Record the ISO name, architecture, boot mode, desktop choice and final action before the issue. For install errors, look for <code>/var/log/fern-install.log</code> on the target filesystem. Copy logs from <code>/run/trinit/log/</code> before powering off. Remove passwords, tokens and personal information before posting.</p>
+<a href="https://github.com/ace2821/fern-linux/issues">Report a Fern Linux issue →</a>
+</section>
+</div></div></main>
 <footer><div class="wrap bar"><strong>Fern Linux</strong><a href="docs.html">Documentation</a><a href="https://github.com/ace2821/fern-linux/issues">Report an issue <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div></footer>
 </body>
 </html>

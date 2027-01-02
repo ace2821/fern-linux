@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Dokumentacja · Fern Linux</title>
-  <meta name="description" content="Od wyboru obrazu do pierwszego logowania.">
+  <meta name="description" content="Od pobrania obrazu i instalacji w QEMU po konfigurację pulpitu, pakietów i usług Trinita.">
   <link rel="alternate" hreflang="pl" href="docs.html">
   <link rel="alternate" hreflang="en" href="en/docs.html">
   <link rel="icon" href="assets/logo.png">
@@ -21,35 +21,286 @@
   </div>
 </div></header>
 <main id="main">
-<div class="head"><div class="wrap"><h1>Dokumentacja</h1><p>Od wyboru obrazu do pierwszego logowania.</p></div></div><div class="wrap docs"><aside><nav aria-label="Spis treści"><a href="#fe-installer">Instalacja graficzna</a><a href="#setup">Pierwsze logowanie</a><a href="#minimal">Minimal</a><a href="#labwc">Skróty labwc</a><a href="#trinit">Trinit</a><a href="#trictl">trictl</a><a href="#toml">Usługi w TOML</a><a href="#zgodnosc-arch">Zgodność z Archem</a><a href="#repo-fern">Pakiety</a><a href="#triboot">Triboot</a></nav></aside><div><section id="fe-installer"><h2>Instalacja graficzna</h2><p>Uruchom obraz w trybie UEFI. Do pierwszego testu wystarczy maszyna QEMU z OVMF, 4 GB RAM i pustym dyskiem 20 GB.</p>
-<ol><li>Wybierz język. Poczekaj na wyniki sprawdzania sprzętu.</li>
-<li>Skonfiguruj sieć lub przejdź dalej bez połączenia.</li>
-<li>Sprawdź nazwę i rozmiar dysku. <strong>Instalator usuwa wszystkie partycje z wybranego dysku.</strong></li>
-<li>Wybierz pulpit. Profil labwc jest dostępny na obrazie.</li>
-<li>Sprawdź podsumowanie, wybierz GRUB i potwierdź instalację.</li>
-<li>Po zakończeniu odłącz ISO i uruchom komputer z dysku.</li></ol><a class="shot" href="assets/installer.png"><img src="assets/installer.png" width="1280" height="800" loading="lazy" alt="FE Installer"></a></section>
-<section id="setup"><h2>Pierwsze logowanie</h2><p>W Fern Setup utwórz użytkownika, ustaw hasło i wybierz sposób logowania. Możesz wyszukać pakiety po nazwie i zlecić aktualizację. Po zakończeniu wprowadź dane nowego konta na ekranie logowania.</p><a class="shot" href="assets/setup.png"><img src="assets/setup.png" width="1280" height="800" loading="lazy" alt="Fern Setup"></a></section>
-<section id="minimal"><h2>Minimal</h2><p>Minimal uruchamia lokalną konsolę roota. Nie ma kreatora ani automatycznego partycjonowania. Przed instalacją sprawdź połączenie, nazwy dysków i dostępność narzędzi.</p><pre><code>nmcli device status
-lsblk -f
-pacstrap -h</code></pre><p>Sam <code>pacstrap</code> z bazowymi pakietami Archa nie konfiguruje Trinita. Pliki usług systemowych oraz sposób przygotowania bootloadera znajdziesz w repozytorium Ferna.</p><a href="https://github.com/ace2821/fern-linux/tree/master/services/system">Usługi systemowe <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="labwc"><h2>Skróty labwc</h2><table><tbody><tr><th scope="row"><kbd>Super</kbd></th><td>Fuzzel</td></tr><tr><th scope="row"><kbd>Super + E</kbd></th><td>Nemo</td></tr><tr><th scope="row"><kbd>Ctrl + Alt + T</kbd></th><td>Foot</td></tr><tr><th scope="row"><kbd>Super + B</kbd></th><td>Firefox</td></tr><tr><th scope="row"><kbd>Super + L</kbd></th><td>Blokada ekranu</td></tr><tr><th scope="row"><kbd>Alt + Tab</kbd></th><td>Przełączanie okien</td></tr><tr><th scope="row"><kbd>Ctrl + F1 … F5</kbd></th><td>Zmiana pulpitu</td></tr></tbody></table></section>
-<section id="trinit"><h2>Trinit</h2><p>Proces <code>trinit</code> działa jako PID 1. Montuje wirtualne systemy plików i nadzoruje <code>trinitd</code>. Menedżer ustala kolejność uruchamiania usług. Niezależne usługi startują równolegle. Komunikaty rozruchowe są po angielsku.</p></section>
-<section id="trictl"><h2>trictl</h2><p>Pierwsze polecenie wyświetla wszystkie usługi, drugie sprawdza samą sieć. Dzienniki usług systemowych trafiają do <code>/run/trinit/log</code>.</p><pre><code>trictl status
-trictl status network-manager.service</code></pre><a href="https://github.com/ace2821/fern-linux/blob/master/docs/komendy.md">Lista poleceń <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="toml"><h2>Usługi w TOML</h2><p>Przykład usługi jednorazowej. <code>After</code> określa kolejność startu, a <code>WantedBy</code> przypisuje usługę do celu.</p><pre><code>[Unit]
-After = ["dbus.service"]
+<div class="head"><div class="wrap"><h1>Dokumentacja</h1><p>Od pobrania obrazu i instalacji w QEMU po konfigurację pulpitu, pakietów i usług Trinita.</p></div></div>
+<div class="wrap docs">
+<aside><nav aria-label="Spis treści">
+<strong>Instalacja</strong>
+<a href="#obrazy">Wybór obrazu</a>
+<a href="#sha256">Sprawdzanie sumy SHA-256</a>
+<a href="#qemu">Pierwszy start w QEMU</a>
+<a href="#fe-installer">Instalacja krok po kroku</a>
+<a href="#setup">Konto i pierwsze logowanie</a>
+<a href="#minimal">Praca z Minimal</a>
+<strong>Sesja</strong>
+<a href="#labwc">Pulpit labwc</a>
+<a href="#waybar">Zegar i multimedia</a>
+<a href="#konfiguracja">Pliki pulpitu</a>
+<a href="#siec">Sieć i DNS</a>
+<strong>System</strong>
+<a href="#repo-fern">Pakiety i aktualizacje</a>
+<a href="#migawki">Migawki i fern.toml</a>
+<a href="#trinit">Jak startuje system</a>
+<a href="#trictl">Obsługa usług</a>
+<a href="#toml">Własna usługa w TOML</a>
+<a href="#zgodnosc-arch">Zgodność z Archem</a>
+<strong>Rozruch i testy</strong>
+<a href="#triboot">GRUB i Triboot</a>
+<a href="#budowa">Budowanie własnego ISO</a>
+<a href="#problemy">Diagnozowanie problemów</a>
+</nav></aside>
+<div class="manual">
+<section id="obrazy"><h2>Wybór obrazu</h2>
+<p>Jeśli chcesz zainstalować pulpit Fern na wirtualnym komputerze z procesorem Intel lub AMD, pobierz <strong>x86_64 z instalatorem</strong>. Po uruchomieniu zobaczysz wybór języka. Pulpit otworzysz po instalacji, założeniu konta i zalogowaniu.</p>
+<p>Wersja Minimal przydaje się do pracy w konsoli i ręcznego przygotowania systemu. Jeśli po rozruchu widzisz powłokę roota zamiast okna, sprawdź nazwę pobranego pliku. Słowo <code>minimal</code> wskazuje wariant konsolowy.</p>
+<table><thead><tr><th scope="col">Wersja</th><th scope="col">Po uruchomieniu</th><th scope="col">Zastosowanie</th></tr></thead><tbody>
+<tr><td>x86_64</td><td>FE Installer</td><td>Instalacja labwc w QEMU/KVM</td></tr>
+<tr><td>x86_64 Minimal</td><td>Konsola</td><td>Narzędzia Arch Linux</td></tr>
+<tr><td>ARM64</td><td>FE Installer</td><td>QEMU virt z UEFI i VirtIO</td></tr>
+<tr><td>ARM64 Minimal</td><td>Konsola</td><td>Ręczna instalacja Arch Linux ARM</td></tr>
+</tbody></table>
+<p>ARM64 i AArch64 to dwie nazwy tej samej architektury. Wariant ARM64 powstał dla maszyny <code>virt</code>. Konkretna płytka może wymagać osobnego firmware, pliku drzewa urządzeń i innego sposobu rozruchu. Obsługę takiego sprzętu trzeba potwierdzić osobno.</p>
+<a href="downloads.html">Pobierz ISO i plik z sumami →</a>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="sha256"><h2>Sprawdzanie sumy SHA-256</h2>
+<p>Zapisz <code>SHA256SUMS</code> obok obrazu z tego samego wydania. Otwórz terminal w katalogu pobierania. Zachowaj oryginalną nazwę ISO, ponieważ program wyszukuje ją w pliku z sumami.</p>
+<pre><code>sha256sum -c SHA256SUMS --ignore-missing</code></pre>
+<p>Opcja <code>--ignore-missing</code> pozwala pobrać tylko jeden wariant. Przeczytaj wynik dla <strong>dokładnie tego pliku</strong>, który zamierzasz uruchomić. Powinien mieć status <code>OK</code> lub <code>DOBRZE</code>. Jeśli program niczego nie sprawdził, porównaj nazwy. Przy niezgodności pobierz obraz ponownie. Suma pomaga wykryć uszkodzone pobranie. Autentyczność źródła wymaga osobnego sprawdzenia.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="qemu"><h2>Pierwszy start w QEMU</h2>
+<p>Do próby instalacji x86_64 użyj UEFI (OVMF), karty graficznej VirtIO i pustego wirtualnego dysku. W testach sprawdziły się 3 procesory wirtualne, około 3,5 GiB RAM i dysk 20 GiB. To przykładowa konfiguracja. Podłącz ISO jako napęd optyczny i uruchom z niego maszynę.</p>
+<p>Jeśli masz już repozytorium Ferna, umieść ISO w <code>build/vm/</code>. W katalogu głównym projektu poniższe polecenie wybiera najnowszy pełny obraz x86_64 i otwiera okno maszyny. Konsola szeregowa pozostaje w terminalu.</p>
+<pre><code>./scripts/qemu/run-iso.sh 1800 stdio</code></pre>
+<p><code>1800</code> oznacza limit 30 minut. Po jego upływie skrypt kończy QEMU. Ustaw dłuższy czas przed rozpoczęciem wolnej instalacji. Bez parametrów skrypt pracuje przez 240 sekund bez okna i zapisuje <code>build/vm/serial-iso.log</code>. Kod 124 oznacza przekroczenie limitu.</p>
+<p><strong>Sprawdź dysk przed każdą instalacją.</strong> Skrypt używa ponownie pliku <code>build/vm/install.img</code> lub <code>build/vm/install-aarch64.img</code>. Gdy plik już istnieje, może zawierać dane z poprzedniej sesji. Zrób kopię po zamknięciu maszyny lub użyj osobnego katalogu projektu.</p>
+<p>Dla ARM64 potrzebujesz <code>qemu-system-aarch64</code> i firmware EDK II dla tej architektury. Podstaw ścieżkę do własnego pliku firmware. Zmienna <code>FERN_ISO</code> pozwala wskazać konkretny obraz, również Minimal.</p>
+<pre><code>FERN_ARCH=aarch64 FERN_ARM_EFI=/path/to/QEMU_EFI.fd ./scripts/qemu/run-iso.sh 3600 stdio</code></pre>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="fe-installer"><h2>Instalacja krok po kroku</h2>
+<p>Pełny obraz otwiera FE Installer w sesji Cage. Instalator przygotowuje system i środowisko. Konto oraz programy dodatkowe wybierzesz dopiero po restarcie.</p>
+<a class="shot" href="assets/installer.png"><img width="1280" height="800" loading="lazy" src="assets/installer.png" alt="Ekran języka i wyniki sprawdzania sprzętu w FE Installerze"></a>
+<ol>
+<li><strong>Język.</strong> Wybierz język i poczekaj na wyniki sprawdzania dysku, sieci, urządzeń wejściowych, grafiki oraz źródła pakietów. Jeśli brakuje dysku, sprawdź podłączenie obrazu VirtIO w QEMU.</li>
+<li><strong>Sieć.</strong> Podłącz sieć przewodową albo skonfiguruj Wi-Fi. Jeśli chcesz pracować offline, wybierz później labwc lub profil terminalowy. Dodatkowe środowiska wymagają pobrania pakietów.</li>
+<li><strong>Dysk.</strong> Porównaj nazwę, model i pojemność z ustawieniami maszyny. W QEMU dysk VirtIO często ma nazwę <code>/dev/vda</code>. <strong>Instalacja usuwa dotychczasowe partycje i dane na wybranym dysku.</strong> Jeśli nie rozpoznajesz urządzenia, przerwij instalację.</li>
+<li><strong>Środowisko.</strong> Wybierz labwc, aby otrzymać górną belkę Waybar, dolny dock, Fuzzel i domyślne aplikacje Ferna. Profil terminalowy uruchamia logowanie w konsoli.</li>
+<li><strong>Podsumowanie.</strong> Sprawdź ponownie cel oraz wybór programu rozruchowego. GRUB jest sprawdzonym wyborem dla x86_64 i wymaganym wyborem na ARM64. Potwierdź wymazanie dopiero po weryfikacji danych.</li>
+<li><strong>Instalacja.</strong> Poczekaj na zakończenie kopiowania plików, tworzenia initramfs i instalacji programu rozruchowego. Po komunikacie o sukcesie odłącz ISO i uruchom maszynę z dysku w tym samym trybie firmware.</li>
+</ol>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="setup"><h2>Konto i pierwsze logowanie</h2>
+<p>Po pierwszym rozruchu z dysku Trinit uruchamia <code>fern-setup</code>. Jeśli znów widzisz wybór dysku, maszyna uruchomiła instalator z ISO. Wyłącz ją i popraw kolejność rozruchu.</p>
+<a class="shot" href="assets/setup.png"><img width="1280" height="800" loading="lazy" src="assets/setup.png" alt="Tworzenie konta w kreatorze fern-setup"></a>
+<ol>
+<li><strong>Konto.</strong> Nazwa może mieć do 32 znaków. Zacznij małą literą lub znakiem podkreślenia. Dalej możesz użyć też cyfr i łączników. Nazwa <code>root</code> jest zarezerwowana. Podaj hasło użytkownika dwukrotnie. Puste pole hasła roota pozostawia to konto zablokowane. Do administracji użyj <code>sudo</code>.</li>
+<li><strong>Logowanie.</strong> Od pełnego obrazu 2027.01.02 domyślną opcją jest SDDM. Wybierz sesję Fern (labwc). Możesz wybrać tekstowy greetd lub logowanie automatyczne. Autologowanie daje dostęp do plików każdej osobie, która włączy komputer. Starsze wydanie 2027.01.01 używa domyślnie greetd.</li>
+<li><strong>Programy.</strong> Wpisz fragment nazwy, np. <code>htop</code>, zaznacz pakiet i sprawdź listę wybranych pozycji. Kolejne wyszukanie zachowa zaznaczenia. Lokalny indeks pozwala przeglądać pakiety offline. Do ich pobrania potrzebujesz sieci.</li>
+<li><strong>Aktualizacja.</strong> Możesz zlecić pełną aktualizację systemu. Bez sieci pozostaw tę opcję wyłączoną i usuń dodatkowe pakiety z listy.</li>
+<li><strong>Zakończenie.</strong> Przejrzyj ustawienia i zaczekaj na zapis. Po pomyślnym wykonaniu operacji powstaje <code>/var/lib/fern/setup.done</code>. Przy następnym rozruchu system przechodzi prosto do logowania.</li>
+</ol>
+<a class="shot" href="assets/sddm.webp"><img width="1280" height="800" loading="lazy" src="assets/sddm.webp" alt="SDDM z wybraną sesją Fern (labwc)"></a>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="minimal"><h2>Praca z Minimal</h2>
+<p>Minimal otwiera lokalną powłokę roota. Polecenia od razu mają uprawnienia administratora. Zacznij od identyfikacji architektury, trybu rozruchu i dysków. Poniższe polecenia tylko odczytują stan systemu.</p>
+<pre><code>uname -m
+test -d /sys/firmware/efi &amp;&amp; echo UEFI
+lsblk -o NAME,SIZE,MODEL,TYPE,FSTYPE,MOUNTPOINTS
+findmnt /
+nmcli device status
+pacstrap -h</code></pre>
+<p>Sprawdź, który nośnik zawiera sesję live. Ustal docelową partycję systemową, punkt montowania EFI i rodzaj systemu plików, zanim zaczniesz partycjonowanie. Jeśli zamontowałeś cel w <code>/mnt</code>, sprawdź drzewo montowań przed kopiowaniem pakietów.</p>
+<pre><code>findmnt -R /mnt</code></pre>
+<p>Samo zainstalowanie pakietów bazowych przez <code>pacstrap</code> daje bazę Archa. Fern wymaga też Trinita, usług, konfiguracji initramfs i wpisu rozruchowego. Kod w <code>trinit/fe-installer/src/</code> pokazuje, jak FE konfiguruje te elementy. Jeśli potrzebujesz gotowego pulpitu, najkrótsza droga prowadzi przez pełny obraz.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="labwc"><h2>Pulpit labwc</h2>
+<p>Na górze ekranu Waybar pokazuje menu, pulpity, sterowanie multimediami, zegar i zasilanie. Na dole drugi panel tego samego procesu pełni funkcję docka. Po lewej znajdziesz skróty do Nemo, Firefoksa i Foot. Obok nich pojawiają się ikony otwartych okien.</p>
+<a class="shot" href="assets/desktop.png"><img width="1280" height="800" loading="lazy" src="assets/desktop.png" alt="Górna belka i dolny dock w sesji labwc"></a>
+<p>Kliknij prawym przyciskiem tapetę, aby otworzyć menu pulpitu. W części docka z otwartymi oknami lewy przycisk przywołuje okno, prawy je minimalizuje, a środkowy zamyka. Aby znaleźć program po nazwie, naciśnij i puść Super, wpisz kilka liter i zatwierdź Enterem.</p>
+<table><thead><tr><th scope="col">Kombinacja</th><th scope="col">Działanie</th></tr></thead><tbody>
+<tr><td>Super lub Alt + Spacja</td><td>Otwórz wyszukiwarkę Fuzzel</td></tr>
+<tr><td>Super + E</td><td>Otwórz pliki w Nemo</td></tr>
+<tr><td>Ctrl + Alt + T</td><td>Uruchom terminal Foot</td></tr>
+<tr><td>Super + B</td><td>Uruchom Firefoksa</td></tr>
+<tr><td>Alt + Tab</td><td>Przejdź do kolejnego okna</td></tr>
+<tr><td>Alt + F4</td><td>Zamknij bieżące okno</td></tr>
+<tr><td>Super + strzałka</td><td>Przyciągnij okno do krawędzi</td></tr>
+<tr><td>Super + F</td><td>Przełącz pełny ekran</td></tr>
+<tr><td>Ctrl + F1 … F5</td><td>Przejdź na pulpit od 1 do 5</td></tr>
+<tr><td>Print Screen</td><td>Zaznacz obszar do skopiowania do schowka</td></tr>
+<tr><td>Super + L</td><td>Zablokuj sesję</td></tr>
+<tr><td>Ctrl + Alt + Delete</td><td>Otwórz menu zasilania</td></tr>
+</tbody></table>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="waybar"><h2>Zegar i multimedia</h2>
+<p>Panele opisane poniżej są częścią profilu labwc z pełnego obrazu 2027.01.02. Konta ze starszych instalacji zachowują własne pliki konfiguracyjne.</p>
+<p>Kliknij <strong>godzinę</strong> po prawej stronie górnej belki. W centrum sterowania znajdziesz Wi-Fi, Bluetooth, poziom baterii, głośność i jasność. Kliknij kafelek sieci, wybierz nazwę i wprowadź hasło. W widoku Bluetooth możesz łączyć i rozłączać sparowane urządzenia.</p>
+<a class="shot" href="assets/control-center.webp"><img width="1280" height="800" loading="lazy" src="assets/control-center.webp" alt="Centrum sterowania po kliknięciu zegara"></a>
+<p>W maszynie wirtualnej brak baterii, karty Wi-Fi lub regulacji jasności jest typowy. Dla ekranu laptopa panel używa <code>brightnessctl</code>, a dla monitora zewnętrznego <code>ddcutil</code>. Zewnętrzny monitor musi obsługiwać DDC/CI i zezwalać na sterowanie z komputera.</p>
+<p>Kliknij <strong>tytuł na środku belki</strong>, aby otworzyć panel odtwarzacza. Lewy przycisk na ikonach wstecz, pauzy i dalej steruje utworem. Prawy przycisk na dowolnej z tych ikon otwiera ten sam panel. Otwarcie jednego panelu zamyka drugi. Kliknij poza panelem, żeby wrócić do pracy.</p>
+<a class="shot" href="assets/media-panel.webp"><img width="1280" height="800" loading="lazy" src="assets/media-panel.webp" alt="Panel odtwarzacza na środku ekranu"></a>
+<p>Przycisk „Pobierz tekst” wyszukuje tekst w LRCLIB i w razie potrzeby w lyrics.ovh. Te serwisy otrzymują informacje o utworze. Wyniki trafiają do <code>~/.cache/media-panel</code>. Okładka może pochodzić z adresu przekazanego przez odtwarzacz.</p>
+<p>Jeśli widzisz „Brak odtwarzania”, uruchom odtwarzanie w aplikacji z obsługą MPRIS i sprawdź poniższe polecenia w terminalu tej samej sesji. Pierwsze wyświetla nazwy odtwarzaczy. Ostatnie pokazuje urządzenia audio i domyślne wyjście.</p>
+<pre><code>playerctl -l
+playerctl status
+wpctl status</code></pre>
+<p>Jeśli lista odtwarzaczy jest pusta mimo działającej aplikacji, w terminalu otwartym przez Super + Enter sprawdź, czy sesja ma adres D-Bus. W sesji Fern aplikacje uruchamiane z menu i Waybar korzystają ze wspólnej magistrali. Odtwarzacz uruchomiony na innej konsoli może korzystać z osobnej sesji.</p>
+<pre><code>test -n &quot;$DBUS_SESSION_BUS_ADDRESS&quot; &amp;&amp; echo &quot;D-Bus OK&quot;</code></pre>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="konfiguracja"><h2>Pliki pulpitu</h2>
+<p>Kopie ustawień z <code>/etc/skel</code> trafiają do katalogu domowego przy tworzeniu konta. Zmiana wzorca nie nadpisuje ustawień istniejących użytkowników. Przed edycją zapisz kopię zmienianego pliku. Przykład dla skrótów klawiaturowych używa opcji <code>-i</code>, aby zapytać przed nadpisaniem starej kopii.</p>
+<pre><code>cp -i ~/.config/labwc/rc.xml ~/.config/labwc/rc.xml.bak</code></pre>
+<table><thead><tr><th scope="col">Plik w ~/.config/</th><th scope="col">Zawartość</th></tr></thead><tbody>
+<tr><td>labwc/rc.xml</td><td>Skróty, zachowanie okien i pulpity</td></tr>
+<tr><td>labwc/menu.xml</td><td>Menu pod prawym przyciskiem</td></tr>
+<tr><td>labwc/autostart</td><td>Polecenia uruchamiające tapetę i Waybar</td></tr>
+<tr><td>waybar/config.jsonc</td><td>Moduły obu belek i reakcje na kliknięcia</td></tr>
+<tr><td>waybar/style.css</td><td>Odstępy, czcionki i kolory</td></tr>
+<tr><td>labwc/panel.sh</td><td>Otwieranie i zamykanie paneli</td></tr>
+<tr><td>fuzzel/fuzzel.ini</td><td>Wygląd wyszukiwarki</td></tr>
+</tbody></table>
+<p>Po zmianie <code>rc.xml</code> naciśnij <strong>Super + Shift + R</strong>. Po zmianie autostartu wyloguj się i zaloguj ponownie. Własną tapetę zapisz jako <code>~/.config/fern/wallpaper.jpg</code>. Jeśli pliku brakuje, skrypt użyje obrazu dostarczonego z systemem.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="siec"><h2>Sieć i DNS</h2>
+<p>Sprawdź kolejno wykrycie karty, aktywne połączenie, trasę domyślną oraz rozwiązywanie nazw. W maszynie QEMU z NAT połączenie zwykle pojawi się jako Ethernet, także wtedy, gdy komputer gospodarza używa Wi-Fi.</p>
+<pre><code>nmcli device status
+nmcli connection show --active
+ip route
+getent hosts github.com</code></pre>
+<p>Jeśli urządzenie jest rozłączone, sprawdź ustawienia karty wirtualnej lub wybierz sieć z centrum sterowania. Gdy masz trasę domyślną, ale ostatnie polecenie niczego nie zwraca, sprawdź serwery DNS przypisane przez NetworkManager. W poleceniu połączenia podstaw właściwą nazwę sieci. Opcja <code>--ask</code> wyświetla osobne pytanie o hasło.</p>
+<pre><code>nmcli device show
+nmcli device wifi list
+nmcli --ask device wifi connect &quot;SSID&quot;</code></pre>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="repo-fern"><h2>Pakiety i aktualizacje</h2>
+<p>Zacznij od wyszukania nazwy i sprawdzenia opisu. <code>-Ss</code> przeszukuje lokalne indeksy repozytoriów, <code>-Si</code> pokazuje szczegóły kandydata, a <code>-Q</code> odczytuje wersję już zainstalowaną. Jeśli program istnieje w systemie, <code>-Qo</code> wskaże pakiet dostarczający dany plik.</p>
+<pre><code>pacman -Ss htop
+pacman -Si htop
+pacman -Q trinit
+pacman -Qo /usr/bin/trictl</code></pre>
+<p>W zainstalowanym systemie <code>fpkg</code> przekazuje standardowe argumenty do pacmana. Pierwsze polecenie poniżej aktualizuje cały system. Drugie instaluje wskazany pakiet. Przeczytaj listę zmian przed potwierdzeniem i poczekaj na zakończenie działania haków pacmana.</p>
+<pre><code>sudo fpkg -Syu
+sudo fpkg -S htop</code></pre>
+<p>Pakiety Ferna mają osobne indeksy dla x86_64 i AArch64. Sprawdź architekturę poleceniem <code>uname -m</code>. W pliku <code>/etc/pacman.conf</code> porównaj wpis <code>[fern]</code> z odpowiednim adresem. Pakiety Ferna pozostają testowe i niepodpisane. Zachowaj sprawdzanie podpisów w repozytoriach bazowych.</p>
+<table><thead><tr><th scope="col">Architektura</th><th scope="col">Adres serwera</th></tr></thead><tbody>
+<tr><td>x86_64</td><td>https://ace2821.github.io/fern-linux-pkgs</td></tr>
+<tr><td>AArch64</td><td>https://ace2821.github.io/fern-linux-pkgs/aarch64</td></tr>
+</tbody></table>
+<a href="https://github.com/ace2821/fern-linux-pkgs">Przepisy budowania pakietów →</a>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="migawki"><h2>Migawki i fern.toml</h2>
+<p>Najpierw sprawdź, na jakim systemie plików znajduje się katalog główny. Mechanizm migawek Ferna korzysta z Btrfs i układu podwoluminów Ferna. Na maszynie z innym układem sprawdź komunikat narzędzia przed aktualizacją.</p>
+<pre><code>findmnt -no FSTYPE,OPTIONS /
+sudo fpkg snapshots
+cat /etc/fern.toml</code></pre>
+<p>W pliku <code>/etc/fern.toml</code> sekcja <code>[snapshots]</code> określa limity liczby, wieku i zajętego miejsca. Poniżej są ustawienia dostarczane z pakietem <code>fern-snap</code>. Samo przeniesienie tego pliku na inną maszynę nie odtworzy zainstalowanych programów ani plików użytkownika.</p>
+<pre><code>[snapshots]
+enabled = true
+max_count = 10
+max_age_days = 14
+max_disk_percent = 20
+on_error = &quot;fail-closed&quot;</code></pre>
+<p>Przed pełną aktualizacją <code>fpkg</code> zleca wykonanie migawki. Przy ustawieniu <code>fail-closed</code> nieudana próba zatrzymuje aktualizację. Sprawdź komunikat, wolne miejsce i zamontowane podwoluminy. Migawki na tym samym dysku nie chronią przed jego awarią. Ważne pliki kopiuj na osobny nośnik.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="trinit"><h2>Jak startuje system</h2>
+<p>Jądro uruchamia <code>trinit</code> jako PID 1. Ten proces przygotowuje wirtualne systemy plików, odbiera sygnały, zbiera zakończone procesy i pilnuje menedżera usług <code>trinitd</code>. Menedżer ustala kolejność zależności i uruchamia niezależne grupy równolegle.</p>
+<pre><code>ps -p 1 -o pid,comm,args
+trictl --version
+trictl status</code></pre>
+<p>Na konsoli Trinit pokazuje komunikaty po angielsku. <code>START</code> oznacza uruchamianie, <code>READY</code> gotowość, <code>DONE</code> zakończenie zadania, <code>SKIP</code> pominięcie, a <code>WARN</code> ostrzeżenie. Plymouth może zasłonić komunikaty podczas rozruchu. Kolor znika przy przekierowaniu do pliku lub po ustawieniu <code>NO_COLOR</code>.</p>
+<p>Po zalogowaniu <code>trinit --user</code> uruchamia usługi sesji, w tym labwc i dźwięk. Działający menedżer systemowy nie wystarcza do wyświetlenia pulpitu. Jeśli po zalogowaniu wracasz do ekranu hasła, sprawdź też konfigurację usług użytkownika.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="trictl"><h2>Obsługa usług</h2>
+<p><code>trictl</code> łączy się z menedżerem przez <code>/run/trinit/control.sock</code>. Polecenie <code>status</code> zwraca całą listę. Aby sprawdzić NetworkManager, przefiltruj wynik i porównaj go z dziennikiem bieżącego uruchomienia.</p>
+<pre><code>trictl status | grep -F network-manager.service
+sudo ls /run/trinit/log
+sudo tail -n 50 /run/trinit/log/network-manager.service.log</code></pre>
+<p>Polecenia zmieniające stan wymagają uprawnień administratora. Poniżej używamy Bluetooth jako przykładu. Zatrzymanie usługi rozłączy urządzenia. Jeśli korzystasz z klawiatury lub myszy Bluetooth, zapewnij wcześniej inne urządzenie wejściowe.</p>
+<pre><code>sudo trictl stop bluetooth.service
+sudo trictl start bluetooth.service
+sudo trictl restart bluetooth.service</code></pre>
+<p><code>sudo trictl reload</code> dotyczy usług typu <code>notify-reload</code> i wysyła sygnał SIGUSR1. Po edycji definicji TOML sprawdź ją przy następnym rozruchu testowej maszyny. Zapisz pracę przed wywołaniem <code>sudo trictl reboot</code> lub <code>sudo trictl poweroff</code>.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="toml"><h2>Własna usługa w TOML</h2>
+<p>Trinit nadaje usłudze nazwę na podstawie pliku. Z <code>przyklad.toml</code> powstaje <code>przyklad.service</code>. Tą nazwą posłużysz się w zależnościach i poleceniach <code>trictl</code>. Wybierz katalog odpowiedni dla zasięgu usługi.</p>
+<table><thead><tr><th scope="col">Katalog</th><th scope="col">Zastosowanie</th></tr></thead><tbody>
+<tr><td>/usr/lib/fern/services/</td><td>Systemowe pliki dostarczone z Fernem</td></tr>
+<tr><td>/etc/fern/services/</td><td>Lokalne definicje i nadpisania administratora</td></tr>
+<tr><td>~/.config/fern/services/</td><td>Usługi uruchamiane w sesji użytkownika</td></tr>
+</tbody></table>
+<p>Na testowej maszynie zapisz poniższą definicję jako <code>/etc/fern/services/przyklad.toml</code>. Użyj nowej nazwy, jeśli taki plik już istnieje. Po rozruchu zadanie zapisze jedną linię do dziennika i zakończy działanie.</p>
+<pre><code>[Unit]
+Description = &quot;Fern test&quot;
+After = [&quot;dbus.service&quot;]
 
 [Service]
-Type = "oneshot"
-ExecStart = "/usr/bin/true"
+Type = &quot;oneshot&quot;
+ExecStart = &quot;/usr/bin/echo fern-test&quot;
 
 [Install]
-WantedBy = ["multi-user.target"]</code></pre></section>
-<section id="zgodnosc-arch"><h2>Zgodność z Archem</h2><p>Trinit odczytuje część dyrektyw plików <code>.service</code>. Jeśli program wymaga specyficznych funkcji systemd, sprawdź stan jego usługi po instalacji. Własne pliki TOML umieszczaj w <code>/etc/fern/services/</code>.</p></section>
-<section id="repo-fern"><h2>Pakiety</h2><p>Wyszukiwanie i sprawdzanie wersji pakietu w konsoli. Przepisy budowy paczek Ferna są dostępne w osobnym repozytorium.</p><pre><code>pacman -Ss firefox
-pacman -Q trinit</code></pre><a href="https://github.com/ace2821/fern-linux-pkgs">fern-linux-pkgs <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section>
-<section id="triboot"><h2>Triboot</h2><p>Eksperymentalna alternatywa dla GRUB-a na x86_64 z UEFI. Triboot odczytuje wpisy z katalogu <code>loader/entries</code> na partycji EFI. Jądro i initramfs też muszą się na niej znajdować.</p><a href="https://github.com/ace2821/triboot">Triboot <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></section></div></div>
-</main>
+WantedBy = [&quot;multi-user.target&quot;]</code></pre>
+<p><code>After</code> określa kolejność uruchamiania. Jeśli program wymaga działającego D-Busa, dodaj <code>Requires = [&quot;dbus.service&quot;]</code> w sekcji <code>[Unit]</code>. <code>Type = &quot;oneshot&quot;</code> każe menedżerowi poczekać na zakończenie zadania. <code>WantedBy</code> przypisuje je do celu rozruchowego.</p>
+<pre><code>trictl status | grep -F przyklad.service
+sudo cat /run/trinit/log/przyklad.service.log</code></pre>
+<p>W dzienniku szukaj <code>fern-test</code>. Gdy skończysz, przenieś własny plik poza katalog usług i przy następnym rozruchu upewnij się, że zadanie zniknęło z listy.</p>
+<a href="https://github.com/ace2821/fern-linux/blob/master/docs/format-uslug-toml.md">Opis pól i przykłady usług →</a>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="zgodnosc-arch"><h2>Zgodność z Archem</h2>
+<p>Pakiet może zainstalować plik <code>.service</code> w <code>/usr/lib/systemd/system/</code>. Trinit czyta obsługiwane dyrektywy tego formatu. Plik pozostaw pod kontrolą pacmana. Lokalną definicję zapisz w <code>/etc/fern/services/</code>, aby kolejna aktualizacja pakietu jej nie zastąpiła.</p>
+<p>Gdy program działa z terminala, a nie uruchamia się jako usługa, sprawdź ścieżkę w <code>ExecStart</code>, użytkownika procesu i zależności. Zwróć uwagę na wymagania dotyczące logind, aktywacji gniazdami i timerów. Zgodność z formatem pliku nie zapewnia dostępności całego środowiska systemd.</p>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="triboot"><h2>GRUB i Triboot</h2>
+<p>Na początek wybierz GRUB. Przy testach UEFI zachowaj plik zmiennych firmware między rozruchami. Zmiana trybu firmware lub odtworzenie zmiennych może sprawić, że maszyna utraci zapisany wpis rozruchowy.</p>
+<p>Triboot jest eksperymentalną opcją dla x86_64 z UEFI. Odczytuje wpisy z <code>loader/entries</code> na partycji EFI. Sprawdź, gdzie zamontowano tę partycję i czy zawiera pliki jądra oraz initramfs wskazane we wpisie. Do rozpoznania układu użyj poniższych poleceń.</p>
+<pre><code>lsblk -f
+findmnt -t vfat
+cat /proc/cmdline</code></pre>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="budowa"><h2>Budowanie własnego ISO</h2>
+<p>Pracuj w osobnej maszynie Arch Linux z <code>archiso</code>, <code>sudo</code>, Pythonem i Pillow. Z katalogu projektu uruchom jeden z poniższych wariantów. Wynik trafi do <code>build/vm/</code>. Wariant <code>full</code> dodaje pulpit, kreator i instalator. Wariant <code>minimal</code> używa osobnej listy pakietów.</p>
+<pre><code>./scripts/qemu/build-iso.sh full
+./scripts/qemu/build-iso.sh minimal</code></pre>
+<p>Zmiany w Rust wymagają przebudowania odpowiedniego pakietu z <code>packaging/</code> i udostępnienia go w indeksie używanym przez profil. Samo <code>cargo build</code> pozostawia poprzednią wersję w repozytorium pacmana. W uruchomionym obrazie potwierdź wersje przez <code>pacman -Q trinit fe-installer fern-setup</code>.</p>
+<p>Na ARM64 profil używa <code>linux-aarch64</code> i osobnej konfiguracji <code>iso/pacman.aarch64.conf</code>. Budowa na x86_64 wymaga kluczy Arch Linux ARM i obsługi binariów AArch64 wewnątrz chroot przez QEMU user oraz binfmt_misc. Dopiero wtedy ustaw <code>FERN_ARCH=aarch64</code>. Na końcu sprawdź rozruch z UEFI.</p>
+<p>W środowisku programistycznym z zależnościami projektu uruchom testy z katalogu <code>trinit</code>. Testy sterowania usługami tworzą lokalne gniazda Unix, więc wymagają środowiska, w którym można je otwierać.</p>
+<pre><code>cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked</code></pre>
+<a class="back" href="#main">Wróć do spisu treści ↑</a>
+</section>
+<section id="problemy"><h2>Diagnozowanie problemów</h2>
+<h3>Po restarcie wraca instalator</h3>
+<p>Sprawdź, czy napęd wirtualny nadal zawiera ISO. Odłącz obraz i ustaw dysk instalacji jako pierwsze urządzenie. Jeśli firmware nie znajduje systemu, porównaj tryb rozruchu i sprawdź obecność partycji EFI. Ponowne wymazanie dysku utrudni diagnozę.</p>
+<h3>Kreator pojawia się ponownie</h3>
+<p>Zamknięcie kreatora przed zapisaniem zmian uruchamia go ponownie. Sprawdź, czy instalacja pakietów i aktualizacja dobiegły końca. Przy błędzie sieci wróć do wyboru programów, wyczyść listę, wyłącz aktualizację i spróbuj ponownie. Ręczne utworzenie znacznika może pozostawić system bez działającego konta.</p>
+<pre><code>sudo tail -n 60 /run/trinit/log/firstboot-setup.service.log</code></pre>
+<h3>Na belce brakuje panelu lub dźwięku</h3>
+<p>W profilu labwc otwórz Foot. Sprawdź, czy działa Waybar i czy na koncie znajdują się skrypty paneli. Jeśli pasek jest widoczny, ale nie reaguje na kliknięcie, uruchom panel ręcznie i odczytaj błąd z terminala.</p>
+<pre><code>pgrep -a waybar
+ls -l ~/.config/labwc/panel.sh
+~/.config/labwc/panel.sh control-center
+~/.config/labwc/panel.sh media-panel
+wpctl status</code></pre>
+<h3>Co dołączyć do zgłoszenia</h3>
+<p>Zapisz nazwę ISO, architekturę, tryb rozruchu, wybrane środowisko i ostatnią czynność przed problemem. Po błędzie instalacji odszukaj <code>/var/log/fern-install.log</code> na docelowym systemie plików. Dzienniki <code>/run/trinit/log/</code> skopiuj przed wyłączeniem. Usuń hasła, tokeny i dane prywatne przed publikacją.</p>
+<a href="https://github.com/ace2821/fern-linux/issues">Zgłoś problem z Fern Linux →</a>
+</section>
+</div></div></main>
 <footer><div class="wrap bar"><strong>Fern Linux</strong><a href="docs.html">Dokumentacja</a><a href="https://github.com/ace2821/fern-linux/issues">Zgłoś błąd <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a></div></footer>
 </body>
 </html>
