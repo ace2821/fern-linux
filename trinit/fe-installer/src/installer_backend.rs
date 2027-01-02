@@ -354,6 +354,7 @@ impl Bootloader {
 pub struct InstallPlan {
     /// Dysk docelowy (cały dysk, np. `/dev/vdb`) albo obraz-plik w trybie testowym.
     pub target_disk: PathBuf,
+    pub partitioning: crate::disk_plan::Mode,
     pub bootloader: Bootloader,
     pub user: Option<UserPlan>,
     pub hostname: String,
@@ -389,6 +390,17 @@ pub struct InstallPlan {
 impl InstallPlan {
     /// Walidacja danych wejściowych (defense in depth: GUI waliduje, backend też).
     pub fn validate(&self) -> Result<()> {
+        if let crate::disk_plan::Mode::Keep(selection) = &self.partitioning {
+            selection.validate()?;
+            if self.target_disk != selection.table.disk
+                || self.test_mode
+                || self.bootloader != Bootloader::Grub
+            {
+                return Err(BackendError::new(
+                    "Niezgodny plan partycjonowania. Zachowanie partycji wymaga GRUB-a.",
+                ));
+            }
+        }
         if !self.target_disk.is_absolute() {
             return Err(BackendError::new(
                 "ścieżka dysku docelowego musi być bezwzględna",
@@ -1573,6 +1585,9 @@ fn preflight(plan: &InstallPlan, ctx: &Ctx) -> Result<()> {
     if plan.test_mode {
         required.push("losetup");
     }
+    if matches!(plan.partitioning, crate::disk_plan::Mode::Keep(_)) {
+        required.extend(["sfdisk", "df"]);
+    }
     required.push("mkfs.vfat");
     required.push("mkfs.btrfs");
     required.push("btrfs");
@@ -1819,6 +1834,7 @@ mod tests {
     #[test]
     fn plan_validation_rejects_bad_input() {
         let base = InstallPlan {
+            partitioning: crate::disk_plan::Mode::Erase,
             target_disk: PathBuf::from("/dev/vdb"),
             bootloader: Bootloader::Grub,
             user: Some(UserPlan {

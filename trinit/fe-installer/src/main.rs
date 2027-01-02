@@ -14,6 +14,8 @@
 
 mod bootloader;
 mod btrfs_subvolumes;
+mod disk_editor;
+mod disk_plan;
 mod fstab_generator;
 mod installer_backend;
 mod partitioning;
@@ -716,13 +718,21 @@ fn t(lang: Lang, key: &str) -> &'static str {
             Lang::Ru => "Ручное разбиение",
             Lang::Tr => "El ile bölümleme",
         },
-        (_, "disk_mode_manual_note") => match lang {
-            Lang::Pl => "(edytor w kolejnym etapie)",
-            Lang::En => "(editor in the next stage)",
-            Lang::De => "(Editor in der nächsten Phase)",
-            Lang::Es => "(editor en la siguiente etapa)",
-            Lang::Ru => "(редактор на следующем этапе)",
-            Lang::Tr => "(düzenleyici sonraki aşamada)",
+        (_, "disk_mode_dual") => match lang {
+            Lang::Pl => "Dual boot — zainstaluj obok innego systemu",
+            Lang::En => "Dual boot — install alongside another system",
+            Lang::De => "Dual Boot — neben einem anderen System installieren",
+            Lang::Es => "Arranque dual — instalar junto a otro sistema",
+            Lang::Ru => "Двойная загрузка — рядом с другой системой",
+            Lang::Tr => "Çift önyükleme — diğer sistemin yanına kur",
+        },
+        (_, "disk_incomplete") => match lang {
+            Lang::Pl => "Wybierz miejsce dla Ferna i sprawdź partycję EFI.",
+            Lang::En => "Select space for Fern and check the EFI partition.",
+            Lang::De => "Speicherplatz für Fern wählen und EFI-Partition prüfen.",
+            Lang::Es => "Elige espacio para Fern y verifica la partición EFI.",
+            Lang::Ru => "Выберите место для Fern и проверьте раздел EFI.",
+            Lang::Tr => "Fern için yer seçin ve EFI bölümünü kontrol edin.",
         },
         (_, "disk_erase_warning") => match lang {
             Lang::Pl => "Uwaga: tryb wymazywania usuwa wszystkie partycje i dane z wybranego dysku.",
@@ -1293,11 +1303,13 @@ struct AppState {
     probing_running: Cell<bool>,
     /// Opcje dysków: przycisk wyboru + dane dysku (etykieta dynamiczna).
     disk_options: RefCell<Vec<(CheckButton, DiskInfo)>>,
-    /// Wybrany dysk (`/dev/…`) i tryb partycjonowania (`erase`/`manual`).
+    /// Wybrany dysk (`/dev/…`) i tryb partycjonowania (`erase`/`dual`/`manual`).
     selected_disk: RefCell<Option<String>>,
     partition_mode: RefCell<String>,
-    /// Radio trybu ręcznego (etykieta składana z dwóch kluczy).
-    manual_mode_radio: RefCell<Option<CheckButton>>,
+    editor: gtk4::Box,
+    disk_scan: Cell<u64>,
+    selection: RefCell<Option<disk_plan::Selection>>,
+    boot_options: RefCell<Option<(CheckButton, CheckButton)>>,
     /// Wybrane środowisko graficzne (`labwc`, `gnome`, …) i bootloader.
     selected_de: RefCell<String>,
     selected_bootloader: RefCell<String>,
@@ -1373,7 +1385,7 @@ impl AppState {
         for (radio, key) in self.radios.borrow().iter() {
             set_check_text(radio, t(lang, key));
         }
-        self.refresh_manual_mode_label();
+        self.reload_editor();
         self.refresh_language_buttons();
         self.refresh_sidebar();
         self.refresh_disk_radios();
@@ -1393,19 +1405,6 @@ impl AppState {
         }
         self.refresh_narrow_bar();
         self.refresh_next_sensitivity();
-    }
-
-    /// Etykieta radia trybu ręcznego: nazwa + dopisek o kolejnym etapie.
-    fn refresh_manual_mode_label(&self) {
-        let lang = self.lang.get();
-        if let Some(radio) = self.manual_mode_radio.borrow().clone() {
-            let label = format!(
-                "{} {}",
-                t(lang, "disk_mode_manual"),
-                t(lang, "disk_mode_manual_note")
-            );
-            radio.set_label(Some(&label));
-        }
     }
 
     /// Dopisanie linii do panelu logu z czasem `[HH:MM:SS]` (log paneli
@@ -1570,7 +1569,7 @@ impl AppState {
         };
         let lang = self.lang.get();
         let erase = self.partition_mode.borrow().as_str() == "erase";
-        check.set_sensitive(erase);
+        check.set_visible(erase);
         let text = match self.selected_disk.borrow().clone() {
             Some(device) => fill1(t(lang, "summary_confirm_erase"), &device),
             None => t(lang, "summary_confirm_none").to_string(),
@@ -1609,6 +1608,10 @@ impl AppState {
             2 => {
                 if self.selected_disk.borrow().is_none() {
                     Some("next_need_disk")
+                } else if self.partition_mode.borrow().as_str() != "erase"
+                    && self.selection.borrow().is_none()
+                {
+                    Some("disk_incomplete")
                 } else {
                     None
                 }
@@ -1716,10 +1719,10 @@ impl AppState {
         let disk = self
             .current_disk_text()
             .unwrap_or_else(|| t(lang, "summary_disk_none").to_string());
-        let mode_key = if self.partition_mode.borrow().as_str() == "erase" {
-            "disk_mode_erase"
-        } else {
-            "disk_mode_manual"
+        let mode_key = match self.partition_mode.borrow().as_str() {
+            "erase" => "disk_mode_erase",
+            "dual" => "disk_mode_dual",
+            _ => "disk_mode_manual",
         };
         let desktop = self.selected_de.borrow().clone();
         let de_name = de_display_name(lang, &desktop);
@@ -1737,7 +1740,12 @@ impl AppState {
             format!("{}: {bootloader}", t(lang, "summary_k_bootloader")),
         ];
         if let Some(label) = self.summary_label.borrow().clone() {
-            label.set_text(&lines.join("\n"));
+            let mut summary = lines.join("\n");
+            if let Some(choice) = self.selection.borrow().as_ref() {
+                summary.push('\n');
+                summary.push_str(&disk_editor::describe(choice, lang));
+            }
+            label.set_text(&summary);
         }
         // Czy da się wystartować instalację (komplet danych)?
         if let Some(warning) = self.summary_warning.borrow().clone() {
@@ -1788,6 +1796,11 @@ impl AppState {
             Bootloader::Grub
         };
         Some(InstallPlan {
+            partitioning: match self.partition_mode.borrow().as_str() {
+                "erase" => disk_plan::Mode::Erase,
+                "dual" | "manual" => disk_plan::Mode::Keep(self.selection.borrow().clone()?),
+                _ => return None,
+            },
             target_disk: PathBuf::from(disk),
             bootloader,
             user: None,
@@ -2025,10 +2038,13 @@ impl AppState {
         let lang = self.lang.get();
         let dialog = gtk4::AlertDialog::builder()
             .message(t(lang, "install_confirm_title"))
-            .detail(fill1(
-                t(lang, "install_confirm_detail"),
-                &self.selected_disk_descriptor(),
-            ))
+            .detail(match self.selection.borrow().as_ref() {
+                Some(choice) => disk_editor::describe(choice, lang),
+                None => fill1(
+                    t(lang, "install_confirm_detail"),
+                    &self.selected_disk_descriptor(),
+                ),
+            })
             .buttons([t(lang, "cancel"), t(lang, "install_confirm_yes")])
             .cancel_button(0)
             .default_button(0)
@@ -3194,7 +3210,10 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         disk_options: RefCell::new(Vec::new()),
         selected_disk: RefCell::new(None),
         partition_mode: RefCell::new("erase".to_string()),
-        manual_mode_radio: RefCell::new(None),
+        editor: gtk4::Box::new(gtk4::Orientation::Vertical, 8),
+        disk_scan: Cell::new(0),
+        selection: RefCell::new(None),
+        boot_options: RefCell::new(None),
         selected_de: RefCell::new("labwc".to_string()),
         selected_bootloader: RefCell::new("GRUB".to_string()),
         de_preview_image: RefCell::new(None),
@@ -3634,6 +3653,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
                 radio.connect_toggled(move |btn| {
                     if btn.is_active() {
                         *st.selected_disk.borrow_mut() = Some(info_clone.device.clone());
+                        st.reload_editor();
                         st.reset_erase_confirmation();
                         st.refresh_confirm_label();
                         st.refresh_next_sensitivity();
@@ -3656,52 +3676,34 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
     disk_mode_title.set_margin_top(8);
     disk_box.append(&disk_mode_title);
 
-    let erase_radio = CheckButton::builder()
-        .label(t(Lang::Pl, "disk_mode_erase"))
-        .active(true)
-        .halign(gtk4::Align::Start)
-        .build();
-    state
-        .radios
-        .borrow_mut()
-        .push((erase_radio.clone(), "disk_mode_erase"));
-    {
+    let erase_radio = CheckButton::new();
+    erase_radio.set_active(true);
+    for (mode, key) in [
+        ("erase", "disk_mode_erase"),
+        ("dual", "disk_mode_dual"),
+        ("manual", "disk_mode_manual"),
+    ] {
+        let radio = if mode == "erase" {
+            erase_radio.clone()
+        } else {
+            let button = CheckButton::new();
+            button.set_group(Some(&erase_radio));
+            button
+        };
+        radio.set_halign(gtk4::Align::Start);
+        set_check_text(&radio, t(Lang::Pl, key));
+        state.radios.borrow_mut().push((radio.clone(), key));
         let st = Rc::clone(&state);
-        erase_radio.connect_toggled(move |btn| {
-            if btn.is_active() {
-                *st.partition_mode.borrow_mut() = "erase".to_string();
+        radio.connect_toggled(move |button| {
+            if button.is_active() {
+                *st.partition_mode.borrow_mut() = mode.to_string();
                 st.reset_erase_confirmation();
                 st.refresh_confirm_label();
-                st.refresh_next_sensitivity();
+                st.reload_editor();
             }
         });
+        disk_box.append(&radio);
     }
-    disk_box.append(&erase_radio);
-
-    // Tryb ręczny na razie niewrażliwy — edytor partycji w kolejnym etapie.
-    let manual_radio = CheckButton::builder()
-        .label(format!(
-            "{} {}",
-            t(Lang::Pl, "disk_mode_manual"),
-            t(Lang::Pl, "disk_mode_manual_note")
-        ))
-        .sensitive(false)
-        .halign(gtk4::Align::Start)
-        .build();
-    manual_radio.set_group(Some(&erase_radio));
-    {
-        let st = Rc::clone(&state);
-        manual_radio.connect_toggled(move |btn| {
-            if btn.is_active() {
-                *st.partition_mode.borrow_mut() = "manual".to_string();
-                st.reset_erase_confirmation();
-                st.refresh_confirm_label();
-                st.refresh_next_sensitivity();
-            }
-        });
-    }
-    *state.manual_mode_radio.borrow_mut() = Some(manual_radio.clone());
-    disk_box.append(&manual_radio);
 
     let disk_warning = Label::builder()
         .label(t(Lang::Pl, "disk_erase_warning"))
@@ -3715,7 +3717,12 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
         .labels
         .borrow_mut()
         .push((disk_warning.clone(), "disk_erase_warning"));
+    erase_radio
+        .bind_property("active", &disk_warning, "visible")
+        .sync_create()
+        .build();
     disk_box.append(&disk_warning);
+    disk_box.append(&state.editor);
     stack.add_named(&disk_box, Some("disk"));
 
     // --- ekran: Środowisko graficzne (radiobuttony w grupie + podgląd) ---
@@ -3880,6 +3887,7 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
             }
         });
     }
+    *state.boot_options.borrow_mut() = Some((grub_radio.clone(), triboot_radio.clone()));
     bootloader_box.append(&triboot_radio);
     summary_box.append(&bootloader_box);
 
@@ -4297,6 +4305,7 @@ fn run_cli(args: &[String]) -> i32 {
         return 2;
     }
     let plan = InstallPlan {
+        partitioning: crate::disk_plan::Mode::Erase,
         target_disk: options.install_to,
         bootloader: options.bootloader,
         user: Some(UserPlan {

@@ -33,6 +33,8 @@ pub fn esp_size_mib(bootloader: &installer_backend::Bootloader) -> u64 {
 #[derive(Clone, Debug)]
 pub struct DiskLayout {
     pub disk: PathBuf,
+    pub esp_index: u32,
+    root_index: u32,
     pub esp: PathBuf,
     pub root: PathBuf,
 }
@@ -41,7 +43,7 @@ impl DiskLayout {
     /// Czy ścieżki nadal wyglądają na ten sam dysk (ponowna walidacja
     /// przed kolejnymi krokami destrukcyjnymi).
     pub fn revalidate(&self) -> Result<()> {
-        for (index, part) in [(1, &self.esp), (2, &self.root)] {
+        for (index, part) in [(self.esp_index, &self.esp), (self.root_index, &self.root)] {
             if part != &partition_path(&self.disk, index)
                 || !fs::symlink_metadata(part)?.file_type().is_block_device()
                 || !is_partition_of(part, &self.disk, index)?
@@ -81,6 +83,9 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
         installer_backend::describe_disk(disk)
     ));
     let disk_str = path_str(disk)?;
+    if let crate::disk_plan::Mode::Keep(selection) = &plan.partitioning {
+        return prepare_selected(ctx, selection);
+    }
     let esp_mib = esp_size_mib(&plan.bootloader);
 
     // 1. Wyczyszczenie sygnatur (GPT, MBR, fs, raid...).
@@ -138,6 +143,8 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
 
     let layout = DiskLayout {
         disk: disk.clone(),
+        esp_index: 1,
+        root_index: 2,
         esp,
         root,
     };
@@ -151,6 +158,76 @@ pub fn prepare_disk(ctx: &Ctx, plan: &InstallPlan) -> Result<DiskLayout> {
 
     ctx.log(&format!(
         "Partycje: ESP={} root={}",
+        layout.esp.display(),
+        layout.root.display()
+    ));
+    Ok(layout)
+}
+
+/// Oddzielna ścieżka bez czyszczenia dysku. Przed zapisem ponownie
+/// porównujemy cały układ, a po zapisie sprawdzamy również stare partycje.
+fn prepare_selected(ctx: &Ctx, selection: &crate::disk_plan::Selection) -> Result<DiskLayout> {
+    use crate::disk_plan::Table;
+    let disk = &selection.table.disk;
+    let script = selection.script()?;
+    let unchanged = || -> Result<()> {
+        if Table::scan(disk)? != selection.table {
+            return Err(BackendError::new(
+                "Układ dysku zmienił się od potwierdzenia. Przerwano instalację.",
+            ));
+        }
+        Ok(())
+    };
+    unchanged()?;
+    if let Some(n) = selection.esp {
+        let path = selection.table.path(n);
+        let mount = Path::new("/run/fern-check-esp");
+        ctx.mount(
+            path_str(&path)?,
+            mount,
+            Some("vfat"),
+            &["ro", "nodev", "noexec", "nosuid"],
+        )?;
+        let result = crate::bootloader::check_shared_esp(ctx, mount, selection.dual);
+        ctx.umount_path(mount)?;
+        result?;
+        unchanged()?;
+    }
+    if !script.is_empty() {
+        let mut args = vec![
+            "--lock=yes",
+            "--wipe",
+            "never",
+            "--wipe-partitions",
+            "never",
+        ];
+        if !selection.empty_disk() {
+            args.push("--append");
+        }
+        args.push(path_str(disk)?);
+        ctx.log(&format!("Nowe partycje GPT: {script}"));
+        run_with_input(ctx, "sfdisk", &args, script.as_bytes())?;
+        reread_partitions(ctx, disk);
+    }
+    let after = Table::scan(disk)?;
+    let (esp_index, root_index) = selection.check_result(&after)?;
+    let layout = DiskLayout {
+        disk: disk.clone(),
+        esp_index,
+        root_index,
+        esp: after.path(esp_index),
+        root: after.path(root_index),
+    };
+    layout.revalidate()?;
+    if selection.esp.is_none() {
+        run(
+            ctx,
+            "mkfs.vfat",
+            &["-F", "32", "-n", "FERNESP", path_str(&layout.esp)?],
+        )?;
+    }
+    ctx.log(&format!(
+        "EFI: {}. Do formatowania Btrfs: {}",
         layout.esp.display(),
         layout.root.display()
     ));

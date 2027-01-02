@@ -660,6 +660,7 @@ mod tests {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ctx = Ctx::new(None, cancel, None, false, true);
         let mut plan = InstallPlan {
+            partitioning: crate::disk_plan::Mode::Erase,
             target_disk: std::path::PathBuf::from("/dev/vdb"),
             bootloader: crate::installer_backend::Bootloader::Grub,
             user: Some(crate::installer_backend::UserPlan {
