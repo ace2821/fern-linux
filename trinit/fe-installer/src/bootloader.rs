@@ -85,7 +85,8 @@ pub fn grub_default_content(current: &str, cmdline: &str) -> String {
     for (key, value) in [
         ("GRUB_DEFAULT", "0".to_string()),
         ("GRUB_TIMEOUT", "3".to_string()),
-        ("GRUB_DISTRIBUTOR", "\"Fern Linux\"".to_string()),
+        // Skrypt 10_linux dopisuje nazwę jądra do nazwy dystrybucji.
+        ("GRUB_DISTRIBUTOR", "\"Fern\"".to_string()),
     ] {
         if !lines
             .iter()
@@ -414,7 +415,7 @@ mod tests {
     #[test]
     fn grub_menu_distinguishes_fern_from_arch() {
         let config = grub_default_content("GRUB_DISTRIBUTOR=Arch", "quiet");
-        assert!(config.contains("GRUB_DISTRIBUTOR=\"Fern Linux\""));
+        assert!(config.contains("GRUB_DISTRIBUTOR=\"Fern\""));
         assert!(!config.contains("=Arch"));
     }
 
@@ -423,7 +424,7 @@ mod tests {
         let text = grub_default_content("", "quiet");
         assert!(text.contains("GRUB_DEFAULT=0"));
         assert!(text.contains("GRUB_TIMEOUT=3"));
-        assert!(text.contains("GRUB_DISTRIBUTOR=\"Fern Linux\""));
+        assert!(text.contains("GRUB_DISTRIBUTOR=\"Fern\""));
     }
 
     #[test]

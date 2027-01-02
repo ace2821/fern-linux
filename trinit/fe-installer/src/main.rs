@@ -3652,12 +3652,15 @@ fn build_ui(app: &Application, self_test: bool, hold_seconds: u64) {
                 let info_clone = info.clone();
                 radio.connect_toggled(move |btn| {
                     if btn.is_active() {
-                        *st.selected_disk.borrow_mut() = Some(info_clone.device.clone());
-                        st.reload_editor();
-                        st.reset_erase_confirmation();
-                        st.refresh_confirm_label();
-                        st.refresh_next_sensitivity();
+                        st.selected_disk.replace(Some(info_clone.device.clone()));
+                    } else if st.selected_disk.borrow().as_ref() == Some(&info_clone.device) {
+                        st.selected_disk.replace(None);
+                    } else {
+                        return;
                     }
+                    st.reload_editor();
+                    st.reset_erase_confirmation();
+                    st.refresh_confirm_label();
                 });
             }
             state
