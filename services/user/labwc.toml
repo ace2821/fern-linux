@@ -11,7 +11,8 @@ Description = "Kompozytor Wayland labwc"
 [Service]
 Type = "simple"
 # Analogicznie do fe-kiosk zapobiegamy błędom odświeżania EGL w QEMU.
-ExecStart = "/bin/bash -c 'if grep -qsx QEMU /sys/class/dmi/id/sys_vendor; then export WLR_RENDERER=${WLR_RENDERER:-pixman}; fi; exec /usr/bin/labwc'"
+# Waybar i odtwarzacze MPRIS muszą współdzielić magistralę sesji.
+ExecStart = "/bin/bash -c 'if grep -qsx QEMU /sys/class/dmi/id/sys_vendor; then export WLR_RENDERER=${WLR_RENDERER:-pixman}; fi; if [[ -z \"$DBUS_SESSION_BUS_ADDRESS\" ]]; then exec /usr/bin/dbus-run-session -- /usr/bin/labwc; fi; exec /usr/bin/labwc'"
 Environment = ["LABWC_DEBUG=all", "WLR_RENDERER_ALLOW_SOFTWARE=1"]
 Restart = "on-failure"
 RestartSec = 1

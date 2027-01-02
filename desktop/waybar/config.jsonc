@@ -35,6 +35,7 @@
       "exec": "$HOME/.config/waybar/media.sh title",
       "interval": 2,
       "max-length": 70,
+      "escape": true,
       "tooltip": true,
       "on-click": "\"$HOME/.config/labwc/panel.sh\" media-panel"
     },

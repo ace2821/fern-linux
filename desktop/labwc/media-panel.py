@@ -915,6 +915,7 @@ class MediaPanel(Gtk.Application):
         self._set_lyrics(None)
         self._clear_box(self.lyrics_box)
         load = Gtk.Button(label="Pobierz tekst")
+        load.add_css_class("ctrl")
         load.set_tooltip_text("Wyszukaj utwór w LRCLIB i lyrics.ovh")
         self.lyrics_box.append(load)
 
