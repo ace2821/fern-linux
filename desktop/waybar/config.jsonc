@@ -36,7 +36,7 @@
       "interval": 2,
       "max-length": 70,
       "tooltip": true,
-      "on-click": "playerctl play-pause"
+      "on-click": "\"$HOME/.config/labwc/panel.sh\" media-panel"
     },
     "custom/media-prev": {
       "format": "{}",
@@ -45,7 +45,8 @@
       "exec": "$HOME/.config/waybar/media.sh prev",
       "interval": 2,
       "on-click": "playerctl previous",
-      "tooltip": false
+      "tooltip": false,
+      "on-click-right": "\"$HOME/.config/labwc/panel.sh\" media-panel"
     },
     "custom/media-play": {
       "format": "{}",
@@ -54,7 +55,8 @@
       "exec": "$HOME/.config/waybar/media.sh play",
       "interval": 2,
       "on-click": "playerctl play-pause",
-      "tooltip": false
+      "tooltip": false,
+      "on-click-right": "\"$HOME/.config/labwc/panel.sh\" media-panel"
     },
     "custom/media-next": {
       "format": "{}",
@@ -63,12 +65,13 @@
       "exec": "$HOME/.config/waybar/media.sh next",
       "interval": 2,
       "on-click": "playerctl next",
-      "tooltip": false
+      "tooltip": false,
+      "on-click-right": "\"$HOME/.config/labwc/panel.sh\" media-panel"
     },
     "clock": {
       "format": "{:%H:%M  %d.%m.%Y}",
       "tooltip-format": "<big>{:%Y %B}</big>\n<tt><small>{calendar}</small></tt>",
-      "on-click": "mode"
+      "on-click": "\"$HOME/.config/labwc/panel.sh\" control-center"
     },
     "custom/power": {
       "format": "󰐥",

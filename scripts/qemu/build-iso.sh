@@ -67,6 +67,8 @@ install -Dm644 branding/tapety/wallhaven-oglrv9.jpg "$AIROOTFS/usr/share/backgro
 install -Dm644 desktop/labwc/menu.xml "$FF/skel/.config/labwc/menu.xml"
 install -Dm644 desktop/labwc/environment "$FF/skel/.config/labwc/environment"
 install -Dm755 desktop/waybar/media.sh "$FF/skel/.config/waybar/media.sh"
+install -Dm755 desktop/labwc/panel.sh "$FF/skel/.config/labwc/panel.sh"
+install -m644 desktop/labwc/{control-center,media-panel}.py "$FF/skel/.config/labwc/"
 install -Dm755 desktop/labwc/power.sh "$FF/skel/.config/labwc/power.sh"
 install -Dm644 desktop/mimeapps.list "$FF/skel/.config/mimeapps.list"
 install -Dm644 desktop/xdg-terminals.list "$FF/skel/.config/xdg-terminals.list"

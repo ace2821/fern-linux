@@ -19,6 +19,7 @@ kernel_params_aarch64="clk_ignore_unused pd_ignore_unused arm64.nopauth"
 file_permissions=(
   ["/usr/local/bin/pfetch"]="0:0:755"
   ["/root/fern-files/skel/.config/labwc/autostart"]="0:0:755"
+  ["/root/fern-files/skel/.config/labwc/panel.sh"]="0:0:755"
   ["/root/fern-files/skel/.config/labwc/power.sh"]="0:0:755"
   ["/root/fern-files/skel/.config/waybar/media.sh"]="0:0:755"
   ["/etc/shadow"]="0:0:400"

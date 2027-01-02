@@ -34,6 +34,13 @@ nbd
 sudo
 modemmanager
 bluez
+bluez-utils
+gtk4-layer-shell
+python-gobject
+python-pillow
+xdg-utils
+ddcutil
+curl
 sddm
 xorg-server
 qt6-declarative

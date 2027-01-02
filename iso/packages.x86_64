@@ -135,6 +135,12 @@ os-prober
 dbus
 networkmanager
 bluez
+bluez-utils
+gtk4-layer-shell
+python-gobject
+python-pillow
+ddcutil
+curl
 sddm
 xorg-server
 qt6-declarative
